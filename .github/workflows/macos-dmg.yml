@@ -74,7 +74,7 @@ jobs:
         if: matrix.enabled == true
         working-directory: apps/desktop
         run: |
-          pnpm dlx @tauri-apps/cli@2.12.6 build --target ${{ matrix.target }} --bundles dmg
+          pnpm dlx @tauri-apps/cli@2.12.6 build --target ${{ matrix.target }} --bundles app,dmg
 
       - name: Verify macOS app bundle
         if: matrix.enabled == true
@@ -84,6 +84,7 @@ jobs:
           expected_arch=$([ "${{ matrix.name }}" = "x64" ] && echo x86_64 || echo arm64)
           test "$(lipo -archs "$app/Contents/MacOS/lunee-desktop" | tr -d '[:space:]')" = "$expected_arch"
           codesign --verify --strict "$app"
+          test -n "$(find "$bundle_dir/dmg" -maxdepth 1 -name '*.dmg' -print -quit)"
           ls -lh "$bundle_dir"/dmg/*.dmg
 
       - name: Upload DMG artifact
