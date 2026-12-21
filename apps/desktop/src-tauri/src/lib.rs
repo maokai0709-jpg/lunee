@@ -38,6 +38,7 @@ const MACOS_TOPBAR_HEIGHT: f64 = 48.0;
 pub(crate) struct CoreShutdown(pub(crate) Mutex<Option<ShutdownHandle>>);
 
 struct LocalOrigin(String);
+struct CommittedOrigin(Mutex<String>);
 
 pub(crate) struct LocalTarget {
     pub(crate) url: Url,
@@ -59,16 +60,18 @@ fn require_local_window(window: &WebviewWindow) -> std::result::Result<(), Strin
     let url = window.url().map_err(|error| error.to_string())?;
     let actual_origin = url.origin().ascii_serialization();
     let allowed = window.app_handle().try_state::<LocalOrigin>();
-    if window.label() != MAIN_WINDOW
-        || !allowed
-            .as_deref()
-            .is_some_and(|origin| origin.0 == actual_origin)
-    {
-        let expected_origin = allowed
-            .as_deref()
-            .map_or("<none>", |origin| origin.0.as_str());
+    let committed = window
+        .app_handle()
+        .try_state::<CommittedOrigin>()
+        .map(|state| state.0.lock().unwrap().clone());
+    let expected = allowed.as_deref().map(|origin| origin.0.as_str());
+    let matches_actual = expected.is_some_and(|origin| origin == actual_origin);
+    let matches_committed = expected.is_some_and(|origin| committed.as_deref() == Some(origin));
+    if window.label() != MAIN_WINDOW || !(matches_actual || matches_committed) {
+        let expected_origin = expected.unwrap_or("<none>");
+        let committed_origin = committed.as_deref().unwrap_or("<none>");
         return Err(format!(
-            "Only available in the local Lunee window (label={}, actual={actual_origin}, expected={expected_origin})",
+            "Only available in the local Lunee window (label={}, actual={actual_origin}, committed={committed_origin}, expected={expected_origin})",
             window.label()
         ));
     }
@@ -275,6 +278,7 @@ fn core_window(
     let local_origin = origin.ascii_serialization();
     if url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "localhost")) {
         app.manage(LocalOrigin(local_origin.clone()));
+        app.manage(CommittedOrigin(Mutex::new(local_origin.clone())));
         app.manage(LocalTarget {
             url: url.clone(),
             origin: local_origin.clone(),
@@ -329,6 +333,9 @@ fn core_window(
                     return;
                 }
                 let loaded_origin = payload.url().origin().ascii_serialization();
+                if let Some(committed) = window.app_handle().try_state::<CommittedOrigin>() {
+                    *committed.0.lock().unwrap() = loaded_origin.clone();
+                }
                 let allowed = loaded_origin == local_origin
                     || window
                         .try_state::<AllowedHosts>()
