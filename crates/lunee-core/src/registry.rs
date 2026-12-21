@@ -584,6 +584,28 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         delete: None,
         resume: None,
     },
+    AcpBuiltin {
+        id: "omp",
+        name: "omp",
+        commands: &["omp"],
+        default_args: &["acp", "--approval-mode=always-ask"],
+        default_env: &[],
+        runtime_scope: lunee_agent_acp::RuntimeScope::Shared,
+        quota: None,
+        delete: None,
+        resume: None,
+    },
+    AcpBuiltin {
+        id: "qoder-cn",
+        name: "Qoder CN",
+        commands: &["qoderclicn", "qodercn-acp"],
+        default_args: &["--acp"],
+        default_env: &[("SHARP_IGNORE_GLOBAL_LIBVIPS", "1")],
+        runtime_scope: lunee_agent_acp::RuntimeScope::Shared,
+        quota: None,
+        delete: None,
+        resume: None,
+    },
 ];
 
 fn built_ins(_settings: &Settings) -> Vec<Arc<dyn Agent>> {
@@ -633,6 +655,9 @@ fn built_ins(_settings: &Settings) -> Vec<Arc<dyn Agent>> {
                         .iter()
                         .map(|(key, value)| (key.into(), value.into())),
                 );
+                if builtin.id == "omp" {
+                    acp_defaults(builtin, &mut custom_spec);
+                }
                 apply_config(&mut custom_spec, config);
                 custom_spec
             } else {
@@ -677,12 +702,6 @@ fn built_ins(_settings: &Settings) -> Vec<Arc<dyn Agent>> {
                 .and_then(|config| config.binary_path.as_ref())
                 .unwrap_or(&custom.command);
             let mut spec = SpawnSpec::new(resolve_command(command));
-            // omp asks the ACP client for tool approvals only under always-ask; Lunee then
-            // answers them itself according to the thread's approval mode (Full access /
-            // Write approval / Always ask), like Paseo's omp modes.
-            if custom.id == "omp" && !custom.args.iter().any(|arg| arg.starts_with("--approval-mode")) {
-                spec.args.push("--approval-mode=always-ask".into());
-            }
             spec.args.extend(custom.args.iter().map(Into::into));
             spec.env.extend(
                 custom
@@ -732,6 +751,28 @@ fn acp_defaults(builtin: &AcpBuiltin, spec: &mut lunee_agent_api::process::Spawn
         if !has_profile {
             spec.args.splice(..0, ["--profile".into(), "acp".into()]);
         }
+    } else if builtin.id == "omp" {
+        let leading_len = leading_options(&spec.args).len();
+        if let Some(index) = spec.args[..leading_len].iter().position(|arg| arg == "acp") {
+            let acp = spec.args.remove(index);
+            spec.args.insert(0, acp);
+        } else {
+            spec.args.insert(0, "acp".into());
+        }
+        let leading_len = leading_options(&spec.args).len();
+        if !spec.args[..leading_len].iter().any(|arg| {
+            arg == "--approval-mode" || arg.to_string_lossy().starts_with("--approval-mode=")
+        }) {
+            spec.args.insert(1, "--approval-mode=always-ask".into());
+        }
+    } else if builtin.id == "qoder-cn"
+        && spec
+            .program
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| stem.eq_ignore_ascii_case("qodercn-acp"))
+    {
+        // Local qodercn-acp wrapper scripts already pass `--acp`.
     } else if builtin.id == "trae" && leading_options(&spec.args).iter().any(|arg| arg == "--acp") {
         // `--acp` is traecli's root-level alias for `acp serve`.
     } else if !builtin.default_args.is_empty() {
@@ -872,6 +913,30 @@ fn builtin_acp_presets_construct_idempotent_args_and_unique_ids() {
     codebuddy_after_sep.args = vec!["--".into(), "--acp".into()];
     acp_defaults(find_builtin("codebuddy"), &mut codebuddy_after_sep);
     assert_eq!(codebuddy_after_sep.args, ["--acp", "--", "--acp"]);
+
+    let mut omp = SpawnSpec::new("omp");
+    acp_defaults(find_builtin("omp"), &mut omp);
+    assert_eq!(omp.args, ["acp", "--approval-mode=always-ask"]);
+
+    let mut omp_custom_mode = SpawnSpec::new("omp");
+    omp_custom_mode.args = vec!["--approval-mode=full".into(), "acp".into()];
+    acp_defaults(find_builtin("omp"), &mut omp_custom_mode);
+    assert_eq!(omp_custom_mode.args, ["acp", "--approval-mode=full"]);
+
+    let mut qoder = SpawnSpec::new("qoderclicn");
+    acp_defaults(find_builtin("qoder-cn"), &mut qoder);
+    assert_eq!(qoder.args, ["--acp"]);
+    assert_eq!(
+        qoder
+            .env
+            .get(std::ffi::OsStr::new("SHARP_IGNORE_GLOBAL_LIBVIPS"))
+            .unwrap(),
+        "1"
+    );
+
+    let mut qoder_wrapper = SpawnSpec::new("/opt/qoder/qodercn-acp");
+    acp_defaults(find_builtin("qoder-cn"), &mut qoder_wrapper);
+    assert!(qoder_wrapper.args.is_empty());
 
     let mut trae = SpawnSpec::new("traecli");
     acp_defaults(find_builtin("trae"), &mut trae);

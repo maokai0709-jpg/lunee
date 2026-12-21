@@ -86,6 +86,8 @@ async fn set_launch_at_login(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() -> Result<()> {
+    #[cfg(unix)]
+    hydrate_shell_path();
     let tag = side_by_side_tag();
     let mut builder = tauri::Builder::default();
     if tag.is_none() {
@@ -963,6 +965,116 @@ pub(crate) fn open_external(app: &AppHandle, url: &Url) {
     let _ = app.opener().open_url(url.as_str(), None::<&str>);
 }
 
+#[cfg(unix)]
+fn extract_shell_path(output: &str) -> Option<&str> {
+    const START: &str = "__LUNEE_PATH__";
+    const END: &str = "__LUNEE_END__";
+    let start = output.find(START)? + START.len();
+    let rest = &output[start..];
+    let end = rest.find(END)?;
+    let path = rest[..end].trim();
+    (!path.is_empty()).then_some(path)
+}
+
+#[cfg(unix)]
+fn merge_path_entries<I>(groups: I) -> Option<std::ffi::OsString>
+where
+    I: IntoIterator<Item = Vec<PathBuf>>,
+{
+    let mut seen = std::collections::HashSet::new();
+    let mut merged = Vec::new();
+    for group in groups {
+        for dir in group {
+            if !dir.is_absolute() || !seen.insert(dir.clone()) {
+                continue;
+            }
+            merged.push(dir);
+        }
+    }
+    if merged.is_empty() {
+        return None;
+    }
+    std::env::join_paths(merged).ok()
+}
+
+#[cfg(unix)]
+fn read_login_shell_path() -> Option<Vec<PathBuf>> {
+    use std::{
+        io::Read,
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+
+    let shell = std::env::var_os("SHELL")
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| {
+            std::ffi::OsString::from(if cfg!(target_os = "macos") {
+                "/bin/zsh"
+            } else {
+                "/bin/sh"
+            })
+        });
+    let mut child = Command::new(shell)
+        .args([
+            "-ilc",
+            "printf '%s%s%s' '__LUNEE_PATH__' \"$PATH\" '__LUNEE_END__'",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = String::new();
+        let _ = stdout.read_to_string(&mut buf);
+        let _ = tx.send(buf);
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        if child.try_wait().ok().flatten().is_some() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let output = rx.recv_timeout(Duration::from_millis(250)).ok()?;
+    let raw = extract_shell_path(&output)?;
+    Some(
+        std::env::split_paths(raw)
+            .filter(|dir| dir.is_absolute())
+            .collect(),
+    )
+}
+
+#[cfg(unix)]
+fn hydrate_shell_path() {
+    let current_raw = std::env::var_os("PATH");
+    let current: Vec<PathBuf> = current_raw
+        .as_deref()
+        .into_iter()
+        .flat_map(|value| std::env::split_paths(value).collect::<Vec<_>>())
+        .filter(|dir| dir.is_absolute())
+        .collect();
+    let shell_dirs = read_login_shell_path().unwrap_or_default();
+    let fallback_dirs: Vec<PathBuf> = lunee_agent_api::detection::search_directories()
+        .into_iter()
+        .filter(|dir| dir.is_dir())
+        .collect();
+    if let Some(merged) = merge_path_entries([shell_dirs, current, fallback_dirs]) {
+        if current_raw.as_deref() != Some(merged.as_os_str()) {
+            std::env::set_var("PATH", merged);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1117,5 +1229,29 @@ mod tests {
             .0
             .iter()
             .all(|&[r, g, b, a]| a == 0 || (r == 0 && g == 0 && b == 0)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shell_path_extraction_and_merge_deduplicate() {
+        let raw = "welcome banner\n__LUNEE_PATH__/opt/homebrew/bin:/usr/bin__LUNEE_END__\nbye\n";
+        assert_eq!(extract_shell_path(raw), Some("/opt/homebrew/bin:/usr/bin"));
+        assert_eq!(extract_shell_path("no markers"), None);
+
+        let merged = merge_path_entries([
+            vec![PathBuf::from("/opt/homebrew/bin"), PathBuf::from("relative")],
+            vec![PathBuf::from("/usr/bin"), PathBuf::from("/opt/homebrew/bin")],
+            vec![PathBuf::from("/usr/local/bin")],
+        ])
+        .unwrap();
+        let parts: Vec<_> = std::env::split_paths(&merged).collect();
+        assert_eq!(
+            parts,
+            vec![
+                PathBuf::from("/opt/homebrew/bin"),
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/usr/local/bin"),
+            ]
+        );
     }
 }

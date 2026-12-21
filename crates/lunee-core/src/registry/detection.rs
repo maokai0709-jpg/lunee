@@ -128,6 +128,7 @@ pub(super) fn acp(command: &str) -> Option<PathBuf> {
         "cursor-agent" => on_path(command).or_else(cursor_install),
         "codebuddy" => on_path(command).or_else(codebuddy_install),
         "traecli" => on_path(command).or_else(trae_install),
+        "qoderclicn" => on_path(command).or_else(qoder_cn_install),
         _ => on_path(command),
     }
 }
@@ -172,6 +173,34 @@ fn codebuddy_install() -> Option<PathBuf> {
     {
         let path = env::home_dir()?.join(".local/bin/codebuddy");
         usable(&path).then_some(path)
+    }
+}
+
+#[cfg(feature = "acp")]
+fn qoder_cn_install() -> Option<PathBuf> {
+    let home = env::home_dir()?;
+    #[cfg(windows)]
+    {
+        let mut candidates = Vec::new();
+        if let Some(local) = env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            for name in ["qoderclicn.exe", "qoderclicn.cmd"] {
+                candidates.push(local.join("qoder-cn/bin").join(name));
+            }
+        }
+        for name in ["qoderclicn.exe", "qoderclicn.cmd"] {
+            candidates.push(home.join(".local/bin").join(name));
+            candidates.push(home.join(".qoder-cn/bin/qoderclicn").join(name));
+        }
+        candidates.into_iter().find(|path| usable(path))
+    }
+    #[cfg(not(windows))]
+    {
+        [
+            home.join(".local/bin/qoderclicn"),
+            home.join(".qoder-cn/bin/qoderclicn/qoderclicn"),
+        ]
+        .into_iter()
+        .find(|path| usable(path))
     }
 }
 
