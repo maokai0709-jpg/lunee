@@ -181,6 +181,7 @@ fn read_hostname() -> String {
     "localhost".to_owned()
 }
 
+#[cfg(not(target_os = "macos"))]
 fn read_uptime_secs() -> u64 {
     std::fs::read_to_string("/proc/uptime")
         .ok()
@@ -189,6 +190,33 @@ fn read_uptime_secs() -> u64 {
         .unwrap_or(0)
 }
 
+#[cfg(target_os = "macos")]
+fn read_uptime_secs() -> u64 {
+    let Ok(name) = std::ffi::CString::new("kern.boottime") else {
+        return 0;
+    };
+    let mut boottime: libc::timeval = unsafe { std::mem::zeroed() };
+    let mut size = std::mem::size_of::<libc::timeval>();
+    let rc = unsafe {
+        libc::sysctlbyname(
+            name.as_ptr(),
+            (&mut boottime as *mut libc::timeval).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 || boottime.tv_sec <= 0 {
+        return 0;
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    now.saturating_sub(boottime.tv_sec as u64)
+}
+
+#[cfg(not(target_os = "macos"))]
 fn read_load_avg() -> [f32; 3] {
     let Ok(text) = std::fs::read_to_string("/proc/loadavg") else {
         return [0.0, 0.0, 0.0];
@@ -200,6 +228,21 @@ fn read_load_avg() -> [f32; 3] {
     [a, b, c]
 }
 
+#[cfg(target_os = "macos")]
+fn read_load_avg() -> [f32; 3] {
+    let mut loads = [0.0f64; 3];
+    let n = unsafe { libc::getloadavg(loads.as_mut_ptr(), 3) };
+    if n <= 0 {
+        return [0.0, 0.0, 0.0];
+    }
+    [
+        if n > 0 { loads[0] as f32 } else { 0.0 },
+        if n > 1 { loads[1] as f32 } else { 0.0 },
+        if n > 2 { loads[2] as f32 } else { 0.0 },
+    ]
+}
+
+#[cfg(not(target_os = "macos"))]
 fn read_cpu_times() -> Option<CpuTimes> {
     let text = std::fs::read_to_string("/proc/stat").ok()?;
     let line = text.lines().find(|l| l.starts_with("cpu "))?;
@@ -224,6 +267,31 @@ fn read_cpu_times() -> Option<CpuTimes> {
     Some(CpuTimes { busy, total })
 }
 
+#[cfg(target_os = "macos")]
+fn read_cpu_times() -> Option<CpuTimes> {
+    let mut info: libc::host_cpu_load_info = unsafe { std::mem::zeroed() };
+    let mut count = libc::HOST_CPU_LOAD_INFO_COUNT;
+    let rc = unsafe {
+        libc::host_statistics(
+            libc::mach_host_self(),
+            libc::HOST_CPU_LOAD_INFO,
+            (&mut info as *mut libc::host_cpu_load_info).cast(),
+            &mut count,
+        )
+    };
+    if rc != libc::KERN_SUCCESS {
+        return None;
+    }
+    let user = info.cpu_ticks[libc::CPU_STATE_USER as usize] as u64;
+    let system = info.cpu_ticks[libc::CPU_STATE_SYSTEM as usize] as u64;
+    let idle = info.cpu_ticks[libc::CPU_STATE_IDLE as usize] as u64;
+    let nice = info.cpu_ticks[libc::CPU_STATE_NICE as usize] as u64;
+    let busy = user + system + nice;
+    let total = busy + idle;
+    Some(CpuTimes { busy, total })
+}
+
+#[cfg(not(target_os = "macos"))]
 fn read_mem_info() -> (u64, u64) {
     let Ok(text) = std::fs::read_to_string("/proc/meminfo") else {
         return (0, 0);
@@ -251,6 +319,53 @@ fn read_mem_info() -> (u64, u64) {
     (used_kib.saturating_mul(1024), total_kib.saturating_mul(1024))
 }
 
+#[cfg(target_os = "macos")]
+fn read_mem_info() -> (u64, u64) {
+    let total_bytes = {
+        let Ok(name) = std::ffi::CString::new("hw.memsize") else {
+            return (0, 0);
+        };
+        let mut mem: u64 = 0;
+        let mut size = std::mem::size_of::<u64>();
+        let rc = unsafe {
+            libc::sysctlbyname(
+                name.as_ptr(),
+                (&mut mem as *mut u64).cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc != 0 {
+            return (0, 0);
+        }
+        mem
+    };
+    if total_bytes == 0 {
+        return (0, 0);
+    }
+    let mut vm: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
+    let mut count = libc::HOST_VM_INFO64_COUNT;
+    let rc = unsafe {
+        libc::host_statistics64(
+            libc::mach_host_self(),
+            libc::HOST_VM_INFO64,
+            (&mut vm as *mut libc::vm_statistics64).cast(),
+            &mut count,
+        )
+    };
+    if rc != libc::KERN_SUCCESS {
+        return (0, total_bytes);
+    }
+    let page_size = unsafe { libc::vm_page_size } as u64;
+    let used_pages = (vm.active_count as u64)
+        .saturating_add(vm.wire_count as u64)
+        .saturating_add(vm.compressor_page_count as u64);
+    let used_bytes = used_pages.saturating_mul(page_size).min(total_bytes);
+    (used_bytes, total_bytes)
+}
+
+#[cfg(not(target_os = "macos"))]
 fn read_net_totals() -> Option<NetTotals> {
     let text = std::fs::read_to_string("/proc/net/dev").ok()?;
     let mut rx_bytes = 0u64;
@@ -280,7 +395,70 @@ fn read_net_totals() -> Option<NetTotals> {
     Some(NetTotals { rx_bytes, tx_bytes })
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
+fn read_net_totals() -> Option<NetTotals> {
+    let mut mib = [
+        libc::CTL_NET,
+        libc::PF_ROUTE,
+        0,
+        0,
+        libc::NET_RT_IFLIST2,
+        0,
+    ];
+    let mut len: libc::size_t = 0;
+    let rc = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            mib.len() as libc::c_uint,
+            std::ptr::null_mut(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 || len == 0 {
+        return None;
+    }
+    let mut buf = vec![0u8; len];
+    let rc = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            mib.len() as libc::c_uint,
+            buf.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    buf.truncate(len);
+
+    let mut rx_bytes = 0u64;
+    let mut tx_bytes = 0u64;
+    let mut offset = 0usize;
+    let hdr_size = std::mem::size_of::<libc::if_msghdr2>();
+    while offset + 4 <= buf.len() {
+        let msg_len = u16::from_ne_bytes([buf[offset], buf[offset + 1]]) as usize;
+        if msg_len == 0 || offset + msg_len > buf.len() {
+            break;
+        }
+        let msg_type = buf[offset + 3] as libc::c_int;
+        if msg_type == libc::RTM_IFINFO2 && msg_len >= hdr_size {
+            let hdr: libc::if_msghdr2 =
+                unsafe { std::ptr::read_unaligned(buf[offset..].as_ptr().cast()) };
+            if hdr.ifm_flags & libc::IFF_LOOPBACK == 0 {
+                rx_bytes = rx_bytes.saturating_add(hdr.ifm_data.ifi_ibytes);
+                tx_bytes = tx_bytes.saturating_add(hdr.ifm_data.ifi_obytes);
+            }
+        }
+        offset += msg_len;
+    }
+    Some(NetTotals { rx_bytes, tx_bytes })
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 fn read_disk_mounts() -> Vec<DiskMountMetrics> {
     let Ok(text) = std::fs::read_to_string("/proc/mounts") else {
         return Vec::new();
@@ -385,11 +563,111 @@ fn read_disk_mounts() -> Vec<DiskMountMetrics> {
     mounts
 }
 
+#[cfg(target_os = "macos")]
+fn read_disk_mounts() -> Vec<DiskMountMetrics> {
+    let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
+    if count <= 0 {
+        return Vec::new();
+    }
+    let mut stats: Vec<libc::statfs> = vec![unsafe { std::mem::zeroed() }; count as usize];
+    let buf_size = (stats.len() * std::mem::size_of::<libc::statfs>()) as libc::c_int;
+    let actual = unsafe { libc::getfsstat(stats.as_mut_ptr(), buf_size, libc::MNT_NOWAIT) };
+    if actual <= 0 {
+        return Vec::new();
+    }
+    stats.truncate(actual as usize);
+
+    // APFS shares container space across `/` and `/System/Volumes/Data` (plus VM/Preboot/etc.).
+    let mut by_container: HashMap<String, DiskMountMetrics> = HashMap::new();
+    for stat in stats {
+        if (stat.f_flags as libc::c_int) & libc::MNT_LOCAL == 0 {
+            continue;
+        }
+        let dev = c_chars_to_string(&stat.f_mntfromname);
+        if !dev.starts_with("/dev/disk") {
+            continue;
+        }
+        let mount_point = c_chars_to_string(&stat.f_mntonname);
+        if mount_point.starts_with("/System/Volumes/")
+            && mount_point != "/System/Volumes/Data"
+        {
+            continue;
+        }
+        if mount_point.starts_with("/private/var/") || mount_point.starts_with("/dev/") {
+            continue;
+        }
+        let total_bytes = stat.f_blocks.saturating_mul(stat.f_bsize as u64);
+        if total_bytes == 0 {
+            continue;
+        }
+        let free_bytes = stat.f_bfree.saturating_mul(stat.f_bsize as u64);
+        let used_bytes = total_bytes.saturating_sub(free_bytes);
+        let used_percent =
+            ((used_bytes as f64 / total_bytes as f64) * 100.0).clamp(0.0, 100.0) as f32;
+        let fs_type = c_chars_to_string(&stat.f_fstypename);
+        let container_key = apfs_container_key(&dev);
+        let metric = DiskMountMetrics {
+            mount_point: if mount_point == "/System/Volumes/Data" {
+                "/".to_owned()
+            } else {
+                mount_point
+            },
+            fs_type,
+            used_bytes,
+            total_bytes,
+            used_percent,
+        };
+        match by_container.get(&container_key) {
+            Some(existing) if existing.mount_point == "/" && metric.mount_point != "/" => {}
+            Some(existing) if existing.mount_point.len() <= metric.mount_point.len() => {}
+            _ => {
+                by_container.insert(container_key, metric);
+            }
+        }
+    }
+
+    let mut mounts: Vec<DiskMountMetrics> = by_container.into_values().collect();
+    mounts.sort_by(|a, b| {
+        if a.mount_point == "/" {
+            std::cmp::Ordering::Less
+        } else if b.mount_point == "/" {
+            std::cmp::Ordering::Greater
+        } else {
+            a.mount_point.cmp(&b.mount_point)
+        }
+    });
+    mounts
+}
+
+#[cfg(target_os = "macos")]
+fn c_chars_to_string(buf: &[libc::c_char]) -> String {
+    let bytes: Vec<u8> = buf
+        .iter()
+        .take_while(|&&c| c != 0)
+        .map(|&c| c as u8)
+        .collect();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// Maps `/dev/disk3s1s1` or `/dev/disk3s5` to `/dev/disk3` so APFS volumes in one container
+/// are counted once.
+#[cfg(any(target_os = "macos", test))]
+fn apfs_container_key(dev: &str) -> String {
+    if let Some(rest) = dev.strip_prefix("/dev/disk") {
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if !digits.is_empty() {
+            return format!("/dev/disk{digits}");
+        }
+    }
+    dev.to_owned()
+}
+
 #[cfg(not(unix))]
 fn read_disk_mounts() -> Vec<DiskMountMetrics> {
     Vec::new()
 }
 
+#[cfg(not(target_os = "macos"))]
 fn unescape_mount_path(raw: &str) -> String {
     raw.replace("\\040", " ")
         .replace("\\011", "\t")
@@ -410,5 +688,13 @@ mod tests {
         assert!(snap.mem_total_bytes > 0);
         assert!(!snap.mounts.is_empty());
         assert_eq!(snap.cpu_history.len(), 1);
+    }
+
+    #[test]
+    fn groups_apfs_volumes_by_container_disk() {
+        assert_eq!(apfs_container_key("/dev/disk3s1s1"), "/dev/disk3");
+        assert_eq!(apfs_container_key("/dev/disk3s5"), "/dev/disk3");
+        assert_eq!(apfs_container_key("/dev/disk12s2"), "/dev/disk12");
+        assert_eq!(apfs_container_key("/dev/sda1"), "/dev/sda1");
     }
 }

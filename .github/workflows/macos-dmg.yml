@@ -70,6 +70,10 @@ jobs:
           pnpm --dir apps/web install --frozen-lockfile
           pnpm --dir apps/web build
 
+      - name: Verify macOS system metrics
+        if: matrix.enabled == true
+        run: cargo test -p lunee-core --target ${{ matrix.target }} system_metrics::tests
+
       - name: Build macOS DMG
         if: matrix.enabled == true
         working-directory: apps/desktop
