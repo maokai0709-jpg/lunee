@@ -643,7 +643,7 @@ export const en = {
   "settings.autoTitleHint": "Applies only to {agents} conversations started in Lunee. When the first message is sent, Lunee asks the agent for a short title in a separate request and saves it as the conversation's name there. The request is not added to the conversation, but each title uses one more model request on your account.",
   "settings.autoTitleNone": "None of the installed agents can write titles.",
   "settings.systemPrompt": "System prompt",
-  "settings.systemPromptHint": "Passed natively when starting a new session (currently supported: Claude Code, Codex, Antigravity, CodeBuddy, Qoder CN). Other agents without a verified native interface are left untouched — your first message is never modified. Leave blank to send nothing.",
+  "settings.systemPromptHint": "Passed natively when starting a new session (currently supported: Claude Code, Codex, Antigravity, CodeBuddy, Qoder CN, omp). Other agents without a verified native interface are left untouched — your first message is never modified. Leave blank to send nothing.",
   "settings.systemPromptEdit": "Edit",
   "settings.systemPromptPlaceholder": "Write instructions applied to new sessions…",
   "settings.bypassMemory.project": "Per project",

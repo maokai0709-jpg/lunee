@@ -645,7 +645,7 @@ export const fr: Record<MessageKey, string> = {
   "settings.autoTitleHint": "S'applique uniquement aux conversations {agents} lancées dans Lunee. Dès l'envoi du premier message, Lunee demande en arrière-plan un titre court dans une requête séparée et l'enregistre comme nom de la conversation. La requête n'est pas ajoutée à la conversation, mais chaque titre consomme une requête de modèle de plus sur votre compte.",
   "settings.autoTitleNone": "Aucun des agents installés ne sait écrire de titre.",
   "settings.systemPrompt": "Prompt système",
-  "settings.systemPromptHint": "Transmis nativement au démarrage d’une nouvelle session (pris en charge actuellement : Claude Code, Codex, Antigravity, CodeBuddy, Qoder CN). Les autres agents sans interface native vérifiée ne sont pas touchés : votre premier message n’est jamais modifié. Laissez vide pour ne rien envoyer.",
+  "settings.systemPromptHint": "Transmis nativement au démarrage d’une nouvelle session (pris en charge actuellement : Claude Code, Codex, Antigravity, CodeBuddy, Qoder CN, omp). Les autres agents sans interface native vérifiée ne sont pas touchés : votre premier message n’est jamais modifié. Laissez vide pour ne rien envoyer.",
   "settings.systemPromptEdit": "Modifier",
   "settings.systemPromptPlaceholder": "Saisissez des instructions pour les nouvelles sessions…",
   "settings.bypassMemory.project": "Par projet",

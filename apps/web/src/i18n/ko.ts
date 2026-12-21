@@ -645,7 +645,7 @@ export const ko: Record<MessageKey, string> = {
   "settings.autoTitleHint": "Lunee에서 시작한 {agents} 대화에만 적용됩니다. 첫 메시지를 보내면 Lunee가 백그라운드에서 별도 요청으로 짧은 제목을 생성해 그 대화 이름으로 저장합니다. 이 요청은 대화에 추가되지 않지만 제목마다 계정의 모델 요청을 한 번 더 사용합니다.",
   "settings.autoTitleNone": "설치된 에이전트 중 제목을 만들 수 있는 것이 없습니다.",
   "settings.systemPrompt": "시스템 프롬프트",
-  "settings.systemPromptHint": "새 세션 시작 시 네이티브 인터페이스로 전달합니다(현재 지원: Claude Code, Codex, Antigravity, CodeBuddy, Qoder CN). 검증된 네이티브 인터페이스가 없는 다른 에이전트는 첫 메시지를 절대 수정하지 않습니다. 비워 두면 아무것도 전송하지 않습니다.",
+  "settings.systemPromptHint": "새 세션 시작 시 네이티브 인터페이스로 전달합니다(현재 지원: Claude Code, Codex, Antigravity, CodeBuddy, Qoder CN, omp). 검증된 네이티브 인터페이스가 없는 다른 에이전트는 첫 메시지를 절대 수정하지 않습니다. 비워 두면 아무것도 전송하지 않습니다.",
   "settings.systemPromptEdit": "편집",
   "settings.systemPromptPlaceholder": "새 세션에 적용할 지시 사항을 입력하세요…",
   "settings.bypassMemory.project": "프로젝트별",

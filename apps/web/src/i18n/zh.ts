@@ -591,7 +591,7 @@ export const zh: Record<MessageKey, string> = {
   "settings.autoTitleHint": "仅对在 Lunee 里新开的 {agents} 对话生效。发出第一条消息后，Lunee 会在后台发一次独立请求生成短标题，存成它自己记录里的对话名。这次请求不会加进对话，但每个标题会多用你账号的一次模型请求。",
   "settings.autoTitleNone": "已安装的 agent 都不能自动起标题。",
   "settings.systemPrompt": "系统提示词",
-  "settings.systemPromptHint": "新建会话时通过原生接口传入（当前支持：Claude Code、Codex、Antigravity、CodeBuddy、Qoder CN）。其他暂无已验证原生接口的 Agent 不会改写或附加到你的首条消息。留空则不注入。",
+  "settings.systemPromptHint": "新建会话时通过原生接口传入（当前支持：Claude Code、Codex、Antigravity、CodeBuddy、Qoder CN、omp）。其他暂无已验证原生接口的 Agent 不会改写或附加到你的首条消息。留空则不注入。",
   "settings.systemPromptEdit": "编辑",
   "settings.systemPromptPlaceholder": "输入应用于新会话的系统提示词…",
   "settings.bypassMemory.project": "按项目",

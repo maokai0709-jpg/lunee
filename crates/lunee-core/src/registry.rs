@@ -618,7 +618,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
-        system_prompt_flag: None,
+        system_prompt_flag: Some("--append-system-prompt"),
     },
     AcpBuiltin {
         id: "qoder-cn",

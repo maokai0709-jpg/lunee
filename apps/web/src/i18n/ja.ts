@@ -645,7 +645,7 @@ export const ja: Record<MessageKey, string> = {
   "settings.autoTitleHint": "Lunee で始めた {agents} の会話のみが対象です。最初のメッセージを送ると、Lunee はバックグラウンドで別のリクエストを出して短いタイトルを作成し、その会話名として保存します。このリクエストは会話には追加されませんが、タイトルごとにアカウントのモデルリクエストを 1 回使います。",
   "settings.autoTitleNone": "インストール済みのエージェントはどれもタイトルを作成できません。",
   "settings.systemPrompt": "システムプロンプト",
-  "settings.systemPromptHint": "新しいセッション開始時にネイティブ経由で渡します（現在対応：Claude Code、Codex、Antigravity、CodeBuddy、Qoder CN）。検証済みネイティブ手段のない他のエージェントでは最初のメッセージは一切変更されません。空欄の場合は送信しません。",
+  "settings.systemPromptHint": "新しいセッション開始時にネイティブ経由で渡します（現在対応：Claude Code、Codex、Antigravity、CodeBuddy、Qoder CN、omp）。検証済みネイティブ手段のない他のエージェントでは最初のメッセージは一切変更されません。空欄の場合は送信しません。",
   "settings.systemPromptEdit": "編集",
   "settings.systemPromptPlaceholder": "新しいセッションに適用する指示を入力…",
   "settings.bypassMemory.project": "プロジェクトごと",
