@@ -312,8 +312,7 @@ fn core_window(
     let (builder, platform, chrome) = (
         builder
             .title_bar_style(tauri::TitleBarStyle::Overlay)
-            .hidden_title(true)
-            .traffic_light_position(traffic_light_inset()),
+            .hidden_title(true),
         "macos",
         "overlay",
     );
@@ -372,6 +371,13 @@ fn core_window(
                                 let win = window.clone();
                                 tauri::async_runtime::spawn(async move {
                                     let _ = win.set_title("Lunee");
+                                    #[cfg(target_os = "macos")]
+                                    {
+                                        let w = win.clone();
+                                        let _ = win.run_on_main_thread(move || {
+                                            center_traffic_lights(&w);
+                                        });
+                                    }
                                     let _ = win.navigate(local_url);
                                 });
                             }
@@ -393,6 +399,13 @@ fn core_window(
                                         let win = window.clone();
                                         tauri::async_runtime::spawn(async move {
                                             let _ = win.set_title(&title);
+                                            #[cfg(target_os = "macos")]
+                                            {
+                                                let w = win.clone();
+                                                let _ = win.run_on_main_thread(move || {
+                                                    center_traffic_lights(&w);
+                                                });
+                                            }
                                             let _ = win.navigate(remote_url);
                                         });
                                     }
@@ -432,6 +445,8 @@ fn core_window(
             }
         })
         .build()?;
+    #[cfg(target_os = "macos")]
+    center_traffic_lights(&window);
     watch_window_close(&window, handle.embedded_core.clone());
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     watch_window_state(&window);
@@ -563,7 +578,7 @@ fn window_builder<'app>(
         .center();
     #[cfg(target_os = "macos")]
     {
-        builder.incognito(true)
+        builder
     }
     #[cfg(target_os = "windows")]
     let builder = builder.additional_browser_args(BROWSER_ARGS);
@@ -635,45 +650,65 @@ pub(crate) fn webview_data_dir(app: &AppHandle, tag: Option<&str>) -> Option<Pat
     })
 }
 
-/// Places the traffic lights so they are centred in the page's top strip. tao grows the title bar
-/// container to `button height + y` and leaves each button at its own distance from the
-/// container's bottom, so a button's top lands at `y` minus that distance. Button size and that
-/// distance change between macOS releases, so they are read from a window that is never shown.
+/// Positions macOS traffic lights using the live window's titlebar views so they stay
+/// vertically centred in the 48pt top bar across macOS releases (including macOS 26 Tahoe)
+/// without relying on a deferred offscreen probe window.
 #[cfg(target_os = "macos")]
-fn traffic_light_inset() -> tauri::LogicalPosition<f64> {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSBackingStoreType, NSWindow, NSWindowButton, NSWindowStyleMask};
-    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+pub(crate) fn center_traffic_lights(window: &WebviewWindow) {
+    use objc2_app_kit::{NSView, NSWindow, NSWindowButton};
+    use objc2_core_foundation::CGPoint;
 
-    let measure = || -> Option<f64> {
-        let mtm = MainThreadMarker::new()?;
-        let style = NSWindowStyleMask::Titled
-            | NSWindowStyleMask::Closable
-            | NSWindowStyleMask::Miniaturizable
-            | NSWindowStyleMask::Resizable
-            | NSWindowStyleMask::FullSizeContentView;
-        let probe = unsafe {
-            NSWindow::initWithContentRect_styleMask_backing_defer(
-                mtm.alloc(),
-                CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(400.0, 300.0)),
-                style,
-                NSBackingStoreType::Buffered,
-                true,
-            )
-        };
-        unsafe { probe.setReleasedWhenClosed(false) };
-        let button = probe.standardWindowButton(NSWindowButton::CloseButton)?;
-        let container = unsafe { button.superview()?.superview()? };
-        let button_rect = button.convertRect_toView(button.bounds(), None);
-        let container_rect = container.convertRect_toView(container.bounds(), None);
-        let from_bottom = button_rect.origin.y - container_rect.origin.y;
-        let height = button_rect.size.height;
-        (height > 0.0 && from_bottom >= 0.0 && from_bottom + height <= container_rect.size.height)
-            .then(|| MACOS_TOPBAR_HEIGHT / 2.0 - height / 2.0 + from_bottom)
+    if window.is_fullscreen().unwrap_or(false) {
+        return;
+    }
+    let Ok(ns_window_ptr) = window.ns_window() else {
+        return;
     };
-    // The fallback is the macOS 15 layout: 16pt buttons 6pt above the bottom of the title bar.
-    let y = measure().unwrap_or(MACOS_TOPBAR_HEIGHT / 2.0 - 8.0 + 6.0);
-    tauri::LogicalPosition::new(16.0, y)
+    if ns_window_ptr.is_null() {
+        return;
+    }
+    unsafe {
+        let ns_window: &NSWindow = &*(ns_window_ptr as *const NSWindow);
+        let Some(close) = ns_window.standardWindowButton(NSWindowButton::CloseButton) else {
+            return;
+        };
+        let Some(mini) = ns_window.standardWindowButton(NSWindowButton::MiniaturizeButton) else {
+            return;
+        };
+        let Some(zoom) = ns_window.standardWindowButton(NSWindowButton::ZoomButton) else {
+            return;
+        };
+        let Some(title_bar) = close.superview() else {
+            return;
+        };
+        let Some(container) = title_bar.superview() else {
+            return;
+        };
+        let window_frame = ns_window.frame();
+        if window_frame.size.height <= 0.0 {
+            return;
+        }
+        let mut container_frame = NSView::frame(&container);
+        container_frame.size.height = MACOS_TOPBAR_HEIGHT;
+        container_frame.origin.y = window_frame.size.height - MACOS_TOPBAR_HEIGHT;
+        container.setFrame(container_frame);
+
+        let close_frame = NSView::frame(&close);
+        let button_height = close_frame.size.height;
+        let spacing = NSView::frame(&mini).origin.x - close_frame.origin.x;
+        let center_in_container = container.bounds().origin.y + MACOS_TOPBAR_HEIGHT / 2.0;
+        let center_in_title_bar =
+            title_bar.convertPoint_fromView(CGPoint::new(0.0, center_in_container), Some(&container));
+        let origin_y = center_in_title_bar.y - button_height / 2.0;
+        for (index, button) in [close, mini, zoom].into_iter().enumerate() {
+            let mut frame = NSView::frame(&button);
+            if spacing > 0.0 {
+                frame.origin.x = 16.0 + (index as f64) * spacing;
+            }
+            frame.origin.y = origin_y;
+            button.setFrameOrigin(frame.origin);
+        }
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -689,6 +724,15 @@ fn lunee_home(app: &AppHandle) -> Option<PathBuf> {
 fn watch_window_close(window: &WebviewWindow, core: Weak<Core>) {
     let w = window.clone();
     window.clone().on_window_event(move |event| {
+        #[cfg(target_os = "macos")]
+        if matches!(
+            event,
+            WindowEvent::Resized(_)
+                | WindowEvent::Focused(true)
+                | WindowEvent::ScaleFactorChanged { .. }
+        ) {
+            center_traffic_lights(&w);
+        }
         if let WindowEvent::CloseRequested { api, .. } = event {
             if cfg!(target_os = "macos")
                 || core.upgrade().is_some_and(|core| core.home.close_to_tray())

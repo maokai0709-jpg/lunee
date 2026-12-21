@@ -12,4 +12,4 @@ The binary forwards the `claude`, `codex`, `acp`, and `antigravity-store` featur
 
 Adapter launch settings and custom ACP registrations take effect when saved. All adapters accept explicit extra arguments and environment overrides. Environment values are stored in plain text in `config.json`, masked in the raw launch log, and masked in settings returned to paired devices. On Unix the Lunee data directory is owner-only (`0700`), with owner-only core data files (`0600`).
 
-The macOS desktop uses a non-persistent WebView. The Windows and Linux desktop use the `webview/` directory under Lunee's data directory. The core stores UI preferences in `state.json` per device, with one shared preferences record for the local desktop.
+The macOS desktop uses the default persistent WebView data store. The Windows and Linux desktop use the `webview/` directory under Lunee's data directory. The core stores UI preferences in `state.json` per device, with one shared preferences record for the local desktop.

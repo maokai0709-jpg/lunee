@@ -1,4 +1,4 @@
-import { CheckIcon, ChevronDownIcon, FolderGit2Icon, FolderXIcon, GitBranchIcon, GitBranchPlusIcon, PlusIcon, RefreshCwIcon, SlidersHorizontalIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, FolderGit2Icon, FolderIcon, FolderXIcon, GitBranchIcon, GitBranchPlusIcon, RefreshCwIcon, SearchIcon, SlidersHorizontalIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { client } from "~/api/client";
 import type { AgentInfo, ConfigOption, SlashCommand, WorktreeInfo, WorktreesResult } from "~/api/types";
@@ -14,9 +14,8 @@ import { SignInMethods } from "../SignIn";
 import { FolderBrowser } from "../FolderBrowser";
 import { MobileSidebarButton } from "../Shell";
 import { isQuickChatFolder, isScratchOrTempPath } from "../sidebar/Sidebar";
-import { Button } from "../ui/button";
-import { Dialog, DialogDescription, DialogPopup, DialogTitle, Menu, MenuGroupLabel, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "../ui/overlay";
-import { Input, Spinner } from "../ui/primitives";
+import { Menu, MenuGroupLabel, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger, Popover, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
+import { Spinner } from "../ui/primitives";
 import { useHeaderChromeClass, useWindowDragProps } from "../WindowChrome";
 import { ThreadTabs } from "../ThreadTabs";
 import { AgentModelPicker } from "./AgentModelPicker";
@@ -103,6 +102,11 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
     if (direct) return direct;
     return Object.values(s.worktrees).find((result) => result.worktrees.some((wt) => samePath(wt.path, worktreeCwd)));
   });
+  const [pendingWorktree, setPendingWorktree] = useState<PendingWorktree | null>(null);
+
+  useEffect(() => {
+    setPendingWorktree(null);
+  }, [worktreeCwd]);
 
   useEffect(() => {
     if (worktreeCwd) void actions.refreshWorktrees(worktreeCwd);
@@ -383,6 +387,31 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
           )}
         </div>
         {needsSignIn && agent ? <SignInCard key={agent.id} agent={agent} /> : null}
+        <div className="mx-auto mb-2 flex w-full max-w-(--chat-content-max-width) flex-wrap items-center gap-1">
+          <ProjectPicker
+            projects={visibleProjects}
+            allProjects={projects}
+            value={effectiveCwd}
+            home={home}
+            activityDays={activityDays}
+            side="bottom"
+            onChange={selectCwd}
+            onAddFolder={() => setBrowsing(true)}
+          />
+          {effectiveCwd && !missingFolder && worktrees?.isRepo ? (
+            <WorktreeControls
+              result={worktrees}
+              cwd={effectiveCwd}
+              home={home}
+              pending={pendingWorktree}
+              onPendingChange={setPendingWorktree}
+              onChangeCwd={(path) => {
+                setPendingWorktree(null);
+                selectCwd(path);
+              }}
+            />
+          ) : null}
+        </div>
         <Composer
           key={draftKey}
           draftKey={draftKey}
@@ -400,7 +429,18 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
               if (option?.currentValue === value && value !== defaults[id]) changed[id] = value;
             }
             savePrefs({ lastAgent: agent.id, ...(realProjectCwd ? { lastProject: realProjectCwd } : {}) });
-            await actions.start(agent.id, effectiveCwd ?? "", content, changed, tabRoot);
+            let targetCwd = effectiveCwd ?? "";
+            if (worktrees?.isRepo && pendingWorktree) {
+              const created = await client().request("workspace.createWorktree", {
+                cwd: targetCwd,
+                branch: pendingWorktree.branch,
+                baseRef: pendingWorktree.intent === "branchOff" ? pendingWorktree.baseRef : null,
+              });
+              actions.setWorktrees(created.worktree.path, created.worktrees);
+              setPendingWorktree(null);
+              targetCwd = created.worktree.path;
+            }
+            await actions.start(agent.id, targetCwd, content, changed, tabRoot);
           }}
           imageInput={agent?.capabilities.imageInput ?? false}
           agent={agent}
@@ -474,22 +514,6 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
               ) : null}
             </>
           }
-          below={
-            <div className="flex min-w-0 flex-wrap items-center gap-1">
-              <ProjectPicker
-                projects={visibleProjects}
-                allProjects={projects}
-                value={effectiveCwd}
-                home={home}
-                activityDays={activityDays}
-                onChange={selectCwd}
-                onAddFolder={() => setBrowsing(true)}
-              />
-              {effectiveCwd && !missingFolder && worktrees?.isRepo ? (
-                <WorktreePicker result={worktrees} cwd={effectiveCwd} home={home} onChange={selectCwd} />
-              ) : null}
-            </div>
-          }
         />
       </div>
       <FolderBrowser open={browsing} onOpenChange={setBrowsing} onChoose={(path) => void chooseProject(path)} />
@@ -498,57 +522,47 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
 }
 
 
-function WorktreePicker({
+type PendingWorktree = { intent: "branchOff" | "checkout"; baseRef: string | null; branch: string | null };
+
+const NEW_WORKTREE_VALUE = "__new_worktree__";
+
+function WorktreeControls({
   result,
   cwd,
   home,
-  onChange,
+  pending,
+  onPendingChange,
+  onChangeCwd,
 }: {
   result: WorktreesResult;
   cwd: string;
   home: string | undefined;
-  onChange: (path: string) => void;
+  pending: PendingWorktree | null;
+  onPendingChange: (next: PendingWorktree | null) => void;
+  onChangeCwd: (path: string) => void;
 }) {
   const t = useT();
   const list = result.worktrees;
+  const mainWorktree = list.find((wt) => wt.isMain) ?? list[0];
+  const extraWorktrees = list.filter((wt) => !mainWorktree || !samePath(wt.path, mainWorktree.path));
   const current = list.find((wt) => samePath(wt.path, cwd)) ?? list.find((wt) => wt.isCurrent);
   const label = (wt: WorktreeInfo) => wt.branch ?? (wt.detached && wt.head ? wt.head.slice(0, 7) : basename(wt.path));
-  const [busy, setBusy] = useState(false);
-  const [newWtOpen, setNewWtOpen] = useState(false);
-  const [wtBranch, setWtBranch] = useState("");
+  const inExistingWorktree = !pending && !!current && !!mainWorktree && !samePath(current.path, mainWorktree.path);
   const [branchOpen, setBranchOpen] = useState(false);
   const [branchesLoading, setBranchesLoading] = useState(false);
   const [branches, setBranches] = useState<string[]>([]);
-  const [currentBranch, setCurrentBranch] = useState<string | null>(null);
-  const [newBranchName, setNewBranchName] = useState("");
+  const [currentBranch, setCurrentBranch] = useState<string | null>(mainWorktree?.branch ?? current?.branch ?? null);
+  const [query, setQuery] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
 
-  const createWorktree = async (branch: string | null) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const created = await client().request("workspace.createWorktree", {
-        cwd,
-        branch: branch && branch.trim() ? branch.trim() : null,
-        baseRef: null,
-      });
-      actions.setWorktrees(created.worktree.path, created.worktrees);
-      setNewWtOpen(false);
-      setWtBranch("");
-      onChange(created.worktree.path);
-      toast.success(t("worktree.created", { branch: created.worktree.branch ?? basename(created.worktree.path) }));
-    } catch (error) {
-      toast.error(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
-  };
+  useEffect(() => {
+    setCurrentBranch(mainWorktree?.branch ?? current?.branch ?? null);
+  }, [cwd, mainWorktree?.branch, current?.branch]);
 
-  const openBranchesDialog = () => {
-    setBranchOpen(true);
-    setNewBranchName("");
+  const loadBranches = () => {
     setBranchesLoading(true);
     void client()
-      .request("workspace.branches", { cwd })
+      .request("workspace.branches", { cwd: mainWorktree?.path ?? cwd })
       .then((res) => {
         setCurrentBranch(res.current);
         setBranches(res.branches);
@@ -557,202 +571,250 @@ function WorktreePicker({
       .finally(() => setBranchesLoading(false));
   };
 
-  const switchBranch = async (branch: string, create: boolean) => {
-    const trimmed = branch.trim();
-    if (!trimmed || busy) return;
-    setBusy(true);
-    try {
-      const res = await client().request("workspace.switchBranch", { cwd, branch: trimmed, create });
-      actions.setWorktrees(cwd, res.worktrees);
-      void actions.refreshGitStatus(cwd);
-      setBranchOpen(false);
-      setNewBranchName("");
-      toast.success(t("worktree.switchedBranch", { branch: res.branch }));
-    } catch (error) {
-      toast.error(errorMessage(error));
-    } finally {
-      setBusy(false);
+  const handleOpenChange = (open: boolean) => {
+    setBranchOpen(open);
+    if (open) {
+      setQuery("");
+      loadBranches();
     }
+  };
+
+  const intent: "branchOff" | "checkout" = pending?.intent ?? "branchOff";
+  const baseBranch = pending?.baseRef ?? currentBranch ?? mainWorktree?.branch ?? null;
+  const trimmedQuery = query.trim();
+  const q = trimmedQuery.toLowerCase();
+  const filteredBranches = useMemo(
+    () => (q ? branches.filter((branch) => branch.toLowerCase().includes(q)) : branches),
+    [branches, q],
+  );
+  const exactMatch = trimmedQuery.length > 0 && branches.some((branch) => branch === trimmedQuery);
+
+  const branchTriggerLabel = pending
+    ? pending.intent === "checkout"
+      ? (pending.branch ?? baseBranch ?? "HEAD")
+      : (pending.branch ?? t("worktree.fromBranch", { branch: baseBranch ?? "HEAD" }))
+    : "";
+
+  const selectBranch = (branch: string) => {
+    if (!pending) return;
+    if (intent === "branchOff") {
+      onPendingChange({ intent: "branchOff", baseRef: branch, branch: null });
+    } else {
+      onPendingChange({ intent: "checkout", baseRef: null, branch });
+    }
+    setBranchOpen(false);
+    setQuery("");
+  };
+
+  const createFromQuery = () => {
+    if (!trimmedQuery || !pending) return;
+    onPendingChange({ intent: "branchOff", baseRef: baseBranch, branch: trimmedQuery });
+    setBranchOpen(false);
+    setQuery("");
   };
 
   return (
     <>
       <Menu>
-        <MenuTrigger className={cn(composerControlClass, "min-w-0 max-w-[12rem] shrink")} aria-label={t("worktree.switch")} disabled={busy}>
-          {busy ? <Spinner className="size-3.5 shrink-0" /> : <FolderGit2Icon className="shrink-0" />}
-          <span className="min-w-0 truncate">{current ? label(current) : t("worktree.badge")}</span>
-          {current && !current.isMain ? <span className="shrink-0 text-2xs text-muted-foreground">{t("worktree.badge")}</span> : null}
+        <MenuTrigger className={cn(composerControlClass, "min-w-0 max-w-[14rem] shrink font-normal text-muted-foreground")} aria-label={t("worktree.switch")}>
+          {pending ? (
+            <GitBranchIcon className="shrink-0" />
+          ) : inExistingWorktree ? (
+            <FolderGit2Icon className="shrink-0" />
+          ) : (
+            <FolderIcon className="shrink-0" />
+          )}
+          <span className="min-w-0 truncate">
+            {pending
+              ? t("worktree.newMode")
+              : inExistingWorktree && current
+                ? label(current)
+                : t("worktree.projectDir")}
+          </span>
           <ChevronDownIcon className="-me-1 size-3 opacity-70" />
         </MenuTrigger>
-        <MenuPopup side="top" align="start" className="w-80">
-          <MenuGroupLabel>{t("worktree.switch")}</MenuGroupLabel>
+        <MenuPopup side="bottom" align="start" sideOffset={6} className="w-[min(24rem,calc(100vw-2rem))]">
           <MenuRadioGroup
-            value={current?.path ?? ""}
+            value={pending ? NEW_WORKTREE_VALUE : (current?.path ?? mainWorktree?.path ?? "")}
             onValueChange={(value) => {
-              const path = String(value);
-              if (path && !samePath(path, cwd)) onChange(path);
+              const selected = String(value);
+              if (selected === NEW_WORKTREE_VALUE) {
+                onPendingChange({
+                  intent: "branchOff",
+                  baseRef: currentBranch ?? mainWorktree?.branch ?? null,
+                  branch: null,
+                });
+                return;
+              }
+              if (selected) onChangeCwd(selected);
             }}
           >
-            {list.map((wt) => (
-              <MenuRadioItem key={wt.path} value={wt.path} className="items-start py-1.5">
-                <span className="flex min-w-0 flex-col">
-                  <span className="flex items-center gap-1.5">
-                    <span className="truncate font-mono text-xs">{label(wt)}</span>
-                    {wt.isMain ? <span className="shrink-0 text-2xs text-muted-foreground">{t("worktree.main")}</span> : null}
-                    {wt.detached ? <span className="shrink-0 text-2xs text-muted-foreground">{t("worktree.detached")}</span> : null}
-                  </span>
-                  <span className="truncate font-mono text-[11px] text-muted-foreground" title={wt.path}>
-                    {tildePath(wt.path, home)}
+            {mainWorktree ? (
+              <MenuRadioItem value={mainWorktree.path} className="py-1.5">
+                <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
+                <span className="flex min-w-0 items-baseline gap-2">
+                  <span className="shrink-0">{t("worktree.projectDir")}</span>
+                  <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={mainWorktree.path}>
+                    {tildePath(mainWorktree.path, home)}
                   </span>
                 </span>
               </MenuRadioItem>
-            ))}
+            ) : null}
+            <MenuRadioItem value={NEW_WORKTREE_VALUE} className="py-1.5">
+              <GitBranchIcon className="size-4 shrink-0 text-muted-foreground" />
+              <span>{t("worktree.newMode")}</span>
+            </MenuRadioItem>
+            {extraWorktrees.length > 0 ? (
+              <>
+                <MenuSeparator />
+                <MenuGroupLabel>{t("worktree.switch")}</MenuGroupLabel>
+                {extraWorktrees.map((wt) => (
+                  <MenuRadioItem key={wt.path} value={wt.path} className="items-start py-1.5">
+                    <span className="flex min-w-0 flex-col">
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate font-mono text-xs">{label(wt)}</span>
+                        {wt.detached ? <span className="shrink-0 text-2xs text-muted-foreground">{t("worktree.detached")}</span> : null}
+                      </span>
+                      <span className="truncate font-mono text-[11px] text-muted-foreground" title={wt.path}>
+                        {tildePath(wt.path, home)}
+                      </span>
+                    </span>
+                  </MenuRadioItem>
+                ))}
+              </>
+            ) : null}
           </MenuRadioGroup>
-          <MenuSeparator />
-          <MenuItem disabled={busy} onClick={() => void createWorktree(null)}>
-            <GitBranchPlusIcon />
-            {busy ? t("worktree.creating") : t("worktree.newAuto")}
-          </MenuItem>
-          <MenuItem
-            disabled={busy}
-            onClick={() => {
-              setWtBranch("");
-              setNewWtOpen(true);
-            }}
-          >
-            <PlusIcon />
-            {t("worktree.newNamed")}
-          </MenuItem>
-          <MenuSeparator />
-          <MenuItem disabled={busy} onClick={openBranchesDialog}>
-            <GitBranchIcon />
-            {t("worktree.branches")}
-          </MenuItem>
         </MenuPopup>
       </Menu>
 
-      <Dialog open={newWtOpen} onOpenChange={(open) => !busy && setNewWtOpen(open)}>
-        <DialogPopup className="w-full max-w-sm">
-          <div className="flex items-start gap-2.5 px-4 pt-4 pe-11">
-            <span className="mt-px flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-              <FolderGit2Icon className="size-4" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <DialogTitle className="text-sm font-semibold leading-7">{t("worktree.newTitle")}</DialogTitle>
-              <DialogDescription className="text-xs leading-snug">{t("worktree.newDesc")}</DialogDescription>
-            </div>
-          </div>
-          <form
-            className="flex flex-col gap-3 px-4 pt-3.5 pb-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void createWorktree(wtBranch);
-            }}
+      {pending ? (
+        <Popover open={branchOpen} onOpenChange={handleOpenChange}>
+          <PopoverTrigger
+            className={cn(composerControlClass, "min-w-0 max-w-[14rem] shrink font-normal text-muted-foreground")}
+            aria-label={t("worktree.branches")}
           >
-            <div className="relative">
-              <GitBranchIcon className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                autoFocus
-                value={wtBranch}
-                onChange={(event) => setWtBranch(event.target.value)}
-                placeholder={t("worktree.branchPlaceholder")}
-                disabled={busy}
-                className="ps-8 font-mono text-xs sm:text-xs"
+            <GitBranchIcon className="shrink-0" />
+            <span className="min-w-0 truncate">{branchTriggerLabel}</span>
+            <ChevronDownIcon className="-me-1 size-3 opacity-70" />
+          </PopoverTrigger>
+          <PopoverPopup
+            side="bottom"
+            align="start"
+            sideOffset={6}
+            initialFocus={inputRef}
+            className="w-[min(22rem,calc(100vw-2rem))] flex-col overflow-hidden p-0"
+          >
+            <div className="flex shrink-0 items-center gap-2 border-b border-border/70 px-3">
+              <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              <input
+                ref={inputRef}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && trimmedQuery) {
+                    event.preventDefault();
+                    if (exactMatch) selectBranch(trimmedQuery);
+                    else createFromQuery();
+                  }
+                }}
+                placeholder={t("worktree.searchBranches")}
+                aria-label={t("worktree.searchBranches")}
+                className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-placeholder"
               />
             </div>
-            <div className="flex justify-end gap-2 pt-1">
-              <Button type="button" variant="ghost" size="sm" onClick={() => setNewWtOpen(false)} disabled={busy}>
-                {t("common.cancel")}
-              </Button>
-              <Button type="submit" size="sm" disabled={busy || !wtBranch.trim()}>
-                {busy ? <Spinner className="size-3.5" /> : null}
-                {t("worktree.create")}
-              </Button>
-            </div>
-          </form>
-        </DialogPopup>
-      </Dialog>
-
-      <Dialog open={branchOpen} onOpenChange={(open) => !busy && setBranchOpen(open)}>
-        <DialogPopup className="w-full max-w-sm">
-          <div className="flex items-center gap-2.5 px-4 pt-4 pe-11">
-            <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-              <GitBranchIcon className="size-4" />
-            </span>
-            <DialogTitle className="min-w-0 truncate text-sm font-semibold">{t("worktree.branchesTitle")}</DialogTitle>
-            {currentBranch ? (
-              <span className="ms-auto inline-flex max-w-[45%] shrink-0 items-center rounded-full border border-border/70 bg-muted/60 px-2 py-0.5 font-mono text-[11px] text-muted-foreground" title={currentBranch}>
-                <span className="truncate">{currentBranch}</span>
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-2.5 py-2">
+              <span className="inline-flex h-6 items-center rounded-full bg-muted px-2.5 text-xs font-medium text-foreground">
+                {t("worktree.tabBranches")}
               </span>
-            ) : null}
-          </div>
-          <DialogDescription className="sr-only">{t("worktree.branchesDesc")}</DialogDescription>
-          <form
-            className="flex items-center gap-2 px-4 pt-3.5"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void switchBranch(newBranchName, true);
-            }}
-          >
-            <div className="relative min-w-0 flex-1">
-              <PlusIcon className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                autoFocus
-                value={newBranchName}
-                onChange={(event) => setNewBranchName(event.target.value)}
-                placeholder={t("worktree.newBranchPlaceholder")}
-                disabled={busy}
-                className="ps-8 font-mono text-xs sm:text-xs"
-              />
-            </div>
-            <Button type="submit" size="sm" disabled={busy || !newBranchName.trim()} className="shrink-0">
-              {busy ? <Spinner className="size-3.5" /> : null}
-              {t("worktree.createAndSwitch")}
-            </Button>
-          </form>
-          <div className="px-4 pt-3.5 pb-3">
-            <div className="mb-1 flex items-center justify-between px-2 text-[11px] font-medium tracking-wide text-muted-foreground">
-              <span>{t("worktree.localBranches")}</span>
-              {branches.length > 0 ? <span className="tabular-nums">{branches.length}</span> : null}
-            </div>
-            {branchesLoading ? (
-              <div className="flex items-center gap-2 px-2 py-3 text-xs text-muted-foreground">
-                <Spinner className="size-3.5" />
-                <span>{t("worktree.loadingBranches")}</span>
+              <div className="inline-flex rounded-full bg-muted/70 p-0.5" role="radiogroup" aria-label={t("worktree.branches")}>
+                <Tip label={t("worktree.branchOffHint")} side="bottom">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={intent === "branchOff"}
+                    onClick={() =>
+                      onPendingChange({
+                        intent: "branchOff",
+                        baseRef: pending.baseRef ?? pending.branch ?? currentBranch ?? mainWorktree?.branch ?? null,
+                        branch: null,
+                      })
+                    }
+                    className={cn(
+                      "h-6 rounded-full px-2.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      intent === "branchOff" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {t("worktree.intentNew")}
+                  </button>
+                </Tip>
+                <Tip label={t("worktree.checkoutHint")} side="bottom">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={intent === "checkout"}
+                    onClick={() =>
+                      onPendingChange({
+                        intent: "checkout",
+                        baseRef: null,
+                        branch: pending.branch ?? pending.baseRef ?? currentBranch ?? mainWorktree?.branch ?? null,
+                      })
+                    }
+                    className={cn(
+                      "h-6 rounded-full px-2.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      intent === "checkout" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {t("worktree.intentCheckout")}
+                  </button>
+                </Tip>
               </div>
-            ) : branches.length === 0 ? (
-              <div className="px-2 py-3 text-xs text-muted-foreground">{t("worktree.noBranches")}</div>
-            ) : (
-              <div className="-mx-1 flex max-h-64 flex-col gap-px overflow-y-auto px-1">
-                {branches.map((branch) => {
-                  const active = branch === currentBranch;
+            </div>
+            <div className="max-h-64 min-h-0 flex-1 overflow-y-auto overscroll-contain p-1">
+              {trimmedQuery && !exactMatch ? (
+                <button
+                  type="button"
+                  onClick={createFromQuery}
+                  className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-sm text-foreground outline-none transition-colors hover:bg-accent focus-visible:bg-accent"
+                >
+                  <GitBranchPlusIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate">{t("worktree.useBranchItem", { branch: trimmedQuery })}</span>
+                </button>
+              ) : null}
+              {branchesLoading ? (
+                <div className="flex items-center gap-2 px-2.5 py-3 text-xs text-muted-foreground">
+                  <Spinner className="size-3.5" />
+                  <span>{t("worktree.loadingBranches")}</span>
+                </div>
+              ) : filteredBranches.length === 0 ? (
+                trimmedQuery && !exactMatch ? null : (
+                  <div className="px-2.5 py-3 text-xs text-muted-foreground">{t("worktree.noBranches")}</div>
+                )
+              ) : (
+                filteredBranches.map((branch) => {
+                  const selected = intent === "branchOff"
+                    ? !pending.branch && branch === baseBranch
+                    : branch === pending.branch;
                   return (
                     <button
                       key={branch}
                       type="button"
-                      disabled={busy || active}
-                      onClick={() => void switchBranch(branch, false)}
+                      onClick={() => selectBranch(branch)}
                       className={cn(
-                        "flex h-8 w-full shrink-0 items-center gap-2 rounded-md px-2 text-left text-[13px] outline-none transition-colors focus-visible:bg-accent disabled:cursor-default",
-                        active ? "bg-accent/60 text-foreground" : "text-foreground/90 hover:bg-accent",
+                        "flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-sm outline-none transition-colors focus-visible:bg-accent",
+                        selected ? "bg-accent/70 text-foreground" : "text-foreground/90 hover:bg-accent",
                       )}
                     >
-                      <GitBranchIcon className={cn("size-3.5 shrink-0", active ? "text-foreground" : "text-muted-foreground")} />
+                      <GitBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
                       <span className="min-w-0 flex-1 truncate">{branch}</span>
-                      {active ? (
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
-                          <CheckIcon className="size-3" />
-                          {t("worktree.current")}
-                        </span>
-                      ) : null}
+                      {selected ? <CheckIcon className="size-3.5 shrink-0 text-foreground" /> : null}
                     </button>
                   );
-                })}
-              </div>
-            )}
-          </div>
-        </DialogPopup>
-      </Dialog>
+                })
+              )}
+            </div>
+          </PopoverPopup>
+        </Popover>
+      ) : null}
     </>
   );
 }

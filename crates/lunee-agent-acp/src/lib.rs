@@ -989,6 +989,66 @@ async fn codebuddy_help_models(spec: &SpawnSpec) -> Option<ConfigOption> {
     })
 }
 
+/// omp lists its configured models (including custom providers such as magpie) via
+/// `omp models --json` without opening an ACP session, which omp cannot delete.
+async fn omp_models_option(spec: &SpawnSpec) -> Option<ConfigOption> {
+    let mut command = tokio::process::Command::new(&spec.program);
+    command
+        .args(["models", "--json"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    for (key, value) in &spec.env {
+        command.env(key, value);
+    }
+    let output = tokio::time::timeout(Duration::from_secs(20), command.output())
+        .await
+        .ok()?
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_omp_models_json(&output.stdout)
+}
+
+fn parse_omp_models_json(stdout: &[u8]) -> Option<ConfigOption> {
+    let data: Value = serde_json::from_slice(stdout).ok()?;
+    let mut seen = std::collections::HashSet::new();
+    let choices: Vec<ConfigChoice> = array(&data["models"])
+        .filter(|model| {
+            model["kind"]
+                .as_str()
+                .is_none_or(|kind| kind == "chat")
+        })
+        .filter_map(|model| {
+            let value = string(model, "selector").or_else(|| string(model, "id"))?;
+            if value.is_empty() || !seen.insert(value.clone()) {
+                return None;
+            }
+            let name = string(model, "name")
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| value.clone());
+            Some(ConfigChoice {
+                value,
+                name,
+                description: None,
+                group: None,
+                danger: false,
+            })
+        })
+        .collect();
+    let current_value = choices.first()?.value.clone();
+    Some(ConfigOption {
+        id: "model".into(),
+        name: "Model".into(),
+        description: None,
+        category: ConfigCategory::Model,
+        current_value,
+        choices,
+    })
+}
+
 #[async_trait]
 impl Agent for AcpAgent {
     fn id(&self) -> &str {
@@ -1244,6 +1304,13 @@ impl Agent for AcpAgent {
             let spec = self.resolved_spec()?;
             return Ok(AgentOptions {
                 options: codebuddy_help_models(&spec).await.into_iter().collect(),
+                commands: Vec::new(),
+            });
+        }
+        if self.id == "omp" {
+            let spec = self.resolved_spec()?;
+            return Ok(AgentOptions {
+                options: omp_models_option(&spec).await.into_iter().collect(),
                 commands: Vec::new(),
             });
         }
@@ -2036,5 +2103,50 @@ mod tests {
             parse_devin_auth_status("unexpected output"),
             (AuthState::Unknown, None)
         );
+    }
+
+    #[test]
+    fn omp_models_json_parses_chat_models() {
+        let json = serde_json::json!({
+            "models": [
+                {
+                    "provider": "magpie",
+                    "kind": "chat",
+                    "id": "agnes-code/agnes-3.0-flash",
+                    "selector": "magpie/agnes-code/agnes-3.0-flash",
+                    "name": "Agnes 3.0 Flash"
+                },
+                {
+                    "provider": "magpie",
+                    "kind": "chat",
+                    "id": "agnes-code/agnes-3.0-flash",
+                    "selector": "magpie/agnes-code/agnes-3.0-flash",
+                    "name": "Duplicate"
+                },
+                {
+                    "provider": "magpie",
+                    "kind": "embedding",
+                    "id": "emb-1",
+                    "selector": "magpie/emb-1",
+                    "name": "Embedding"
+                },
+                {
+                    "provider": "custom",
+                    "id": "model-no-selector",
+                    "name": ""
+                }
+            ]
+        });
+        let option = parse_omp_models_json(json.to_string().as_bytes()).expect("model option");
+        assert_eq!(option.id, "model");
+        assert_eq!(option.category, ConfigCategory::Model);
+        assert_eq!(option.current_value, "magpie/agnes-code/agnes-3.0-flash");
+        assert_eq!(option.choices.len(), 2);
+        assert_eq!(option.choices[0].value, "magpie/agnes-code/agnes-3.0-flash");
+        assert_eq!(option.choices[0].name, "Agnes 3.0 Flash");
+        assert_eq!(option.choices[1].value, "model-no-selector");
+        assert_eq!(option.choices[1].name, "model-no-selector");
+        assert!(parse_omp_models_json(b"{}").is_none());
+        assert!(parse_omp_models_json(b"not json").is_none());
     }
 }

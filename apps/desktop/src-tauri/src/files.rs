@@ -106,6 +106,11 @@ pub async fn open_host(window: WebviewWindow, address: String) -> Result<(), Str
         list.truncate(20);
     }
     let _ = window.set_title(&remote_window_title(&url));
+    #[cfg(target_os = "macos")]
+    {
+        let w = window.clone();
+        let _ = window.run_on_main_thread(move || crate::center_traffic_lights(&w));
+    }
     window.navigate(url).map_err(|e| e.to_string())
 }
 

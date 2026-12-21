@@ -1298,7 +1298,7 @@ export function SidebarContent() {
         (filters.showHidden || !project.hidden) &&
         !worktreeParent.has(normalize(project.path)) &&
         !quickKey(normalize(project.path)) &&
-        (scope === "all" || project.pinned || project.threadCount === 0 || byProject.has(normalize(project.path))),
+        (scope === "all" || project.added || project.pinned || project.threadCount === 0 || byProject.has(normalize(project.path))),
     );
     const known = new Set(projects.map((project) => normalize(project.path)));
     const other = [...byProject.entries()]
@@ -1329,9 +1329,9 @@ export function SidebarContent() {
       const latest = newest ?? (project.threadCount === 0 ? project.lastActivityAt : project.lastRootActivityAt);
       const busy = list.some((thread) => needsThreadAttention(thread) || !!unreadCompleted[thread.id]);
       const containsActive = key === activeKey || list.some((thread) => thread.id === activeId);
-      // Folders the user added (no sessions of their own yet) or pinned stay listed even when empty.
-      const manual = project.pinned || (project.threadCount === 0 && !scoped);
-      const entry = { project, key, list, latest: latest ?? 0, containsActive, manual, sticky: project.pinned || busy || containsActive };
+      // Folders the user added or pinned stay listed in the main list even without visible sessions.
+      const manual = project.added || project.pinned || (project.threadCount === 0 && !scoped);
+      const entry = { project, key, list, latest: latest ?? 0, containsActive, manual, sticky: project.added || project.pinned || busy || containsActive };
       if (entry.sticky) workspaces.push(entry);
       else if (!project.exists || isScratchOrTempPath(project.path)) {
         if (list.length > 0) missing.push(entry);
@@ -1445,7 +1445,7 @@ export function SidebarContent() {
     // A folder discovered from history whose threads are all filtered out (archived, internal,
     // another agent) would render as an empty row; only added, pinned or active folders stay.
     const listed = (entry: ProjectEntry) =>
-      filtering ? entry.list.length > 0 || entry.containsActive : entry.list.length > 0 || entry.manual || entry.sticky || remoteFor(entry) > 0;
+      filtering ? entry.list.length > 0 || entry.containsActive || entry.manual : entry.list.length > 0 || entry.manual || entry.sticky || remoteFor(entry) > 0;
 
     const add = (entry: ProjectEntry, defaultExpanded: boolean, suffix?: string) => {
       const { project, list } = entry;
