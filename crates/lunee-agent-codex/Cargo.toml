@@ -1,0 +1,28 @@
+[package]
+name = "lunee-agent-codex"
+description = "Native Codex app-server adapter for Lunee"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+getrandom = "0.3.4"
+serde_json.workspace = true
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+lunee-agent-api = { path = "../lunee-agent-api" }
+lunee-proto = { path = "../lunee-proto" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Storage_Packaging_Appx",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros"] }
+
+[[test]]
+name = "fake_app_server"
+harness = false

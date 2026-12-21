@@ -1,0 +1,26 @@
+[package]
+name = "lunee-agent-acp"
+description = "Agent Client Protocol v1 adapter for Lunee"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+humantime = "2"
+percent-encoding = "2.3"
+rusqlite = { version = "0.43", default-features = false }
+serde_json.workspace = true
+tokio = { version = "1", features = ["process", "rt", "sync", "time"] }
+lunee-agent-api = { path = "../lunee-agent-api" }
+lunee-proto = { path = "../lunee-proto" }
+lunee-store-sqlite = { path = "../lunee-store-sqlite" }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros"] }
+
+[[test]]
+name = "fake_acp"
+path = "tests/fake_acp.rs"
+harness = false

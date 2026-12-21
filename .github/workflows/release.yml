@@ -1,0 +1,570 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and release
+        required: true
+
+env:
+  RELEASE_TAG: ${{ inputs.tag }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+    with:
+      revision: ${{ inputs.tag }}
+      skip_static_cli: true
+
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    env:
+      RUST_TARGET: ${{ matrix.target }}
+      TARGET_RELEASE_DIR: ${{ matrix.target && format('target/{0}/release', matrix.target) || 'target/release' }}
+    outputs:
+      updater: ${{ steps.signing.outputs.updater }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+          - name: macos-arm64
+            os: macos-latest
+          - name: macos-x64
+            os: macos-latest
+            target: x86_64-apple-darwin
+          - name: linux-x64
+            os: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Verify release version matches tag
+        shell: bash
+        run: |
+          tag_version="${RELEASE_TAG#v}"
+          cargo_version=$(awk '
+            { gsub(/\r/, "") }
+            /^\[workspace\.package\]/ { in_pkg = 1; next }
+            /^\[/ { in_pkg = 0 }
+            in_pkg && /^version = "/ {
+              sub(/^version = "/, "")
+              sub(/".*$/, "")
+              print
+              exit
+            }
+          ' Cargo.toml)
+          tauri_version=$(awk '
+            { gsub(/\r/, "") }
+            /"version"[[:space:]]*:[[:space:]]*"/ {
+              sub(/^.*"version"[[:space:]]*:[[:space:]]*"/, "")
+              sub(/".*$/, "")
+              print
+              exit
+            }
+          ' apps/desktop/src-tauri/tauri.conf.json)
+          if [ "$cargo_version" != "$tag_version" ] || [ "$tauri_version" != "$tag_version" ]; then
+            printf 'Version mismatch: tag=%s Cargo.toml=%s tauri.conf.json=%s\n' "$tag_version" "$cargo_version" "$tauri_version" >&2
+            exit 1
+          fi
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+
+      - name: Install Tauri system dependencies (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential curl wget file libssl-dev \
+            libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
+            libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
+            patchelf xvfb xauth x11-utils libglib2.0-bin libx11-dev
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+          run_install: false
+
+      - name: Build web UI
+        run: |
+          pnpm --dir apps/web install --frozen-lockfile
+          pnpm --dir apps/web build
+
+      # ----- Optional distribution signing -----
+      - name: Detect signing secrets
+        id: signing
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          WINDOWS_CODESIGN_PFX: ${{ secrets.WINDOWS_CODESIGN_PFX }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          LUNEE_UPDATER_PUBKEY: ${{ secrets.LUNEE_UPDATER_PUBKEY }}
+        run: |
+          {
+            echo "apple=$(if [ -n "$APPLE_CERTIFICATE" ] && [ -n "$APPLE_SIGNING_IDENTITY" ]; then echo true; else echo false; fi)"
+            echo "windows=$(if [ -n "$WINDOWS_CODESIGN_PFX" ]; then echo true; else echo false; fi)"
+            echo "updater=$(if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$LUNEE_UPDATER_PUBKEY" ]; then echo true; else echo false; fi)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Enable macOS signing and notarization (optional)
+        # Tauri signs Lunee.app and the DMG. With notarization credentials it staples the ticket to Lunee.app.
+        #   APPLE_CERTIFICATE            base64-encoded .p12 Developer ID cert
+        #   APPLE_CERTIFICATE_PASSWORD   .p12 password
+        #   APPLE_SIGNING_IDENTITY       e.g. "Developer ID Application: Name (TEAMID)"
+        #   APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID   notarization credentials
+        if: runner.os == 'macOS' && steps.signing.outputs.apple == 'true'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          {
+            echo "APPLE_CERTIFICATE=$APPLE_CERTIFICATE"
+            echo "APPLE_CERTIFICATE_PASSWORD=$APPLE_CERTIFICATE_PASSWORD"
+            echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY"
+            echo "APPLE_ID=$APPLE_ID"
+            echo "APPLE_PASSWORD=$APPLE_PASSWORD"
+            echo "APPLE_TEAM_ID=$APPLE_TEAM_ID"
+          } >> "$GITHUB_ENV"
+          if [ -n "$APPLE_ID" ] && [ -n "$APPLE_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
+            echo "LUNEE_VERIFY_NOTARIZATION=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Configure Windows signing (optional)
+        if: runner.os == 'Windows' && steps.signing.outputs.windows == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CODESIGN_PFX: ${{ secrets.WINDOWS_CODESIGN_PFX }}
+          WINDOWS_CODESIGN_PASSWORD: ${{ secrets.WINDOWS_CODESIGN_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "lunee-signing.pfx"
+          $import = @{ FilePath = $pfx; CertStoreLocation = "Cert:\CurrentUser\My" }
+          if ($env:WINDOWS_CODESIGN_PASSWORD) {
+            $import.Password = ConvertTo-SecureString $env:WINDOWS_CODESIGN_PASSWORD -AsPlainText -Force
+          }
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CODESIGN_PFX))
+            $certificates = @(Import-PfxCertificate @import | Where-Object HasPrivateKey)
+            if ($certificates.Count -ne 1) { throw "Expected one signing certificate with a private key" }
+          } finally {
+            if (Test-Path -LiteralPath $pfx) { Remove-Item -LiteralPath $pfx -Force }
+          }
+          $thumbprint = $certificates[0].Thumbprint
+          $config = Join-Path $env:RUNNER_TEMP "lunee-windows-signing.json"
+          @{
+            bundle = @{ windows = @{
+              certificateThumbprint = $thumbprint
+              digestAlgorithm = "sha256"
+              timestampUrl = "http://timestamp.digicert.com"
+              tsp = $true
+            } }
+          } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $config
+          "LUNEE_WINDOWS_SIGNING_CONFIG=$config" >> $env:GITHUB_ENV
+          "LUNEE_WINDOWS_SIGNING_THUMBPRINT=$thumbprint" >> $env:GITHUB_ENV
+
+      - name: Configure updater signing (optional)
+        if: steps.signing.outputs.updater == 'true'
+        shell: pwsh
+        env:
+          LUNEE_UPDATER_PUBKEY: ${{ secrets.LUNEE_UPDATER_PUBKEY }}
+        run: |
+          $config = Join-Path $env:RUNNER_TEMP "lunee-updater.json"
+          @{
+            bundle = @{ createUpdaterArtifacts = $true }
+            plugins = @{ updater = @{ pubkey = $env:LUNEE_UPDATER_PUBKEY.Trim() } }
+          } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $config
+          "LUNEE_UPDATER_CONFIG=$config" >> $env:GITHUB_ENV
+
+      - name: Build desktop app
+        working-directory: apps/desktop
+        shell: pwsh
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: ${{ runner.os == 'Linux' && '1' || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          LUNEE_UPDATER_PUBKEY: ${{ secrets.LUNEE_UPDATER_PUBKEY }}
+        run: |
+          $tauriArgs = @("build")
+          if ($env:RUST_TARGET) { $tauriArgs += @("--target", $env:RUST_TARGET) }
+          if ($env:RUNNER_OS -eq "Windows") { $tauriArgs += @("--bundles", "nsis") }
+          if ($env:LUNEE_WINDOWS_SIGNING_CONFIG) { $tauriArgs += @("--config", $env:LUNEE_WINDOWS_SIGNING_CONFIG) }
+          if ($env:LUNEE_UPDATER_CONFIG) { $tauriArgs += @("--config", $env:LUNEE_UPDATER_CONFIG) }
+          pnpm dlx @tauri-apps/cli@2.12.6 @tauriArgs
+
+      - name: Test Linux AppImage
+        if: runner.os == 'Linux'
+        shell: bash
+        timeout-minutes: 2
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: xvfb-run -a node .github/scripts/smoke-appimage.mjs "$TARGET_RELEASE_DIR"/bundle/appimage/*.AppImage
+
+      - name: Verify macOS bundle signature and microphone configuration
+        if: runner.os == 'macOS'
+        env:
+          DISTRIBUTION_SIGNED: ${{ steps.signing.outputs.apple }}
+        run: |
+          bundles="$TARGET_RELEASE_DIR/bundle"
+          app="$bundles/macos/Lunee.app"
+          expected_arch=$([ "$RUST_TARGET" = "x86_64-apple-darwin" ] && echo x86_64 || echo arm64)
+          test "$(lipo -archs "$app/Contents/MacOS/lunee-desktop" | tr -d '[:space:]')" = "$expected_arch"
+          codesign --verify --strict "$app"
+          test -n "$(plutil -extract NSMicrophoneUsageDescription raw -expect string -o - "$app/Contents/Info.plist")"
+          codesign -d --xml --entitlements - "$app" > "$RUNNER_TEMP/lunee-entitlements.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.device.audio-input' "$RUNNER_TEMP/lunee-entitlements.plist")" = true
+          if [ "$DISTRIBUTION_SIGNED" = true ]; then
+            codesign --verify --strict "$bundles"/dmg/*.dmg
+          fi
+          if [ "${LUNEE_VERIFY_NOTARIZATION:-false}" = true ]; then
+            xcrun stapler validate "$app"
+          fi
+
+      - name: Build lunee CLI
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          features=claude,codex,acp,antigravity-store
+          if [ -n "$RUST_TARGET" ]; then
+            cargo build --release -p lunee-cli --features "$features" --target "$RUST_TARGET"
+          else
+            cargo build --release -p lunee-cli --features "$features"
+          fi
+          ext=""
+          [ "$RUNNER_OS" = Windows ] && ext=".exe"
+          cli="$TARGET_RELEASE_DIR/lunee$ext"
+          if [ "$RUNNER_OS" = macOS ]; then
+            expected_arch=$([ "$RUST_TARGET" = "x86_64-apple-darwin" ] && echo x86_64 || echo arm64)
+            test "$(lipo -archs "$cli" | tr -d '[:space:]')" = "$expected_arch"
+          fi
+          echo "LUNEE_CLI=$cli" >> "$GITHUB_ENV"
+
+      - name: Sign Windows CLI (optional)
+        if: runner.os == 'Windows' && steps.signing.outputs.windows == 'true'
+        shell: pwsh
+        run: |
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          $cli = (Resolve-Path -LiteralPath $env:LUNEE_CLI).Path
+          & $signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /sha1 $env:LUNEE_WINDOWS_SIGNING_THUMBPRINT $cli
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed for lunee.exe" }
+
+      - name: Verify Windows installation and signatures
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $installers = @(Get-ChildItem (Join-Path $env:TARGET_RELEASE_DIR "bundle\nsis\*.exe") -File)
+          if ($installers.Count -ne 1) { throw "Expected one Windows installer" }
+          $installer = $installers[0].FullName
+          $installDir = Join-Path $env:RUNNER_TEMP "lunee-nsis-smoke"
+          $app = Join-Path $installDir "lunee-desktop.exe"
+          $uninstaller = Join-Path $installDir "uninstall.exe"
+          $registration = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Lunee"
+          if ((Test-Path -LiteralPath $installDir) -or (Test-Path -LiteralPath $registration)) {
+            throw "Windows installer verification requires a fresh install location"
+          }
+          try {
+            $install = Start-Process -FilePath $installer -ArgumentList "/S", "/NS", "/D=$installDir" -WindowStyle Hidden -Wait -PassThru
+            if ($install.ExitCode -ne 0 -or !(Test-Path -LiteralPath $app -PathType Leaf) -or
+                !(Test-Path -LiteralPath $uninstaller -PathType Leaf) -or !(Test-Path -LiteralPath $registration)) {
+              throw "Windows installation failed with exit code $($install.ExitCode)"
+            }
+            if ($env:LUNEE_WINDOWS_SIGNING_THUMBPRINT) {
+              $cli = (Resolve-Path -LiteralPath $env:LUNEE_CLI).Path
+              foreach ($file in @($installer, $app, $uninstaller, $cli)) {
+                $signature = Get-AuthenticodeSignature -LiteralPath $file
+                if ($signature.Status -ne "Valid" -or $signature.SignerCertificate.Thumbprint -ne $env:LUNEE_WINDOWS_SIGNING_THUMBPRINT) {
+                  throw "Unexpected Authenticode signature for $file ($($signature.Status))"
+                }
+              }
+            }
+          } finally {
+            if (Test-Path -LiteralPath $uninstaller -PathType Leaf) {
+              $uninstall = Start-Process -FilePath $uninstaller -ArgumentList "/S" -WindowStyle Hidden -Wait -PassThru
+              if ($uninstall.ExitCode -ne 0 -or (Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $uninstaller) -or
+                  (Test-Path -LiteralPath $registration)) {
+                throw "Windows uninstall failed with exit code $($uninstall.ExitCode)"
+              }
+            }
+          }
+
+      - name: Stage release artifacts
+        shell: bash
+        env:
+          ASSET_TARGET: ${{ matrix.name }}
+        run: |
+          set -eu
+          mkdir -p dist-release
+          VERSION="${RELEASE_TAG#v}"
+          B="$TARGET_RELEASE_DIR/bundle"
+          copy_as() {
+            dest="$1"
+            shift
+            if [ "$#" -ne 1 ] || [ ! -s "$1" ]; then
+              printf 'Expected one nonempty bundle for %s, got: %s\n' "$dest" "$*" >&2
+              return 1
+            fi
+            cp -- "$1" "dist-release/$dest"
+          }
+          ext=""
+          case "$RUNNER_OS" in
+            Windows)
+              ext=".exe"
+              copy_as "Lunee-$VERSION-windows-x64-setup.exe" "$B"/nsis/*.exe
+              set -- "$B"/nsis/*.exe.sig
+              if [ "$#" -eq 1 ] && [ -s "$1" ]; then
+                cp -- "$1" "dist-release/Lunee-$VERSION-windows-x64-setup.exe.sig"
+              fi
+              ;;
+            macOS)
+              copy_as "Lunee-$VERSION-$ASSET_TARGET.dmg" "$B"/dmg/*.dmg
+              ditto -c -k --keepParent "$B/macos/Lunee.app" "dist-release/lunee-portable-$ASSET_TARGET.zip"
+              set -- "$B"/macos/*.app.tar.gz
+              if [ "$#" -eq 1 ] && [ -s "$1" ] && [ -s "$1.sig" ]; then
+                cp -- "$1" "dist-release/lunee-updater-$ASSET_TARGET.app.tar.gz"
+                cp -- "$1.sig" "dist-release/lunee-updater-$ASSET_TARGET.app.tar.gz.sig"
+              fi
+              ;;
+            Linux)
+              copy_as "Lunee-$VERSION-linux-x64.AppImage" "$B"/appimage/*.AppImage
+              set -- "$B"/appimage/*.AppImage.sig
+              if [ "$#" -eq 1 ] && [ -s "$1" ]; then
+                cp -- "$1" "dist-release/Lunee-$VERSION-linux-x64.AppImage.sig"
+              fi
+              copy_as "Lunee-$VERSION-linux-x64.deb" "$B"/deb/*.deb
+              ;;
+            *)
+              printf 'Unexpected runner OS: %s\n' "$RUNNER_OS" >&2
+              exit 1
+              ;;
+          esac
+          if [ "$RUNNER_OS" != Linux ]; then
+            test -s "$LUNEE_CLI"
+            cp "$LUNEE_CLI" "dist-release/lunee-cli-$ASSET_TARGET$ext"
+          fi
+          ls -la dist-release
+
+      - name: Upload platform release artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-${{ matrix.name }}
+          path: dist-release/
+          if-no-files-found: error
+          overwrite: true
+
+  linux-cli:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64-cli
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            asset: lunee-cli-linux-x64
+          - name: linux-arm64-cli
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            asset: lunee-cli-linux-arm64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+          run_install: false
+
+      - name: Build web UI
+        run: |
+          pnpm --dir apps/web install --frozen-lockfile
+          pnpm --dir apps/web build
+
+      - name: Install musl tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      - name: Build static CLI
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
+        run: cargo build --release -p lunee-cli --features claude,codex,acp,antigravity-store --target ${{ matrix.target }}
+
+      - name: Test on Alpine
+        run: bash .github/scripts/smoke-static-cli.sh target/${{ matrix.target }}/release/lunee
+
+      - name: Stage release artifact
+        run: |
+          mkdir -p dist-release
+          cp target/${{ matrix.target }}/release/lunee dist-release/${{ matrix.asset }}
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-${{ matrix.name }}
+          path: dist-release/
+          if-no-files-found: error
+          overwrite: true
+
+  draft:
+    needs: [verify, build, linux-cli]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: draft-release-${{ inputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Download platform release artifacts
+        uses: actions/download-artifact@v6
+        with:
+          pattern: release-*
+          path: dist-release
+          merge-multiple: true
+
+      - name: Verify the complete release asset set
+        shell: bash
+        env:
+          GH_REPO: ${{ github.repository }}
+          UPDATER_EXPECTED: ${{ needs.build.outputs.updater }}
+        run: |
+          sigs=$(find dist-release -maxdepth 1 -name '*.sig' -type f -size +0c | wc -l)
+          count=$(find dist-release -maxdepth 1 -name '*' -type f -size +0c | wc -l)
+          if [ "$UPDATER_EXPECTED" = "true" ]; then
+            if [ "$sigs" -ne 4 ] || [ "$count" -ne 18 ]; then
+              printf 'Expected 18 signed release assets with 4 signatures, found count=%s sigs=%s\n' "$count" "$sigs" >&2
+              exit 1
+            fi
+          else
+            if [ "$sigs" -ne 0 ] || [ "$count" -ne 12 ]; then
+              printf 'Expected 12 unsigned release assets, found count=%s sigs=%s\n' "$count" "$sigs" >&2
+              exit 1
+            fi
+          fi
+          node - <<'EOF'
+          const fs = require("fs");
+          const path = require("path");
+          const dir = "dist-release";
+          const tag = process.env.RELEASE_TAG;
+          const version = tag.replace(/^v/i, "");
+          const repo = process.env.GH_REPO;
+          const files = fs.readdirSync(dir);
+          const urlOf = (name) => `https://github.com/${repo}/releases/download/${tag}/${encodeURIComponent(name)}`;
+          if (process.env.UPDATER_EXPECTED === "true") {
+            const pick = (re) => {
+              const match = files.find((name) => re.test(name));
+              if (!match) throw new Error(`Missing release asset matching ${re}`);
+              const sig = `${match}.sig`;
+              if (!files.includes(sig)) throw new Error(`Missing updater signature ${sig}`);
+              return {
+                signature: fs.readFileSync(path.join(dir, sig), "utf8").trim(),
+                url: urlOf(match),
+              };
+            };
+            const manifest = {
+              version,
+              pub_date: new Date().toISOString(),
+              platforms: {
+                "windows-x86_64": pick(/^Lunee-.*-windows-x64-setup\.exe$/),
+                "darwin-aarch64": pick(/^lunee-updater-macos-arm64\.app\.tar\.gz$/),
+                "darwin-x86_64": pick(/^lunee-updater-macos-x64\.app\.tar\.gz$/),
+                "linux-x86_64": pick(/^Lunee-.*-linux-x64\.AppImage$/),
+              },
+            };
+            fs.writeFileSync(path.join(dir, "latest.json"), JSON.stringify(manifest, null, 2) + "\n");
+            for (const name of files) {
+              if (name.endsWith(".sig")) fs.unlinkSync(path.join(dir, name));
+            }
+          }
+          const winExe = `Lunee-${version}-windows-x64-setup.exe`;
+          const macArm = `Lunee-${version}-macos-arm64.dmg`;
+          const macX64 = `Lunee-${version}-macos-x64.dmg`;
+          const linDeb = `Lunee-${version}-linux-x64.deb`;
+          const linApp = `Lunee-${version}-linux-x64.AppImage`;
+          const body = [
+            "## What's changed",
+            "",
+            "<!-- List the user-visible changes here before publishing. Lunee shows this section in Settings > About when the update is offered. -->",
+            "",
+            "## Downloads",
+            "",
+            "| Platform | Download |",
+            "|---|---|",
+            `| **Windows (x64)** | [${winExe}](${urlOf(winExe)}) |`,
+            `| **macOS (Apple Silicon)** | [${macArm}](${urlOf(macArm)}) |`,
+            `| **macOS (Intel)** | [${macX64}](${urlOf(macX64)}) |`,
+            `| **Linux (Debian / Ubuntu)** | [${linDeb}](${urlOf(linDeb)}) |`,
+            `| **Linux (AppImage)** | [${linApp}](${urlOf(linApp)}) |`,
+            "",
+            "<details>",
+            "<summary>Headless CLI &amp; portable archives</summary>",
+            "",
+            `- **Windows CLI:** [lunee-cli-windows-x64.exe](${urlOf("lunee-cli-windows-x64.exe")})`,
+            `- **macOS CLI (Apple Silicon / Intel):** [lunee-cli-macos-arm64](${urlOf("lunee-cli-macos-arm64")}) · [lunee-cli-macos-x64](${urlOf("lunee-cli-macos-x64")})`,
+            `- **Linux CLI, static (x64 / ARM64, also Alpine):** [lunee-cli-linux-x64](${urlOf("lunee-cli-linux-x64")}) · [lunee-cli-linux-arm64](${urlOf("lunee-cli-linux-arm64")})`,
+            `- **macOS portable \`.app\` zips:** [lunee-portable-macos-arm64.zip](${urlOf("lunee-portable-macos-arm64.zip")}) · [lunee-portable-macos-x64.zip](${urlOf("lunee-portable-macos-x64.zip")})`,
+            "",
+            "</details>",
+            "",
+          ].join("\n");
+          fs.writeFileSync("release-body.md", body);
+          EOF
+
+      - name: Attach artifacts to draft release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: Lunee ${{ env.RELEASE_TAG }}
+          body_path: release-body.md
+          fail_on_unmatched_files: true
+          files: dist-release/*

@@ -1,0 +1,30 @@
+[package]
+name = "lunee-cli"
+description = "Lunee command-line interface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+claude = ["lunee-core/claude"]
+codex = ["lunee-core/codex"]
+acp = ["lunee-core/acp"]
+antigravity-store = ["lunee-core/antigravity-store"]
+
+[[bin]]
+name = "lunee"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+open = "5"
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+lunee-agent-api = { path = "../lunee-agent-api" }
+lunee-core = { path = "../lunee-core" }
+lunee-proto = { path = "../lunee-proto" }
+
+[dev-dependencies]
+tempfile = "3"

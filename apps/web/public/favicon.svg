@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="lbg" x1="10" y1="4" x2="54" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1E2554"/>
+      <stop offset="0.52" stop-color="#171E44"/>
+      <stop offset="1" stop-color="#0B1124"/>
+    </linearGradient>
+    <radialGradient id="lglow" cx="38" cy="24" r="28" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#A5B4FC" stop-opacity="0.34"/>
+      <stop offset="0.6" stop-color="#6366F1" stop-opacity="0.1"/>
+      <stop offset="1" stop-color="#6366F1" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="lmoon" x1="18" y1="16" x2="46" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.55" stop-color="#E2E8FF"/>
+      <stop offset="1" stop-color="#B8C5FF"/>
+    </linearGradient>
+    <linearGradient id="lstar" x1="38" y1="14" x2="48" y2="26" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#C7D2FE"/>
+    </linearGradient>
+  </defs>
+  <rect x="2.5" y="2.5" width="59" height="59" rx="14.5" fill="url(#lbg)"/>
+  <rect x="2.5" y="2.5" width="59" height="59" rx="14.5" fill="url(#lglow)"/>
+  <rect x="3" y="3" width="58" height="58" rx="14" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1"/>
+  <path d="M37.4 15.2A17.6 17.6 0 1 0 49.4 39.2a14.3 14.3 0 1 1-12-24Z" fill="url(#lmoon)"/>
+  <path d="M44.2 15.6l1.35 3.65 3.65 1.35-3.65 1.35-1.35 3.65-1.35-3.65-3.65-1.35 3.65-1.35 1.35-3.65Z" fill="url(#lstar)"/>
+</svg>
