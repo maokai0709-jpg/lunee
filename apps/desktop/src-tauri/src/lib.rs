@@ -57,11 +57,20 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 fn require_local_window(window: &WebviewWindow) -> std::result::Result<(), String> {
     let url = window.url().map_err(|error| error.to_string())?;
-    let allowed = window.try_state::<LocalOrigin>();
+    let actual_origin = url.origin().ascii_serialization();
+    let allowed = window.app_handle().try_state::<LocalOrigin>();
     if window.label() != MAIN_WINDOW
-        || !allowed.is_some_and(|origin| origin.0 == url.origin().ascii_serialization())
+        || !allowed
+            .as_deref()
+            .is_some_and(|origin| origin.0 == actual_origin)
     {
-        return Err("Only available in the local Lunee window".into());
+        let expected_origin = allowed
+            .as_deref()
+            .map_or("<none>", |origin| origin.0.as_str());
+        return Err(format!(
+            "Only available in the local Lunee window (label={}, actual={actual_origin}, expected={expected_origin})",
+            window.label()
+        ));
     }
     Ok(())
 }

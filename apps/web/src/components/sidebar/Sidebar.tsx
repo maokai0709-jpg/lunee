@@ -953,7 +953,7 @@ function VirtualRows({
               ) : (
                 <div className={cn(
                   "flex h-full items-center text-xs text-sidebar-muted-foreground",
-                  row.nested ? "ps-10" : "ps-9",
+                  row.nested ? "ps-10" : "px-(--sidebar-row-content-inset)",
                   row.inProject && (row.nested ? "ps-12" : "ps-11"),
                 )}>{row.text}</div>
               )}

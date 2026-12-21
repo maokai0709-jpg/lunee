@@ -645,7 +645,7 @@ export const zhHant: Record<MessageKey, string> = {
   "settings.autoTitleHint": "僅對在 Lunee 中新開啟的 {agents} 對話生效。送出第一則訊息後，Lunee 會在背景發送一次獨立請求產生短標題，存成它自己紀錄中的對話名稱。這次請求不會加入對話，但每個標題都會多用你帳號的一次模型請求。",
   "settings.autoTitleNone": "已安裝的 agent 都無法自動命名。",
   "settings.systemPrompt": "系統提示詞",
-  "settings.systemPromptHint": "開啟新對話時生效。Claude 與 Codex 透過原生指令參數傳入，ACP Agent 附加在首則訊息前。留空則不注入。",
+  "settings.systemPromptHint": "建立新對話時透過原生介面傳入（目前支援：Claude Code、Codex、Antigravity、CodeBuddy、Qoder CN）。其他尚無已驗證原生介面的 Agent 不會改寫或附加到你的首則訊息。留空則不注入。",
   "settings.systemPromptEdit": "編輯",
   "settings.systemPromptPlaceholder": "輸入套用於新對話的系統提示詞…",
   "settings.bypassMemory.project": "依專案",

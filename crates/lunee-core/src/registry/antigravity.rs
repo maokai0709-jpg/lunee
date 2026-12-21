@@ -229,6 +229,17 @@ impl Agent for Antigravity {
         self.acp.start(req, sink).await
     }
 
+    async fn start_with_system_prompt(
+        &self,
+        req: StartRequest,
+        system_prompt: Option<&str>,
+        sink: EventSink,
+    ) -> Result<Arc<dyn Session>> {
+        self.acp
+            .start_with_system_prompt(req, system_prompt, sink)
+            .await
+    }
+
     async fn attach(
         &self,
         native_id: &str,

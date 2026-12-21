@@ -79,6 +79,7 @@ pub struct AcpAgent {
     quota: Option<Arc<quota::QuotaReader>>,
     delete_command: Option<DeleteCommand>,
     resume_command: Option<Vec<String>>,
+    system_prompt_flag: Option<&'static str>,
     /// Unused sessions Lunee opened to read options, deleted with `delete_command` once the
     /// agent process that holds them has stopped.
     unused: Arc<Mutex<Vec<String>>>,
@@ -94,6 +95,7 @@ struct Runtime {
     auth_probe: OnceCell<()>,
     unused: Option<Arc<Mutex<Vec<String>>>>,
     last_used: Mutex<Instant>,
+    system_prompt: Option<String>,
 }
 
 const PREPARED_TTL: Duration = Duration::from_secs(60);
@@ -130,6 +132,7 @@ pub(crate) struct Capabilities {
     delete: bool,
     fork: bool,
     fork_point: Option<ForkPointProtocol>,
+    antigravity_system_prompt_append: bool,
     quota: Option<(Arc<quota::QuotaReader>, SpawnSpec)>,
 }
 
@@ -153,8 +156,14 @@ impl AcpAgent {
             quota: None,
             delete_command: None,
             resume_command: None,
+            system_prompt_flag: None,
             unused: Arc::default(),
         }
+    }
+
+    pub fn with_system_prompt_flag(mut self, flag: &'static str) -> Self {
+        self.system_prompt_flag = Some(flag);
+        self
     }
 
     pub fn with_runtime_scope(mut self, scope: RuntimeScope) -> Self {
@@ -263,18 +272,34 @@ impl AcpAgent {
     }
 
     async fn runtime(&self, cwd: Option<&Path>) -> Result<Arc<Runtime>> {
+        self.runtime_with_prompt(cwd, None).await
+    }
+
+    async fn runtime_with_prompt(
+        &self,
+        cwd: Option<&Path>,
+        system_prompt: Option<Option<&str>>,
+    ) -> Result<Arc<Runtime>> {
         let key = self.runtime_key(cwd);
         let slot = self.runtime_slot(key.clone());
         let mut current = slot.lock().await;
-        if let Some(runtime) = current
-            .as_ref()
-            .filter(|runtime| runtime.connection.alive())
-        {
+        let desired_prompt = system_prompt.map(|prompt| prompt.map(str::to_owned));
+        if let Some(runtime) = current.as_ref().filter(|runtime| {
+            runtime.connection.alive()
+                && match (&desired_prompt, self.system_prompt_flag) {
+                    (Some(desired), Some(_)) => &runtime.system_prompt == desired,
+                    _ => true,
+                }
+        }) {
             runtime.touch();
             return Ok(Arc::clone(runtime));
         }
         *current = None;
         let mut spec = self.resolved_spec()?;
+        let spawned_prompt = desired_prompt.flatten();
+        if let (Some(flag), Some(prompt)) = (self.system_prompt_flag, spawned_prompt.as_deref()) {
+            spec.args.push(format!("{flag}={prompt}").into());
+        }
         match (&key, cwd) {
             (RuntimeKey::Workspace(_), Some(cwd)) => {
                 spec.cwd = Some(cwd.to_owned());
@@ -344,6 +369,7 @@ impl AcpAgent {
                 .is_some()
                 .then(|| Arc::clone(&self.unused)),
             last_used: Mutex::new(Instant::now()),
+            system_prompt: spawned_prompt,
             capabilities: Capabilities {
                 image: agent["promptCapabilities"]["image"]
                     .as_bool()
@@ -362,6 +388,10 @@ impl AcpAgent {
                 delete: supports("delete"),
                 fork,
                 fork_point,
+                antigravity_system_prompt_append: agent["_meta"]["antigravity"]["systemPrompt"]
+                    ["append"]
+                    .as_bool()
+                    == Some(true),
                 quota: self.quota.clone().zip(self.resolved_spec().ok()),
             },
             methods: array(&initial["authMethods"])
@@ -380,6 +410,93 @@ impl AcpAgent {
         self.record_connection(&runtime.connection);
         *current = Some(Arc::clone(&runtime));
         Ok(runtime)
+    }
+
+    async fn start_inner(
+        &self,
+        req: StartRequest,
+        system_prompt: Option<Option<&str>>,
+        sink: EventSink,
+    ) -> Result<Arc<dyn Session>> {
+        let cwd = self.cwd(Some(&req.cwd))?;
+        let runtime_prompt = if self.system_prompt_flag.is_some() {
+            system_prompt
+        } else {
+            None
+        };
+        let runtime = self.runtime_with_prompt(Some(&cwd), runtime_prompt).await?;
+        let session_prompt = system_prompt.flatten().filter(|_| runtime.capabilities.antigravity_system_prompt_append);
+        mapping::prompt(&req.content, &cwd, runtime.capabilities.image)?;
+        let mut choices = req.options;
+        let permissions = runtime
+            .permission_preset(&cwd, choices.remove(KIRO_PERMISSIONS).as_deref())
+            .await?;
+        let uses_default_permissions = permissions
+            .as_ref()
+            .is_none_or(|option| option.current_value == KIRO_DEFAULT_PERMISSIONS);
+        let (session, reused) = {
+            let _lifecycle = runtime.connection.lifecycle.lock().await;
+            let previous = runtime.prepared.lock().unwrap().take();
+            match previous {
+                Some((created, session))
+                    if session.cwd == cwd
+                        && created.elapsed() < PREPARED_TTL
+                        && uses_default_permissions
+                        && session_prompt.is_none() =>
+                {
+                    session.activate(&Value::Null, sink);
+                    (session, true)
+                }
+                previous => {
+                    if let Some((_, session)) = previous {
+                        runtime.discard_prepared(session).await;
+                    }
+                    (
+                        self.new_session(
+                            &runtime,
+                            cwd.clone(),
+                            Some(sink),
+                            permissions.as_ref(),
+                            session_prompt,
+                        )
+                        .await?,
+                        false,
+                    )
+                }
+            }
+        };
+        session.capture_initial_options();
+        self.remember(&session.id, &cwd);
+        let applied = apply_options(&session, &choices, reused)
+            .await
+            .and_then(|()| {
+                let current = session.options().options;
+                if let Some((id, value)) = choices.iter().find(|(id, value)| {
+                    !current
+                        .iter()
+                        .any(|option| option.id == **id && option.current_value == **value)
+                }) {
+                    return Err(AgentError::new(
+                        ErrorCode::BadRequest,
+                        format!("The agent did not apply {id}={value}. Load the available options and try again"),
+                    ));
+                }
+                Ok(())
+            });
+        match applied {
+            Ok(()) => {}
+            Err(error) => {
+                // Prompt has not been sent yet; clean up the empty native session when supported.
+                let _lifecycle = runtime.connection.lifecycle.lock().await;
+                runtime.discard_prepared(session).await;
+                return Err(error);
+            }
+        }
+        if let Err(error) = session.send(req.content).await {
+            session.detach().await;
+            return Err(error);
+        }
+        Ok(session)
     }
 
     async fn runtime_for_session(
@@ -658,14 +775,16 @@ impl AcpAgent {
         cwd: PathBuf,
         sink: Option<EventSink>,
         permissions: Option<&ConfigOption>,
+        system_prompt: Option<&str>,
     ) -> Result<Arc<AcpSession>> {
         let _capture = runtime.connection.capture_new();
-        let result = runtime
-            .call(
-                "session/new",
-                with_permissions(json!({ "cwd": cwd, "mcpServers": [] }), permissions),
-            )
-            .await?;
+        let mut params = with_permissions(json!({ "cwd": cwd, "mcpServers": [] }), permissions);
+        if let Some(prompt) =
+            system_prompt.filter(|_| runtime.capabilities.antigravity_system_prompt_append)
+        {
+            params["_meta"]["antigravity"]["systemPrompt"]["append"] = json!(prompt);
+        }
+        let result = runtime.call("session/new", params).await?;
         let id = string(&result, "sessionId").ok_or_else(|| {
             AgentError::new(ErrorCode::Internal, "ACP session/new omitted sessionId")
         })?;
@@ -1167,7 +1286,7 @@ impl Agent for AcpAgent {
                     runtime.discard_prepared(session).await;
                 }
                 let permissions = runtime.permission_preset(&cwd, None).await?;
-                self.new_session(&runtime, cwd, None, permissions.as_ref())
+                self.new_session(&runtime, cwd, None, permissions.as_ref(), None)
                     .await?
             }
         };
@@ -1316,92 +1435,15 @@ impl Agent for AcpAgent {
 
     async fn start_with_system_prompt(
         &self,
-        mut req: StartRequest,
+        req: StartRequest,
         system_prompt: Option<&str>,
         sink: EventSink,
     ) -> Result<Arc<dyn Session>> {
-        if let Some(prompt) = system_prompt {
-            if let Some(lunee_proto::ContentBlock::Text { text }) = req.content.first_mut() {
-                *text = format!("{prompt}\n\n{text}");
-            } else {
-                req.content.insert(
-                    0,
-                    lunee_proto::ContentBlock::Text {
-                        text: prompt.to_owned(),
-                    },
-                );
-            }
-        }
-        self.start(req, sink).await
+        self.start_inner(req, Some(system_prompt), sink).await
     }
 
     async fn start(&self, req: StartRequest, sink: EventSink) -> Result<Arc<dyn Session>> {
-        let cwd = self.cwd(Some(&req.cwd))?;
-        let runtime = self.runtime(Some(&cwd)).await?;
-        mapping::prompt(&req.content, &cwd, runtime.capabilities.image)?;
-        let mut choices = req.options;
-        let permissions = runtime
-            .permission_preset(&cwd, choices.remove(KIRO_PERMISSIONS).as_deref())
-            .await?;
-        let uses_default_permissions = permissions
-            .as_ref()
-            .is_none_or(|option| option.current_value == KIRO_DEFAULT_PERMISSIONS);
-        let (session, reused) = {
-            let _lifecycle = runtime.connection.lifecycle.lock().await;
-            let previous = runtime.prepared.lock().unwrap().take();
-            match previous {
-                Some((created, session))
-                    if session.cwd == cwd
-                        && created.elapsed() < PREPARED_TTL
-                        && uses_default_permissions =>
-                {
-                    session.activate(&Value::Null, sink);
-                    (session, true)
-                }
-                previous => {
-                    if let Some((_, session)) = previous {
-                        runtime.discard_prepared(session).await;
-                    }
-                    (
-                        self.new_session(&runtime, cwd.clone(), Some(sink), permissions.as_ref())
-                            .await?,
-                        false,
-                    )
-                }
-            }
-        };
-        session.capture_initial_options();
-        self.remember(&session.id, &cwd);
-        let applied = apply_options(&session, &choices, reused)
-            .await
-            .and_then(|()| {
-                let current = session.options().options;
-                if let Some((id, value)) = choices.iter().find(|(id, value)| {
-                    !current
-                        .iter()
-                        .any(|option| option.id == **id && option.current_value == **value)
-                }) {
-                    return Err(AgentError::new(
-                        ErrorCode::BadRequest,
-                        format!("The agent did not apply {id}={value}. Load the available options and try again"),
-                    ));
-                }
-                Ok(())
-            });
-        match applied {
-            Ok(()) => {}
-            Err(error) => {
-                // Prompt has not been sent yet; clean up the empty native session when supported.
-                let _lifecycle = runtime.connection.lifecycle.lock().await;
-                runtime.discard_prepared(session).await;
-                return Err(error);
-            }
-        }
-        if let Err(error) = session.send(req.content).await {
-            session.detach().await;
-            return Err(error);
-        }
-        Ok(session)
+        self.start_inner(req, None, sink).await
     }
 
     async fn attach(

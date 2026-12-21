@@ -335,6 +335,8 @@ pub(crate) struct AcpBuiltin {
     pub delete: Option<lunee_agent_acp::DeleteCommand>,
     /// The agent's own command that resumes a session in a terminal; `{id}` is the session ID.
     pub resume: Option<&'static [&'static str]>,
+    /// Native CLI flag used to append a global system prompt when spawning the ACP server.
+    pub system_prompt_flag: Option<&'static str>,
 }
 
 #[cfg(feature = "acp")]
@@ -349,6 +351,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: Some(lunee_agent_acp::QuotaCommand::ANTIGRAVITY),
         delete: Some(lunee_agent_acp::DeleteCommand::ANTIGRAVITY),
         resume: Some(&["agy", "--conversation", "{id}"]),
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "devin",
@@ -360,6 +363,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "kiro",
@@ -371,6 +375,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: Some(&["kiro-cli", "chat", "--resume-id", "{id}"]),
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "gemini",
@@ -382,6 +387,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "opencode",
@@ -393,6 +399,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "cursor",
@@ -404,6 +411,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "copilot",
@@ -415,6 +423,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "goose",
@@ -426,6 +435,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "cline",
@@ -437,6 +447,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "kimi",
@@ -448,6 +459,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "qwen-code",
@@ -459,6 +471,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "droid",
@@ -473,6 +486,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "amp",
@@ -484,6 +498,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "auggie",
@@ -495,6 +510,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "vibe",
@@ -506,6 +522,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "kilo",
@@ -517,6 +534,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "grok",
@@ -528,6 +546,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "deepseek",
@@ -539,6 +558,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "codebuddy",
@@ -550,6 +570,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: Some("--append-system-prompt"),
     },
     AcpBuiltin {
         id: "pi",
@@ -561,6 +582,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "trae",
@@ -572,6 +594,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "rovo",
@@ -583,6 +606,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "omp",
@@ -594,6 +618,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: None,
     },
     AcpBuiltin {
         id: "qoder-cn",
@@ -605,6 +630,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         quota: None,
         delete: None,
         resume: None,
+        system_prompt_flag: Some("--append-system-prompt"),
     },
 ];
 
@@ -679,6 +705,9 @@ fn built_ins(_settings: &Settings) -> Vec<Arc<dyn Agent>> {
             }
             if let Some(command) = builtin.resume {
                 agent = agent.with_resume_command(command);
+            }
+            if let Some(flag) = builtin.system_prompt_flag {
+                agent = agent.with_system_prompt_flag(flag);
             }
             #[cfg(feature = "antigravity-store")]
             if builtin.id == "antigravity" {

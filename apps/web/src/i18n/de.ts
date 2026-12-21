@@ -645,7 +645,7 @@ export const de: Record<MessageKey, string> = {
   "settings.autoTitleHint": "Gilt nur für in Lunee gestartete {agents}-Unterhaltungen. Beim Senden der ersten Nachricht bittet Lunee den Agenten im Hintergrund in einer separaten Anfrage um einen kurzen Titel und speichert ihn dort als Namen der Unterhaltung. Die Anfrage wird der Unterhaltung nicht hinzugefügt, aber jeder Titel kostet eine weitere Modellanfrage deines Kontos.",
   "settings.autoTitleNone": "Keiner der installierten Agenten kann Titel schreiben.",
   "settings.systemPrompt": "System-Prompt",
-  "settings.systemPromptHint": "Wird beim Start neuer Sitzungen übergeben. Claude und Codex nutzen native Anweisungen; ACP-Agenten stellen es der ersten Nachricht voran. Leer lassen, um nichts zu senden.",
+  "settings.systemPromptHint": "Wird beim Start neuer Sitzungen nativ übergeben (derzeit unterstützt: Claude Code, Codex, Antigravity, CodeBuddy, Qoder CN). Andere Agenten ohne bestätigte native Schnittstelle bleiben unverändert – deine erste Nachricht wird nie geändert. Leer lassen, um nichts zu senden.",
   "settings.systemPromptEdit": "Bearbeiten",
   "settings.systemPromptPlaceholder": "Anweisungen für neue Sitzungen eingeben…",
   "settings.bypassMemory.project": "Pro Projekt",

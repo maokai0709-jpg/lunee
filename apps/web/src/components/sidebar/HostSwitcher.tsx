@@ -4,7 +4,6 @@ import {
   MonitorIcon,
   PlusIcon,
   ServerIcon,
-  SettingsIcon,
   XIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -33,7 +32,7 @@ import {
 } from "~/lib/desktopChrome";
 import { cn } from "~/lib/utils";
 import { addRecentHost, removeRecentHost, usePrefs } from "~/state/prefs";
-import { actions, useStore } from "~/state/store";
+import { useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 
 function formatLatency(ms: number | null): string | null {
@@ -286,7 +285,7 @@ export function HostSwitcher() {
             })}
           </div>
 
-          <div className="flex items-center justify-between border-t border-border/60 px-1.5 py-1.5">
+          <div className="flex items-center border-t border-border/60 px-1.5 py-1.5">
             <button
               type="button"
               onClick={handleOpenAdd}
@@ -294,17 +293,6 @@ export function HostSwitcher() {
             >
               <PlusIcon className="size-4 text-muted-foreground" />
               <span>{t("host.add")}</span>
-            </button>
-            <button
-              type="button"
-              aria-label={t("host.manage")}
-              onClick={() => {
-                setOpen(false);
-                actions.navigate({ view: "settings", section: "remote" });
-              }}
-              className="flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-foreground"
-            >
-              <SettingsIcon className="size-4" />
             </button>
           </div>
         </PopoverPopup>
