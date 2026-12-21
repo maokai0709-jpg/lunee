@@ -1,0 +1,96 @@
+name: macOS DMG
+
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: macOS architecture to build
+        required: true
+        default: arm64
+        type: choice
+        options:
+          - arm64
+          - x64
+          - both
+
+permissions:
+  contents: read
+
+jobs:
+  dmg:
+    name: macos-${{ matrix.name }}
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: arm64
+            target: aarch64-apple-darwin
+            enabled: ${{ inputs.arch == 'arm64' || inputs.arch == 'both' }}
+          - name: x64
+            target: x86_64-apple-darwin
+            enabled: ${{ inputs.arch == 'x64' || inputs.arch == 'both' }}
+    steps:
+      - name: Skip unselected architecture
+        if: matrix.enabled != true
+        run: echo "Skipping ${{ matrix.name }}"
+
+      - name: Checkout
+        if: matrix.enabled == true
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        if: matrix.enabled == true
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo artifacts
+        if: matrix.enabled == true
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-dmg-${{ matrix.name }}
+
+      - name: Set up Node.js
+        if: matrix.enabled == true
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Set up pnpm
+        if: matrix.enabled == true
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+          run_install: false
+
+      - name: Build web UI
+        if: matrix.enabled == true
+        run: |
+          pnpm --dir apps/web install --frozen-lockfile
+          pnpm --dir apps/web build
+
+      - name: Build macOS DMG
+        if: matrix.enabled == true
+        working-directory: apps/desktop
+        run: |
+          pnpm dlx @tauri-apps/cli@2.12.6 build --target ${{ matrix.target }} --bundles dmg
+
+      - name: Verify macOS app bundle
+        if: matrix.enabled == true
+        run: |
+          bundle_dir="target/${{ matrix.target }}/release/bundle"
+          app="$bundle_dir/macos/Lunee.app"
+          expected_arch=$([ "${{ matrix.name }}" = "x64" ] && echo x86_64 || echo arm64)
+          test "$(lipo -archs "$app/Contents/MacOS/lunee-desktop" | tr -d '[:space:]')" = "$expected_arch"
+          codesign --verify --strict "$app"
+          ls -lh "$bundle_dir"/dmg/*.dmg
+
+      - name: Upload DMG artifact
+        if: matrix.enabled == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lunee-macOS-${{ matrix.name }}-dmg
+          path: target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 14
