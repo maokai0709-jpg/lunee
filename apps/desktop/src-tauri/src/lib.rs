@@ -6,7 +6,6 @@ mod updater;
 
 use std::error::Error;
 use std::ffi::OsStr;
-#[cfg(not(target_os = "macos"))]
 use std::path::PathBuf;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 use std::sync::atomic::{AtomicBool, Ordering};
