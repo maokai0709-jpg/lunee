@@ -1,5 +1,4 @@
 import {
-  ChevronsUpDownIcon,
   GlobeIcon,
   LaptopIcon,
   MonitorIcon,
@@ -20,10 +19,12 @@ import {
   Popover,
   PopoverPopup,
   PopoverTrigger,
+  Tip,
 } from "~/components/ui/overlay";
 import { Input } from "~/components/ui/primitives";
 import { useT } from "~/i18n";
 import {
+  canOpenRemoteHost,
   isLocalDesktopShell,
   switchToLocalHost,
   switchToRemoteHost,
@@ -108,14 +109,15 @@ export function HostSwitcher() {
 
   const remoteHosts = useMemo(() => {
     const merged = isLocal ? [...recentHosts, ...(hostsInfo?.hosts ?? [])] : (hostsInfo?.hosts ?? []);
-    return [...new Set(merged)].filter((origin) => origin !== hostsInfo?.localOrigin);
+    return [...new Set(merged)].filter((origin) => origin !== (hostsInfo?.localOrigin ?? location.origin));
   }, [isLocal, recentHosts, hostsInfo?.hosts, hostsInfo?.localOrigin]);
 
-  if (!hostsInfo) return null;
+  if (!hostsInfo && !canOpenRemoteHost()) return null;
 
+  const localOrigin = hostsInfo?.localOrigin ?? location.origin;
   const activeOrigin = location.origin;
-  const activeIsLocal = isLocal || activeOrigin === hostsInfo.localOrigin;
-  const localLabel = activeIsLocal && app?.hostname ? app.hostname : hostsInfo.localName;
+  const activeIsLocal = isLocal || activeOrigin === localOrigin;
+  const localLabel = app?.hostname || hostsInfo?.localName || location.hostname || "localhost";
   const activeLabel = activeIsLocal ? localLabel : hostDisplayName(activeOrigin);
   const activeSubtitle = activeIsLocal ? t("host.local") : t("host.remote");
   const latencyText = connection === "open" ? formatLatency(latencyMs) : null;
@@ -180,26 +182,19 @@ export function HostSwitcher() {
   return (
     <>
       <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger
-          type="button"
-          aria-label={t("host.switch")}
-          className="group flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-(--control-radius) px-2 text-start text-sm text-sidebar-foreground transition-colors hover:bg-sidebar-row-hover data-[popup-open]:bg-sidebar-row-active"
-        >
-          <span
-            aria-hidden
-            className={cn(
-              "size-2 shrink-0 rounded-full",
-              connection === "open" ? "bg-emerald-600 dark:bg-emerald-500" : "bg-muted-foreground/45",
-            )}
-          />
-          <span className="min-w-0 flex-1 truncate font-medium">{activeLabel}</span>
-          <span className="shrink-0 text-xs text-sidebar-muted-foreground">{activeSubtitle}</span>
-          <ChevronsUpDownIcon className="size-3.5 shrink-0 text-sidebar-muted-foreground/80" />
-        </PopoverTrigger>
+        <Tip label={`${activeLabel} · ${activeSubtitle}`}>
+          <PopoverTrigger
+            type="button"
+            aria-label={t("host.switch")}
+            className="inline-flex size-8 shrink-0 cursor-pointer select-none items-center justify-center rounded-(--control-radius) text-sidebar-muted-foreground/80 outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground active:bg-sidebar-row-active data-[popup-open]:bg-sidebar-row-active data-[popup-open]:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <ServerIcon className="size-4 shrink-0" />
+          </PopoverTrigger>
+        </Tip>
         <PopoverPopup
-          side="bottom"
+          side="top"
           align="start"
-          sideOffset={6}
+          sideOffset={8}
           className="w-[17rem] overflow-hidden rounded-2xl p-0"
         >
           <div className="flex flex-col gap-0.5 p-1.5">
