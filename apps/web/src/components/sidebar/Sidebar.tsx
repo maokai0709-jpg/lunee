@@ -1059,7 +1059,7 @@ function FilterMenu() {
         (agent) =>
           filters.agentIds.includes(agent.id) ||
           threadAgents.has(agent.id) ||
-          (settings?.agents[agent.id]?.enabled !== false && agent.installed),
+          (settings?.agents[agent.id]?.enabled === true && agent.installed),
       ),
     [agents, settings, filters.agentIds, threadAgents],
   );
@@ -1227,7 +1227,7 @@ export function SidebarContent() {
       .filter((thread) => !thread.parent && !childTabIds.has(thread.id) && !isPendingArchive(thread.id))
       .sort((a, b) => b.updatedAt - a.updatedAt);
     const disabled = (agentId: string) =>
-      hideDisabled && settings?.agents[agentId]?.enabled === false && !filters.agentIds.includes(agentId);
+      hideDisabled && settings?.agents[agentId]?.enabled !== true && !filters.agentIds.includes(agentId);
     const baseMatches = (thread: ThreadSummary) =>
       (scope === "all" || thread.source === "lunee") &&
       (filters.agentIds.length === 0 || filters.agentIds.includes(thread.agentId)) &&

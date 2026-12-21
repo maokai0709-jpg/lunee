@@ -322,7 +322,7 @@ export function HostSwitcher() {
               autoCapitalize="none"
               spellCheck={false}
               disabled={busy}
-              placeholder="https://100.82.76.3:47601"
+              placeholder="https://host.example"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
             />

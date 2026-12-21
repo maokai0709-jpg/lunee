@@ -64,12 +64,12 @@ pub(crate) fn show_auth(result: lunee_proto::rpc::AuthenticateResult) {
 
 pub(crate) async fn run(core: &Core, args: Args) -> Result<()> {
     let agent = core.registry().get(&args.agent)?;
-    if core
+    if !core
         .home
         .settings()
         .agents
         .get(&args.agent)
-        .is_some_and(|agent| !agent.enabled)
+        .is_some_and(|agent| agent.enabled)
     {
         return Err(format!("Agent is disabled: {}", args.agent).into());
     }

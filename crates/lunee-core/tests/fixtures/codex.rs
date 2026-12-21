@@ -26,7 +26,14 @@ pub async fn exercise() {
         Registry::new([Arc::new(CodexAgent::from_spec(Some(spec.clone()))) as Arc<dyn Agent>])
             .unwrap()
     };
-    let home = Home::open(temp.path().join(".lunee"), temp.path().to_owned()).unwrap();
+    let home_dir = temp.path().join(".lunee");
+    fs::create_dir_all(&home_dir).unwrap();
+    fs::write(
+        home_dir.join("config.json"),
+        serde_json::to_vec(&json!({"agents": {"codex": {"enabled": true}}})).unwrap(),
+    )
+    .unwrap();
+    let home = Home::open(home_dir, temp.path().to_owned()).unwrap();
     let token = home.local_token();
     let server = Server::bind(Core::new(home, registry()), Some(0))
         .await

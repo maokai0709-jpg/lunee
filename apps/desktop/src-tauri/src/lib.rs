@@ -674,7 +674,9 @@ fn watch_window_close(window: &WebviewWindow, core: Weak<Core>) {
     let w = window.clone();
     window.clone().on_window_event(move |event| {
         if let WindowEvent::CloseRequested { api, .. } = event {
-            if core.upgrade().is_some_and(|core| core.home.close_to_tray()) {
+            if cfg!(target_os = "macos")
+                || core.upgrade().is_some_and(|core| core.home.close_to_tray())
+            {
                 api.prevent_close();
                 let _ = w.hide();
                 report_hidden(&w, true);

@@ -1314,6 +1314,27 @@ impl Agent for AcpAgent {
         Ok(transcript)
     }
 
+    async fn start_with_system_prompt(
+        &self,
+        mut req: StartRequest,
+        system_prompt: Option<&str>,
+        sink: EventSink,
+    ) -> Result<Arc<dyn Session>> {
+        if let Some(prompt) = system_prompt {
+            if let Some(lunee_proto::ContentBlock::Text { text }) = req.content.first_mut() {
+                *text = format!("{prompt}\n\n{text}");
+            } else {
+                req.content.insert(
+                    0,
+                    lunee_proto::ContentBlock::Text {
+                        text: prompt.to_owned(),
+                    },
+                );
+            }
+        }
+        self.start(req, sink).await
+    }
+
     async fn start(&self, req: StartRequest, sink: EventSink) -> Result<Arc<dyn Session>> {
         let cwd = self.cwd(Some(&req.cwd))?;
         let runtime = self.runtime(Some(&cwd)).await?;

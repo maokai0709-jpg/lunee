@@ -534,7 +534,7 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
     setPendingSwitch(null);
   }, [summary.id]);
 
-  const isEnabled = (id: string) => settings?.agents[id]?.enabled !== false;
+  const isEnabled = (id: string) => settings?.agents[id]?.enabled === true;
   const pickerAgents = useMemo(() => {
     const enabledInstalled = agents.filter((a) => isEnabled(a.id) && a.installed && !a.error);
     return enabledInstalled.length > 0 ? enabledInstalled : agents.filter((a) => isEnabled(a.id));

@@ -123,10 +123,14 @@ impl ClaudeAgent {
         cwd: Option<PathBuf>,
         mode: LaunchMode,
         choices: BTreeMap<String, String>,
+        system_prompt: Option<&str>,
         sink: EventSink,
     ) -> Result<Arc<ClaudeSession>> {
-        let session =
-            ClaudeSession::launch(self.spawn_spec()?.clone(), id, cwd, mode, choices, sink)?;
+        let mut spec = self.spawn_spec()?.clone();
+        if let Some(prompt) = system_prompt {
+            spec.args.push(format!("--append-system-prompt={prompt}").into());
+        }
+        let session = ClaudeSession::launch(spec, id, cwd, mode, choices, sink)?;
         {
             let mut sessions = self.sessions.lock().unwrap();
             sessions.retain(|session| session.strong_count() > 0);
@@ -163,6 +167,7 @@ impl ClaudeAgent {
             Some(cwd),
             LaunchMode::Resume,
             options,
+            None,
             sink,
         )
         .await
@@ -397,8 +402,24 @@ impl Agent for ClaudeAgent {
     }
 
     async fn start(&self, req: StartRequest, sink: EventSink) -> Result<Arc<dyn Session>> {
+        self.start_with_system_prompt(req, None, sink).await
+    }
+
+    async fn start_with_system_prompt(
+        &self,
+        req: StartRequest,
+        system_prompt: Option<&str>,
+        sink: EventSink,
+    ) -> Result<Arc<dyn Session>> {
         let session = self
-            .launch(uuid()?, Some(req.cwd), LaunchMode::New, req.options, sink)
+            .launch(
+                uuid()?,
+                Some(req.cwd),
+                LaunchMode::New,
+                req.options,
+                system_prompt,
+                sink,
+            )
             .await?;
         if let Err(error) = session.send(req.content).await {
             session.detach().await;
@@ -468,6 +489,7 @@ impl Agent for ClaudeAgent {
                     at_message_id,
                 },
                 BTreeMap::new(),
+                None,
                 sink,
             )
             .await?)

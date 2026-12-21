@@ -313,11 +313,23 @@ impl Agent for CodexAgent {
     }
 
     async fn start(&self, req: StartRequest, sink: EventSink) -> Result<Arc<dyn Session>> {
+        self.start_with_system_prompt(req, None, sink).await
+    }
+
+    async fn start_with_system_prompt(
+        &self,
+        req: StartRequest,
+        system_prompt: Option<&str>,
+        sink: EventSink,
+    ) -> Result<Arc<dyn Session>> {
         let content = mapping::without_file_hints(req.content);
         let input = mapping::input(content.clone())?;
         let app = self.app().await?;
         let catalog = catalog::Catalog::load(&app, Some(&req.cwd)).await?;
-        let (params, turn_options) = catalog.start_params(&req.cwd, &req.options)?;
+        let (mut params, turn_options) = catalog.start_params(&req.cwd, &req.options)?;
+        if let Some(prompt) = system_prompt {
+            params["developerInstructions"] = json!(prompt);
+        }
         let response = app.call("thread/start", params).await?;
         let id = mapping::string(&response["thread"], "id")
             .ok_or_else(|| unavailable("Codex returned a thread without an id"))?;

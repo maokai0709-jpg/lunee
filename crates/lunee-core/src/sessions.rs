@@ -423,6 +423,14 @@ impl Core {
         Ok(thread)
     }
 
+    fn configured_system_prompt(&self) -> Option<String> {
+        self.home
+            .settings()
+            .system_prompt
+            .map(|prompt| prompt.trim().to_owned())
+            .filter(|prompt| !prompt.is_empty())
+    }
+
     pub(crate) async fn start(
         self: &Arc<Self>,
         params: ThreadStartParams,
@@ -445,15 +453,17 @@ impl Core {
         } else {
             crate::files::directory(Path::new(&params.cwd))?
         };
+        let system_prompt = self.configured_system_prompt();
         let (sink, events) = mpsc::unbounded_channel();
         let session = self
             .user_agent_call_on(&registry, &params.agent_id, || {
-                agent.start(
+                agent.start_with_system_prompt(
                     StartRequest {
                         cwd: cwd.clone(),
                         content: params.content.clone(),
                         options: params.options.clone(),
                     },
+                    system_prompt.as_deref(),
                     sink.clone(),
                 )
             })
@@ -622,15 +632,17 @@ impl Core {
             }
         }
 
+        let system_prompt = self.configured_system_prompt();
         let (sink, events) = mpsc::unbounded_channel();
         let session = self
             .user_agent_call_on(&registry, &params.agent_id, || {
-                target_agent.start(
+                target_agent.start_with_system_prompt(
                     StartRequest {
                         cwd: cwd.clone(),
                         content: content.clone(),
                         options: params.options.clone(),
                     },
+                    system_prompt.as_deref(),
                     sink.clone(),
                 )
             })

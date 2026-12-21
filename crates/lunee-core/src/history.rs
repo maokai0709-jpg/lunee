@@ -352,9 +352,10 @@ impl Core {
         let mut requested = true;
         loop {
             let enabled = self.check_agent_enabled(id).is_ok();
+            let watch_disk = enabled || disk_store;
             if watcher.as_mut().is_some_and(|watcher| {
-                refresh_watches(watcher, &mut watched, &watch_paths, enabled)
-            }) && enabled
+                refresh_watches(watcher, &mut watched, &watch_paths, watch_disk)
+            }) && watch_disk
             {
                 requested = true;
                 if !disk_store {
@@ -368,7 +369,7 @@ impl Core {
                 state.failed.clear();
                 installed = agent.snapshot().is_none_or(|info| info.installed);
             }
-            if enabled {
+            if watch_disk {
                 let presence = self.presence.snapshot(id);
                 let input = WatchInput {
                     disk_store,
@@ -376,7 +377,7 @@ impl Core {
                     fully_watched: watcher.is_some() && watched.len() == watch_paths.len(),
                     requested,
                     explicit,
-                    runtime_running: agent.runtime_running(),
+                    runtime_running: enabled && agent.runtime_running(),
                     visible: presence.visible,
                     returned_at: presence.returned_at,
                     has_open: presence.has_open,
@@ -384,11 +385,11 @@ impl Core {
                 match state.step(&input, Instant::now()) {
                     Step::Idle => {}
                     Step::Drain { protocol } => {
-                        self.drain_watched(registry, &agent, &mut state, protocol)
+                        self.drain_watched(registry, &agent, &mut state, protocol && enabled)
                             .await;
                     }
                     Step::Scan { protocol } => {
-                        self.scan_watched(registry, &agent, &mut state, protocol)
+                        self.scan_watched(registry, &agent, &mut state, protocol && enabled)
                             .await;
                     }
                 }
@@ -515,11 +516,9 @@ impl Core {
     }
 
     async fn sync_agent(&self, registry: &Registry, agent: &Arc<dyn Agent>) {
-        if self.check_agent_enabled(agent.id()).is_err() {
-            return;
-        }
+        let enabled = self.check_agent_enabled(agent.id()).is_ok();
         let started = Instant::now();
-        let result = match self.scan(registry, agent, true, &HashMap::new()).await {
+        let result = match self.scan(registry, agent, enabled, &HashMap::new()).await {
             Ok(mut synced) => self
                 .drain(registry, agent, &mut synced, None)
                 .await
@@ -1549,6 +1548,15 @@ mod tests {
         }
     }
 
+    fn enable(home: &Home, ids: &[&str]) {
+        let agents: serde_json::Map<String, serde_json::Value> = ids
+            .iter()
+            .map(|id| ((*id).to_owned(), json!({"enabled": true})))
+            .collect();
+        home.update_settings(json!({"agents": agents}), |_, _| Ok(()))
+            .unwrap();
+    }
+
     struct LiveSession(String, EventSink);
 
     #[async_trait]
@@ -1686,6 +1694,7 @@ mod tests {
             .unwrap()
             .watch_history("deepseek", vec![dsh.clone()]);
         let home = Home::open(root.path().join(".lunee"), root.path().into()).unwrap();
+        enable(&home, &["deepseek"]);
         let core = Core::new(home, registry);
         core.refresh_history().await;
         let first = format!("deepseek:{FIRST}");
@@ -1823,6 +1832,7 @@ mod tests {
             listing: Mutex::new(Ok(SessionPage::default())),
             initial_usage: None,
         });
+        enable(&home, &["kiro"]);
         let core = Core::new(home, Registry::new([agent as Arc<dyn Agent>]).unwrap());
         let (live, _actor) = core
             .start(ThreadStartParams {
@@ -1944,6 +1954,7 @@ mod tests {
             if id == "antigravity" {
                 registry = registry.watch_history(id, vec![root.path().join("antigravity")]);
             }
+            enable(&home, &[id]);
             let core = Core::new(home, registry);
             core.refresh_history().await;
             let deleted = format!("{id}:deleted");
@@ -2046,6 +2057,7 @@ mod tests {
             listing: Mutex::new(Ok(SessionPage::default())),
         });
         let registry = Registry::new([agent.clone() as Arc<dyn Agent>]).unwrap();
+        enable(&home, &["devin"]);
         let core = Core::new(home, registry);
         assert_eq!(core.agents(false).await[0].auth.state, AuthState::Ok);
         core.registry()
@@ -2080,6 +2092,7 @@ mod tests {
                 ..Default::default()
             }),
         });
+        enable(&home, &["claude"]);
         let core = Core::new(
             home,
             Registry::new([agent.clone() as Arc<dyn Agent>]).unwrap(),
@@ -2139,6 +2152,7 @@ mod tests {
             listing: Mutex::new(Ok(SessionPage::default())),
             initial_usage: None,
         });
+        enable(&home, &["codex"]);
         let core = Core::new(home, Registry::new([codex as Arc<dyn Agent>]).unwrap());
         core.record_agent_rate_limits(
             "codex",
@@ -2228,6 +2242,7 @@ mod tests {
             listing: Mutex::new(Ok(SessionPage::default())),
             initial_usage: None,
         });
+        enable(&home, &["codex"]);
         let core = Core::new(
             home,
             Registry::new([agent.clone() as Arc<dyn Agent>]).unwrap(),
@@ -2270,6 +2285,7 @@ mod tests {
             initial_usage: None,
             listing: Mutex::new(Ok(SessionPage::default())),
         });
+        enable(&home, &["qwen"]);
         let core = Core::new(home, Registry::new([agent as Arc<dyn Agent>]).unwrap());
         let key = json!(["qwen", null, core.home.scratch_root().unwrap(), {}]).to_string();
         let mut stale: lunee_proto::rpc::AgentOptionsResult = serde_json::from_value(json!({
@@ -2344,6 +2360,7 @@ mod tests {
             })),
         });
         let registry = Registry::new([agent as Arc<dyn Agent>]).unwrap();
+        enable(&home, &["kiro"]);
         let core = Core::new(home, registry);
         let key = json!(["kiro", null, null, {}]).to_string();
         let cached = serde_json::from_value(json!({
@@ -2387,6 +2404,7 @@ mod tests {
             })),
         });
         let registry = Registry::new([agent as Arc<dyn Agent>]).unwrap();
+        enable(&home, &["kiro"]);
         let core = Core::new(home, registry);
         core.agents(false).await;
         core.refresh_history().await;
@@ -2514,6 +2532,7 @@ mod tests {
             })),
         });
         let registry = Registry::new([agent as Arc<dyn Agent>]).unwrap();
+        enable(&home, &["qwen"]);
         let core = Core::new(home, registry);
         core.agents(false).await;
         core.refresh_history().await;
@@ -2956,6 +2975,7 @@ mod tests {
         let agent = CountingAgent::new("kiro", vec![untitled]);
         let registry = Registry::new([agent.clone() as Arc<dyn Agent>]).unwrap();
         let home = Home::open(root.path().join(".lunee"), root.path().into()).unwrap();
+        enable(&home, &["kiro"]);
         let core = Core::new(home, registry);
         core.refresh_history().await;
         let saved = core.store.get("kiro:no-replay-1").unwrap().unwrap();
@@ -2987,6 +3007,7 @@ mod tests {
         let agent = CountingAgent::new("kiro", vec![record("missing-1")]);
         let registry = Registry::new([agent.clone() as Arc<dyn Agent>]).unwrap();
         let home = Home::open(root.path().join(".lunee"), root.path().into()).unwrap();
+        enable(&home, &["kiro"]);
         let core = Core::new(home, registry);
         core.refresh_history().await;
 
@@ -3021,6 +3042,7 @@ mod tests {
             .unwrap()
             .watch_history("antigravity", vec![store.clone()]);
         let home = Home::open(root.path().join(".lunee"), root.path().into()).unwrap();
+        enable(&home, &["antigravity"]);
         let core = Core::new(home, registry);
         core.refresh_history().await;
         assert_eq!(agent.reads(), 1);
@@ -3096,6 +3118,7 @@ mod tests {
         .unwrap()
         .watch_history("antigravity", vec![store]);
         let home = Home::open(root.path().join(".lunee"), root.path().into()).unwrap();
+        enable(&home, &["antigravity", "kiro"]);
         let core = Core::new(home, registry);
         tokio::spawn(core.clone().history_worker());
 

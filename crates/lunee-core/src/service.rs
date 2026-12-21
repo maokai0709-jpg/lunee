@@ -666,12 +666,12 @@ impl Core {
     }
 
     pub(crate) fn check_agent_enabled(&self, id: &str) -> Result<()> {
-        if self
+        if !self
             .home
             .settings()
             .agents
             .get(id)
-            .is_some_and(|config| !config.enabled)
+            .is_some_and(|config| config.enabled)
         {
             return Err(AgentError::new(
                 ErrorCode::AgentUnavailable,

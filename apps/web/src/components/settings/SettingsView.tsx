@@ -262,7 +262,7 @@ function AgentsSection() {
   const agents = useStore((s) => s.agents);
   const { settings, update } = useSettings();
   const [refreshing, setRefreshing] = useState(false);
-  const [showMoreAgents, setShowMoreAgents] = useState(false);
+  const [showMoreAgents, setShowMoreAgents] = useState<boolean | null>(null);
   const remoteClient = useStore((s) => s.app?.remoteClient ?? false);
   const canManage = useCanManageHost();
   const builtinIds = useStore((s) => s.app?.builtinAgentIds) ?? [];
@@ -272,7 +272,7 @@ function AgentsSection() {
     agent.installed || isCustom(agent.id) || Boolean(settings?.agents[agent.id]?.binaryPath);
   const installedAgents = listed.filter(isPrimaryAgent);
   const uninstalledAgents = listed.filter((agent) => !isPrimaryAgent(agent));
-  const expandedMore = showMoreAgents || installedAgents.length === 0;
+  const expandedMore = showMoreAgents ?? installedAgents.length === 0;
   return (
     <section>
       <SectionTitle
@@ -296,6 +296,7 @@ function AgentsSection() {
         }
       />
       {!canManage ? <p className="mb-3 text-xs text-muted-foreground">{t("settings.remoteReadOnly")}</p> : null}
+      <SystemPromptCard settings={settings} onSave={update} />
       <div className="flex flex-col gap-3">
         {installedAgents.map((agent) => (
           <AgentCard key={agent.id} agent={agent} settings={settings?.agents[agent.id]} custom={isCustom(agent.id)} onSave={update} readOnly={remoteClient} />
@@ -306,7 +307,7 @@ function AgentsSection() {
           <button
             type="button"
             aria-expanded={expandedMore}
-            onClick={() => setShowMoreAgents((open) => !open)}
+            onClick={() => setShowMoreAgents(!expandedMore)}
             className="flex cursor-pointer items-center gap-2 rounded-md py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
           >
             <ChevronDownIcon className={cn("size-3.5 transition-transform", !expandedMore && "-rotate-90")} />
@@ -338,6 +339,81 @@ function AgentsSection() {
   );
 }
 
+function SystemPromptCard({
+  settings,
+  onSave,
+}: {
+  settings: Settings | null;
+  onSave: (patch: unknown) => Promise<Settings | null>;
+}) {
+  const t = useT();
+  const local = useIsLocalDesktop();
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const saved = settings?.systemPrompt?.trim() ?? "";
+
+  const openEditor = () => {
+    setDraft(settings?.systemPrompt ?? "");
+    setOpen(true);
+  };
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const next = await onSave({ systemPrompt: draft.trim() || null });
+      if (next) setOpen(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Group className="mb-4">
+      <div className="flex items-center justify-between gap-4 px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium">{t("settings.systemPrompt")}</div>
+          <div className="mt-0.5 text-xs text-muted-foreground">
+            {t("settings.systemPromptHint")}
+          </div>
+          {saved ? (
+            <div className="mt-1 truncate font-mono text-[11px] text-muted-foreground/80" title={saved}>
+              {saved}
+            </div>
+          ) : null}
+        </div>
+        <Button size="sm" variant="outline" disabled={!settings || !local} onClick={openEditor}>
+          {t("settings.systemPromptEdit")}
+        </Button>
+      </div>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogPopup className="max-w-lg p-5">
+          <DialogTitle>{t("settings.systemPrompt")}</DialogTitle>
+          <DialogDescription className="mt-1">{t("settings.systemPromptHint")}</DialogDescription>
+          <div className="mt-4 grid gap-3">
+            <Textarea
+              autoFocus
+              rows={8}
+              disabled={saving}
+              placeholder={t("settings.systemPromptPlaceholder")}
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+            />
+            <div className="flex items-center justify-end gap-2">
+              <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={() => setOpen(false)}>
+                {t("common.cancel")}
+              </Button>
+              <Button type="button" size="sm" disabled={saving} onClick={() => void save()}>
+                {t("common.save")}
+              </Button>
+            </div>
+          </div>
+        </DialogPopup>
+      </Dialog>
+    </Group>
+  );
+}
+
 function AgentCard({
   agent,
   settings,
@@ -354,7 +430,7 @@ function AgentCard({
   const t = useT();
   const [open, setOpen] = useState(false);
   const canManage = useCanManageHost();
-  const current: AgentSettings = settings ?? { enabled: true, binaryPath: null, extraArgs: [], env: {} };
+  const current: AgentSettings = settings ?? { enabled: false, binaryPath: null, extraArgs: [], env: {} };
   const [binary, setBinary] = useState(current.binaryPath ?? "");
   const [args, setArgs] = useState(current.extraArgs.join("\n"));
   const [env, setEnv] = useState(Object.entries(current.env).map(([k, v]) => `${k}=${v}`).join("\n"));

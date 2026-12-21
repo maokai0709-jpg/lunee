@@ -495,6 +495,15 @@ pub trait Agent: Send + Sync + 'static {
     }
     /// Create a native session and submit the first prompt.
     async fn start(&self, req: StartRequest, sink: EventSink) -> Result<Arc<dyn Session>>;
+    /// Create a native session with an optional user-configured global system prompt.
+    async fn start_with_system_prompt(
+        &self,
+        req: StartRequest,
+        _system_prompt: Option<&str>,
+        sink: EventSink,
+    ) -> Result<Arc<dyn Session>> {
+        self.start(req, sink).await
+    }
     async fn attach(
         &self,
         native_id: &str,

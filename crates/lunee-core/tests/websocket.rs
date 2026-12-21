@@ -186,7 +186,14 @@ async fn browser_fixture(path: &Path, cwd: &Path) {
         rolled_back: Default::default(),
     });
     let authenticated = fake.authenticated.clone();
-    let home = Home::open(path.join(".lunee"), path.to_owned()).unwrap();
+    let home_dir = path.join(".lunee");
+    fs::create_dir_all(&home_dir).unwrap();
+    fs::write(
+        home_dir.join("config.json"),
+        serde_json::to_vec(&json!({"agents": {"fake": {"enabled": true}}})).unwrap(),
+    )
+    .unwrap();
+    let home = Home::open(home_dir, path.to_owned()).unwrap();
     let registry = Registry::new([fake as Arc<dyn Agent>]).unwrap();
     let server = Server::bind(Core::new(home, registry), Some(0))
         .await

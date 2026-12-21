@@ -284,6 +284,15 @@ async fn start_core(
         projects.to_owned(),
     ));
     let registry = Registry::new([agent as Arc<dyn lunee_agent_api::Agent>]).unwrap();
+    let settings_path = home.join("config.json");
+    if !settings_path.exists() {
+        fs::create_dir_all(home).unwrap();
+        fs::write(
+            &settings_path,
+            serde_json::to_vec(&json!({"agents": {"claude": {"enabled": true}}})).unwrap(),
+        )
+        .unwrap();
+    }
     let home = Home::open(home.to_owned(), root.to_owned()).unwrap();
     let token = home.local_token();
     let core = Core::new(home, registry);

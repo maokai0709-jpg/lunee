@@ -1274,6 +1274,7 @@ export const settings: Settings = {
   port: 47600,
   externalEditor: null,
   autoTitle: false,
+  systemPrompt: null,
   notificationsEnabled: true,
   notifications: {
     mode: "notifications",

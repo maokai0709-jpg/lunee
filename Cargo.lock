@@ -2637,7 +2637,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lunee-agent-acp"
-version = "0.7.9"
+version = "0.1.0"
 dependencies = [
  "humantime",
  "lunee-agent-api",
@@ -2652,7 +2652,7 @@ dependencies = [
 
 [[package]]
 name = "lunee-agent-api"
-version = "0.7.9"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "libc",
@@ -2668,7 +2668,7 @@ dependencies = [
 
 [[package]]
 name = "lunee-agent-claude"
-version = "0.7.9"
+version = "0.1.0"
 dependencies = [
  "getrandom 0.3.4",
  "lunee-agent-api",
@@ -2682,7 +2682,7 @@ dependencies = [
 
 [[package]]
 name = "lunee-agent-codex"
-version = "0.7.9"
+version = "0.1.0"
 dependencies = [
  "getrandom 0.3.4",
  "lunee-agent-api",
@@ -2694,7 +2694,7 @@ dependencies = [
 
 [[package]]
 name = "lunee-cli"
-version = "0.7.9"
+version = "0.1.0"
 dependencies = [
  "clap",
  "lunee-agent-api",
@@ -2708,7 +2708,7 @@ dependencies = [
 
 [[package]]
 name = "lunee-core"
-version = "0.7.9"
+version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2751,7 +2751,7 @@ dependencies = [
 
 [[package]]
 name = "lunee-desktop"
-version = "0.7.9"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "auto-launch",
@@ -2780,7 +2780,7 @@ dependencies = [
 
 [[package]]
 name = "lunee-proto"
-version = "0.7.9"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2789,7 +2789,7 @@ dependencies = [
 
 [[package]]
 name = "lunee-store-antigravity"
-version = "0.7.9"
+version = "0.1.0"
 dependencies = [
  "lunee-agent-api",
  "lunee-proto",
@@ -2800,7 +2800,7 @@ dependencies = [
 
 [[package]]
 name = "lunee-store-sqlite"
-version = "0.7.9"
+version = "0.1.0"
 dependencies = [
  "rusqlite",
 ]

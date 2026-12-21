@@ -1195,7 +1195,7 @@ function sidebarOrder() {
   const prefs = usePrefs.getState();
   const hidden = hiddenProjectKeys(projects);
   const disabled = (agentId: string) =>
-    prefs.hideDisabledAgentHistory && settings?.agents[agentId]?.enabled === false && !filters.agentIds.includes(agentId);
+    prefs.hideDisabledAgentHistory && settings?.agents[agentId]?.enabled !== true && !filters.agentIds.includes(agentId);
   const listed = Object.values(threads)
     .filter(
       (thread) =>

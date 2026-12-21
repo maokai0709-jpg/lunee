@@ -560,6 +560,11 @@ mod tests {
     ) -> (tempfile::TempDir, Arc<Core>, Arc<ManagedAgent>) {
         let root = tempfile::tempdir().unwrap();
         let home = Home::open(root.path().join(".lunee"), root.path().into()).unwrap();
+        home.update_settings(
+            serde_json::json!({"agents": {"codex": {"enabled": true}}}),
+            |_, _| Ok(()),
+        )
+        .unwrap();
         let agent = Arc::new(ManagedAgent {
             management,
             calls: Mutex::default(),

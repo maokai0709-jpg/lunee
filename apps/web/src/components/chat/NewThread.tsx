@@ -38,7 +38,7 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
   const home = useStore((s) => s.app?.homeDir);
   const app = useStore((s) => s.app);
   const [agentId, setAgentId] = useState<string | null>(routeAgent ?? getPrefs().lastAgent ?? null);
-  const isEnabled = (id: string) => settings?.agents[id]?.enabled !== false;
+  const isEnabled = (id: string) => settings?.agents[id]?.enabled === true;
   const enabledInstalled = agents.filter((a) => isEnabled(a.id) && a.installed);
   const pickerAgents = enabledInstalled.length > 0 ? enabledInstalled : agents.filter((a) => isEnabled(a.id));
   const [baseOptions, setBaseOptions] = useState<ConfigOption[]>([]);
@@ -68,10 +68,7 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
   const agent =
     agents.find((a) => a.id === agentId && isEnabled(a.id) && usable(a)) ??
     agents.find((a) => isEnabled(a.id) && usable(a) && a.auth.state !== "required") ??
-    agents.find((a) => isEnabled(a.id) && usable(a)) ??
-    agents.find((a) => a.id === agentId && usable(a)) ??
-    agents.find((a) => usable(a) && a.auth.state !== "required") ??
-    agents.find(usable);
+    agents.find((a) => isEnabled(a.id) && usable(a));
   const canPrepare = agent && (agent.kind !== "acp" || agent.capabilities.sessionManagement.delete);
   const optionsRevision = useStore((s) => (agent ? (s.optionsRevision[agent.id] ?? 0) : 0));
   const visibleProjects = useMemo(() => {
@@ -415,7 +412,7 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
           leading={
             <>
               <AgentModelPicker
-                agents={pickerAgents.length > 0 ? pickerAgents : agents}
+                agents={pickerAgents}
                 activeAgentId={agent?.id ?? null}
                 activeModelOption={model}
                 activeModelValue={model?.currentValue}

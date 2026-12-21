@@ -407,7 +407,7 @@ function derived(prefs: PrefsData): UiPrefs {
     theme: pick(prefs.theme, THEMES, "system", query.get("theme")),
     language: normalizeLanguagePref(query.get("lang")) ?? normalizeLanguagePref(prefs.language) ?? "system",
     sidebarActivityDays: activityDays(prefs.sidebarActivityDays),
-    hideDisabledAgentHistory: prefs.hideDisabledAgentHistory ?? true,
+    hideDisabledAgentHistory: prefs.hideDisabledAgentHistory ?? false,
     sidebarCollapsed: prefs.sidebarCollapsed ?? false,
     sidebarProjectsCollapsed: prefs.sidebarProjectsCollapsed === true,
     sidebarQuickCollapsed: prefs.sidebarQuickCollapsed === true,

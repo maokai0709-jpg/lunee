@@ -1402,6 +1402,9 @@ pub struct Settings {
     /// for a short title in an isolated side request and save it as the session's own name.
     /// Each title is one extra model request on the user's account, so it is off by default.
     pub auto_title: bool,
+    /// Optional global system prompt sent when starting a new session.
+    /// Empty or omitted sends nothing.
+    pub system_prompt: Option<String>,
 }
 
 #[test]
@@ -1428,6 +1431,7 @@ impl Default for Settings {
             notifications: NotificationSettings::default(),
             voice: VoiceSettings::default(),
             auto_title: false,
+            system_prompt: None,
         }
     }
 }
