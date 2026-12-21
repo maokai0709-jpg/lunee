@@ -1200,12 +1200,14 @@ impl Core {
                 needs_session: true,
             });
         }
-        let options = self
+        let (options, catalog) = self
             .user_agent_call_on(&registry, agent.id(), || async {
                 if agent.options_need_session() {
-                    agent.prepare_options(cwd.as_deref(), &selected).await
+                    agent
+                        .prepare_options_catalog(cwd.as_deref(), &selected)
+                        .await
                 } else {
-                    agent.options(cwd.as_deref(), &selected).await
+                    Ok((agent.options(cwd.as_deref(), &selected).await?, Vec::new()))
                 }
             })
             .await?;
@@ -1221,8 +1223,32 @@ impl Core {
             let epochs = self.agent_config_epochs.lock().unwrap();
             let current = epochs.get(agent.id()).copied().unwrap_or(0);
             if current == epoch {
-                self.home
-                    .change_state(|state| cache_options(state, key, result.clone()))?;
+                self.home.change_state(|state| {
+                    cache_options(state, key, result.clone());
+                    for (model_selected, model_options) in catalog {
+                        let Ok(model_key) = option_key(
+                            agent.id(),
+                            version.as_deref(),
+                            cache_cwd.as_deref(),
+                            &model_selected,
+                        ) else {
+                            continue;
+                        };
+                        let mut model_result = AgentOptionsResult {
+                            options: model_options.options,
+                            commands: model_options.commands,
+                            needs_session: false,
+                        };
+                        #[cfg(feature = "acp")]
+                        ensure_omp_approval_option(
+                            agent.id(),
+                            Some(&model_selected),
+                            &mut model_result.options,
+                        );
+                        normalize_agent_options(agent.id(), &mut model_result.options);
+                        cache_options(state, model_key, model_result);
+                    }
+                })?;
             }
         }
         Ok(result)
@@ -2319,7 +2345,7 @@ pub(crate) fn cache_options(
     key: String,
     value: AgentOptionsResult,
 ) {
-    const PER_AGENT: usize = 8;
+    const PER_AGENT: usize = 32;
     if let Ok((agent, version, ..)) = serde_json::from_str::<OptionKey>(&key) {
         let mut kept = Vec::new();
         state.options.retain(|other, _| {
@@ -2637,7 +2663,7 @@ mod tests {
             .options
             .contains_key(&key("codex", Some("2"), "/a", None)));
 
-        for index in 0..6 {
+        for index in 0..29 {
             let cwd = format!("/folder{index}");
             cache_options(&mut state, key("codex", Some("2"), &cwd, None), empty());
         }
@@ -2655,9 +2681,9 @@ mod tests {
                 .filter(|key| option_key_agent(key).as_deref() == Some("codex"))
                 .count()
         };
-        assert_eq!(codex(&state), 8);
+        assert_eq!(codex(&state), 32);
         cache_options(&mut state, key("codex", Some("2"), "/b", None), empty());
-        assert_eq!(codex(&state), 8);
+        assert_eq!(codex(&state), 32);
         assert!(state
             .options
             .contains_key(&key("codex", Some("2"), "/b", None)));

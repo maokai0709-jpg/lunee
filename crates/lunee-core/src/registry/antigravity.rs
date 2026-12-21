@@ -99,7 +99,10 @@ impl Antigravity {
                 return Err(disk_error.unwrap_or(error));
             }
         }
-        let mut sessions: Vec<_> = sessions.into_values().collect();
+        let mut sessions: Vec<_> = sessions
+            .into_values()
+            .filter(|record| !self.acp.is_hidden_probe(&record.native_id))
+            .collect();
         for record in &mut sessions {
             record.resumable &= !self.acp.refused(&record.native_id);
         }
@@ -190,6 +193,14 @@ impl Agent for Antigravity {
         selected: &BTreeMap<String, String>,
     ) -> Result<AgentOptions> {
         self.acp.prepare_options(cwd, selected).await
+    }
+
+    async fn prepare_options_catalog(
+        &self,
+        cwd: Option<&Path>,
+        selected: &BTreeMap<String, String>,
+    ) -> Result<(AgentOptions, Vec<(BTreeMap<String, String>, AgentOptions)>)> {
+        self.acp.prepare_options_catalog(cwd, selected).await
     }
 
     async fn list(&self, cursor: Option<String>) -> Result<SessionPage> {

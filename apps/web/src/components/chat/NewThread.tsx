@@ -272,13 +272,15 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
     }
     const seq = ++reqSeqRef.current;
     setLoadingOptions(true);
-    client()
-      .request("agents.options", {
+    const requestModelOptions = (prepare: boolean) =>
+      client().request("agents.options", {
         agentId: agent.id,
         ...(effectiveCwd ? { cwd: effectiveCwd } : {}),
         selected: { [optionId]: value },
-        ...(canPrepare ? { prepare: true } : {}),
-      })
+        ...(prepare ? { prepare: true } : {}),
+      });
+    requestModelOptions(false)
+      .then((result) => (result.needsSession && canPrepare ? requestModelOptions(true) : result))
       .then((result) => {
         if (reqSeqRef.current !== seq) return;
         if (!canPrepare && result.needsSession) {

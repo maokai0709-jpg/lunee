@@ -711,6 +711,7 @@ fn built_ins(_settings: &Settings) -> Vec<Arc<dyn Agent>> {
             }
             #[cfg(feature = "antigravity-store")]
             if builtin.id == "antigravity" {
+                agent = agent.with_per_model_options(true);
                 if let Some(home) = std::env::home_dir() {
                     agents.push(Arc::new(antigravity::Antigravity::new(agent, home)));
                     continue;

@@ -80,9 +80,14 @@ pub struct AcpAgent {
     delete_command: Option<DeleteCommand>,
     resume_command: Option<Vec<String>>,
     system_prompt_flag: Option<&'static str>,
+    /// Whether `prepare_options_catalog` cycles through every model choice inside one probe
+    /// session to cache per-model options (e.g. Antigravity thinking levels) up front.
+    per_model_options: bool,
     /// Unused sessions Lunee opened to read options, deleted with `delete_command` once the
     /// agent process that holds them has stopped.
     unused: Arc<Mutex<Vec<String>>>,
+    /// Active sessions Lunee opened solely to read options via `prepare_options`.
+    prepared_ids: Arc<Mutex<HashSet<String>>>,
 }
 
 struct Runtime {
@@ -94,6 +99,7 @@ struct Runtime {
     initial_models: Option<ConfigOption>,
     auth_probe: OnceCell<()>,
     unused: Option<Arc<Mutex<Vec<String>>>>,
+    prepared_ids: Arc<Mutex<HashSet<String>>>,
     last_used: Mutex<Instant>,
     system_prompt: Option<String>,
 }
@@ -157,12 +163,19 @@ impl AcpAgent {
             delete_command: None,
             resume_command: None,
             system_prompt_flag: None,
+            per_model_options: false,
             unused: Arc::default(),
+            prepared_ids: Arc::default(),
         }
     }
 
     pub fn with_system_prompt_flag(mut self, flag: &'static str) -> Self {
         self.system_prompt_flag = Some(flag);
+        self
+    }
+
+    pub fn with_per_model_options(mut self, enabled: bool) -> Self {
+        self.per_model_options = enabled;
         self
     }
 
@@ -176,6 +189,7 @@ impl AcpAgent {
             .with_quota(QuotaCommand::ANTIGRAVITY)
             .with_delete_command(DeleteCommand::ANTIGRAVITY)
             .with_resume_command(&["agy", "--conversation", "{id}"])
+            .with_per_model_options(true)
     }
 
     pub fn devin() -> Self {
@@ -219,6 +233,13 @@ impl AcpAgent {
             resume_command: self.resume_command.clone(),
             ..Default::default()
         }
+    }
+
+    /// Whether `native_id` is a temporary session Lunee opened to read options (still prepared
+    /// or waiting to be deleted), so disk-backed history listings hide it until a prompt is sent.
+    pub fn is_hidden_probe(&self, native_id: &str) -> bool {
+        self.prepared_ids.lock().unwrap().contains(native_id)
+            || self.unused.lock().unwrap().iter().any(|id| id == native_id)
     }
 
     /// Deletes the unused sessions Lunee opened to read options. Their agent process has stopped.
@@ -368,6 +389,7 @@ impl AcpAgent {
                 .delete_command
                 .is_some()
                 .then(|| Arc::clone(&self.unused)),
+            prepared_ids: Arc::clone(&self.prepared_ids),
             last_used: Mutex::new(Instant::now()),
             system_prompt: spawned_prompt,
             capabilities: Capabilities {
@@ -444,6 +466,7 @@ impl AcpAgent {
                         && uses_default_permissions
                         && session_prompt.is_none() =>
                 {
+                    self.prepared_ids.lock().unwrap().remove(&session.id);
                     session.activate(&Value::Null, sink);
                     (session, true)
                 }
@@ -895,6 +918,7 @@ impl Runtime {
         } else if let Some(unused) = &self.unused {
             unused.lock().unwrap().push(session.id.clone());
         }
+        self.prepared_ids.lock().unwrap().remove(&session.id);
     }
 
     fn take_expired_prepared(&self) -> Option<Arc<AcpSession>> {
@@ -1353,8 +1377,11 @@ impl Agent for AcpAgent {
                     runtime.discard_prepared(session).await;
                 }
                 let permissions = runtime.permission_preset(&cwd, None).await?;
-                self.new_session(&runtime, cwd, None, permissions.as_ref(), None)
-                    .await?
+                let session = self
+                    .new_session(&runtime, cwd, None, permissions.as_ref(), None)
+                    .await?;
+                self.prepared_ids.lock().unwrap().insert(session.id.clone());
+                session
             }
         };
         let mut selected = selected.clone();
@@ -1364,6 +1391,70 @@ impl Agent for AcpAgent {
         *runtime.prepared.lock().unwrap() = Some((Instant::now(), session));
         applied?;
         Ok(options)
+    }
+
+    async fn prepare_options_catalog(
+        &self,
+        cwd: Option<&Path>,
+        selected: &BTreeMap<String, String>,
+    ) -> Result<(AgentOptions, Vec<(BTreeMap<String, String>, AgentOptions)>)> {
+        if !self.per_model_options {
+            return Ok((self.prepare_options(cwd, selected).await?, Vec::new()));
+        }
+        let cwd = self.cwd(cwd)?;
+        let runtime = self.runtime(Some(&cwd)).await?;
+        if !runtime.capabilities.delete && self.delete_command.is_none() {
+            return Err(AgentError::new(
+                ErrorCode::BadRequest,
+                "Options are available after the first message. This agent cannot remove a temporary session.",
+            ));
+        }
+        let _lifecycle = runtime.connection.lifecycle.lock().await;
+        let previous = runtime.prepared.lock().unwrap().take();
+        let session = match previous {
+            Some((created, session)) if session.cwd == cwd && created.elapsed() < PREPARED_TTL => {
+                session
+            }
+            previous => {
+                if let Some((_, session)) = previous {
+                    runtime.discard_prepared(session).await;
+                }
+                let permissions = runtime.permission_preset(&cwd, None).await?;
+                let session = self
+                    .new_session(&runtime, cwd, None, permissions.as_ref(), None)
+                    .await?;
+                self.prepared_ids.lock().unwrap().insert(session.id.clone());
+                session
+            }
+        };
+        let opening = session.options();
+        let model_option = opening
+            .options
+            .iter()
+            .find(|option| option.category == ConfigCategory::Model)
+            .cloned();
+        let mut catalog = Vec::new();
+        if let Some(model_option) = &model_option {
+            for choice in &model_option.choices {
+                let mut model_selected = BTreeMap::new();
+                model_selected.insert(model_option.id.clone(), choice.value.clone());
+                if apply_options(&session, &model_selected, true).await.is_ok() {
+                    catalog.push((model_selected, session.options()));
+                }
+            }
+        }
+        let mut restore = selected.clone();
+        restore.remove(KIRO_PERMISSIONS);
+        if let Some(model_option) = &model_option {
+            if !restore.contains_key(&model_option.id) {
+                restore.insert(model_option.id.clone(), model_option.current_value.clone());
+            }
+        }
+        let applied = apply_options(&session, &restore, true).await;
+        let options = session.options();
+        *runtime.prepared.lock().unwrap() = Some((Instant::now(), session));
+        applied?;
+        Ok((options, catalog))
     }
 
     async fn list(&self, cursor: Option<String>) -> Result<SessionPage> {

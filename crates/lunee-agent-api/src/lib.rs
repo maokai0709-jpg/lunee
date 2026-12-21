@@ -480,6 +480,16 @@ pub trait Agent: Send + Sync + 'static {
     ) -> Result<AgentOptions> {
         self.options(cwd, selected).await
     }
+    /// Prepares options for `selected` and optionally returns option snapshots for every model
+    /// discovered in the same session, so later model switches hit the cache without opening
+    /// another probe session.
+    async fn prepare_options_catalog(
+        &self,
+        cwd: Option<&Path>,
+        selected: &BTreeMap<String, String>,
+    ) -> Result<(AgentOptions, Vec<(BTreeMap<String, String>, AgentOptions)>)> {
+        Ok((self.prepare_options(cwd, selected).await?, Vec::new()))
+    }
     /// Entries of the agent's own catalogue that the composer's `@` menu offers for `cwd`.
     async fn mentions(&self, _cwd: &Path) -> Result<Vec<MentionTarget>> {
         Ok(Vec::new())
