@@ -7,7 +7,6 @@ mod updater;
 use std::error::Error;
 use std::ffi::OsStr;
 use std::path::PathBuf;
-#[cfg(any(target_os = "windows", target_os = "macos"))]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -16,7 +15,7 @@ use std::time::Duration;
 use tauri::image::Image;
 use tauri::menu::{MenuBuilder, MenuItem, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::window::Color;
 use tauri::{
     AppHandle, Manager, RunEvent, Theme, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
@@ -39,6 +38,17 @@ const MACOS_TOPBAR_HEIGHT: f64 = 48.0;
 pub(crate) struct CoreShutdown(pub(crate) Mutex<Option<ShutdownHandle>>);
 
 struct LocalOrigin(String);
+
+pub(crate) struct LocalTarget {
+    pub(crate) url: Url,
+    pub(crate) origin: String,
+}
+
+pub(crate) struct AllowedHosts(pub(crate) Mutex<Vec<String>>);
+
+pub(crate) struct PendingAddHost(pub(crate) AtomicBool);
+
+const HOST_SWITCH_HOST: &str = "lunee-host.invalid";
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) struct InstanceTag(Option<String>);
@@ -100,6 +110,7 @@ pub fn run() -> Result<()> {
         .invoke_handler(tauri::generate_handler![
             files::save_download,
             files::open_host,
+            files::sync_hosts,
             files::desktop_recovery,
             list_font_families,
             launch_at_login,
@@ -252,11 +263,19 @@ fn core_window(
 ) -> Result<WebviewWindow> {
     let url = Url::parse(&handle.url)?;
     let origin = url.origin();
+    let local_origin = origin.ascii_serialization();
     if url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "localhost")) {
-        app.manage(LocalOrigin(origin.ascii_serialization()));
+        app.manage(LocalOrigin(local_origin.clone()));
+        app.manage(LocalTarget {
+            url: url.clone(),
+            origin: local_origin.clone(),
+        });
     }
+    let initial_hosts = saved_recent_hosts(app);
+    app.manage(AllowedHosts(Mutex::new(initial_hosts.clone())));
+    app.manage(PendingAddHost(AtomicBool::new(false)));
     #[cfg(target_os = "windows")]
-    let allowed_mic_origin = origin.ascii_serialization();
+    let allowed_mic_origin = local_origin.clone();
     let initial_theme = handle
         .theme_rx
         .as_mut()
@@ -289,15 +308,92 @@ fn core_window(
     let (platform, chrome) = (std::env::consts::OS, "native");
 
     let embedded_core = handle.embedded_core.strong_count() > 0;
+    let initial_hosts_json = hosts_snapshot_json(&local_origin, &local_origin, &initial_hosts);
     let window = builder
         .initialization_script(format!(
-            r#"window.__LUNEE_DESKTOP__ = {{ platform: "{platform}", chrome: "{chrome}", maximized: false, fullscreen: false, embeddedCore: {embedded_core} }};"#
+            r#"window.__LUNEE_DESKTOP__ = {{ platform: "{platform}", chrome: "{chrome}", maximized: false, fullscreen: false, embeddedCore: {embedded_core} }}; window.__LUNEE_HOSTS__ = {initial_hosts_json};"#
         ))
+        .on_page_load({
+            let local_origin = local_origin.clone();
+            move |window, payload| {
+                if payload.event() != PageLoadEvent::Finished {
+                    return;
+                }
+                let loaded_origin = payload.url().origin().ascii_serialization();
+                let allowed = loaded_origin == local_origin
+                    || window
+                        .try_state::<AllowedHosts>()
+                        .is_some_and(|hosts| hosts.0.lock().unwrap().contains(&loaded_origin));
+                if !allowed {
+                    return;
+                }
+                publish_hosts_snapshot(&window);
+                if loaded_origin == local_origin {
+                    if let Some(pending) = window.try_state::<PendingAddHost>() {
+                        if pending.0.swap(false, Ordering::AcqRel) {
+                            let _ = window
+                                .eval("window.dispatchEvent(new Event('lunee:open-add-host'));");
+                        }
+                    }
+                }
+            }
+        })
         .on_navigation({
             let app = app.clone();
-            let origin = origin.clone();
+            let local_origin = local_origin.clone();
             move |target| {
-                if target.origin() == origin || target.as_str() == "about:blank" {
+                if target.host_str() == Some(HOST_SWITCH_HOST) {
+                    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+                        if target.path() == "/local" {
+                            let open_add = target
+                                .query_pairs()
+                                .any(|(key, value)| key == "add" && value == "1");
+                            if let Some(pending) = app.try_state::<PendingAddHost>() {
+                                pending.0.store(open_add, Ordering::Release);
+                            }
+                            if let Some(local) = app.try_state::<LocalTarget>() {
+                                let local_url = local.url.clone();
+                                let win = window.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    let _ = win.set_title("Lunee");
+                                    let _ = win.navigate(local_url);
+                                });
+                            }
+                        } else if target.path() == "/switch" {
+                            let requested = target
+                                .query_pairs()
+                                .find(|(key, _)| key == "origin")
+                                .map(|(_, value)| value.into_owned());
+                            if let Some(raw) = requested {
+                                if let Ok((remote_url, remote_origin)) = validate_remote_origin(&raw)
+                                {
+                                    let allowed = app
+                                        .try_state::<AllowedHosts>()
+                                        .is_some_and(|hosts| {
+                                            hosts.0.lock().unwrap().contains(&remote_origin)
+                                        });
+                                    if allowed {
+                                        let title = remote_window_title(&remote_url);
+                                        let win = window.clone();
+                                        tauri::async_runtime::spawn(async move {
+                                            let _ = win.set_title(&title);
+                                            let _ = win.navigate(remote_url);
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    return false;
+                }
+                let target_origin = target.origin().ascii_serialization();
+                if target_origin == local_origin || target.as_str() == "about:blank" {
+                    return true;
+                }
+                let allowed = app
+                    .try_state::<AllowedHosts>()
+                    .is_some_and(|hosts| hosts.0.lock().unwrap().contains(&target_origin));
+                if allowed {
                     return true;
                 }
                 open_external(&app, target);
@@ -306,8 +402,14 @@ fn core_window(
         })
         .on_new_window({
             let app = app.clone();
+            let local_origin = local_origin.clone();
             move |target, _features| {
-                if target.origin() != origin {
+                let target_origin = target.origin().ascii_serialization();
+                let allowed = target_origin == local_origin
+                    || app
+                        .try_state::<AllowedHosts>()
+                        .is_some_and(|hosts| hosts.0.lock().unwrap().contains(&target_origin));
+                if !allowed {
                     open_external(&app, &target);
                 }
                 NewWindowResponse::Deny
@@ -706,6 +808,117 @@ fn saved_desktop_lang(app: &AppHandle) -> Option<String> {
         .and_then(|local| local.get("language"))
         .and_then(|lang| lang.as_str())
         .map(str::to_owned)
+}
+
+pub(crate) fn validate_remote_origin(address: &str) -> std::result::Result<(Url, String), String> {
+    let url = Url::parse(address.trim()).map_err(|e| e.to_string())?;
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("Enter an HTTPS origin without a path or credentials".into());
+    }
+    let origin = url.origin().ascii_serialization();
+    Ok((url, origin))
+}
+
+pub(crate) fn remote_window_title(url: &Url) -> String {
+    let host = url.host_str().unwrap_or("remote");
+    match url.port() {
+        Some(port) => format!("Lunee · {host}:{port}"),
+        None => format!("Lunee · {host}"),
+    }
+}
+
+fn saved_recent_hosts(app: &AppHandle) -> Vec<String> {
+    let Some(root) = std::env::var_os("LUNEE_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| app.path().home_dir().ok().map(|home| home.join(".lunee")))
+    else {
+        return Vec::new();
+    };
+    let Ok(bytes) = std::fs::read(root.join("state.json")) else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return Vec::new();
+    };
+    let mut hosts = Vec::new();
+    if let Some(items) = value
+        .get("prefs")
+        .and_then(|prefs| prefs.get("local"))
+        .and_then(|local| local.get("recentHosts"))
+        .and_then(|list| list.as_array())
+    {
+        for item in items {
+            if let Some(raw) = item.as_str() {
+                if let Ok((_, origin)) = validate_remote_origin(raw) {
+                    if !hosts.contains(&origin) {
+                        hosts.push(origin);
+                    }
+                }
+            }
+        }
+    }
+    hosts
+}
+
+fn local_hostname() -> String {
+    #[cfg(unix)]
+    {
+        let mut buf = [0u8; 256];
+        let rc = unsafe { libc::gethostname(buf.as_mut_ptr() as *mut libc::c_char, buf.len()) };
+        if rc == 0 {
+            let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+            if let Ok(s) = std::str::from_utf8(&buf[..len]) {
+                let trimmed = s.trim();
+                if !trimmed.is_empty() {
+                    return trimmed.to_owned();
+                }
+            }
+        }
+    }
+    #[cfg(windows)]
+    if let Some(name) = std::env::var_os("COMPUTERNAME").and_then(|v| v.into_string().ok()) {
+        let trimmed = name.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
+        }
+    }
+    "localhost".to_owned()
+}
+
+fn hosts_snapshot_json(local_origin: &str, active_origin: &str, hosts: &[String]) -> String {
+    serde_json::json!({
+        "localName": local_hostname(),
+        "localOrigin": local_origin,
+        "activeOrigin": active_origin,
+        "hosts": hosts,
+    })
+    .to_string()
+}
+
+pub(crate) fn publish_hosts_snapshot(window: &WebviewWindow) {
+    let Some(local) = window.try_state::<LocalTarget>() else {
+        return;
+    };
+    let active_origin = window
+        .url()
+        .map(|url| url.origin().ascii_serialization())
+        .unwrap_or_else(|_| local.origin.clone());
+    let hosts = window
+        .try_state::<AllowedHosts>()
+        .map(|state| state.0.lock().unwrap().clone())
+        .unwrap_or_default();
+    let json = hosts_snapshot_json(&local.origin, &active_origin, &hosts);
+    let _ = window.eval(format!(
+        "window.__LUNEE_HOSTS__ = {json}; window.dispatchEvent(new Event('lunee:hosts-changed'));"
+    ));
 }
 
 fn resolve_desktop_lang(pref: Option<&str>) -> &'static str {

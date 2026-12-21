@@ -879,4 +879,11 @@ export const zhHant: Record<MessageKey, string> = {
   "changes.mentionFile": "於輸入框中提及",
   "thread.copyMarkdown": "複製為 Markdown",
   "thread.exportMarkdown": "匯出為 Markdown",
+  "host.local": "本機",
+  "host.remote": "遠端",
+  "host.switch": "切換主機",
+  "host.add": "新增主機",
+  "host.addTitle": "新增遠端主機",
+  "host.manage": "管理主機",
+  "host.remove": "移除主機",
 };

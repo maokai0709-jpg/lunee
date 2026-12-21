@@ -879,4 +879,11 @@ export const ko: Record<MessageKey, string> = {
   "changes.mentionFile": "메시지에서 멘션",
   "thread.copyMarkdown": "Markdown으로 복사",
   "thread.exportMarkdown": "Markdown으로 내보내기",
+  "host.local": "로컬",
+  "host.remote": "원격",
+  "host.switch": "호스트 전환",
+  "host.add": "호스트 추가",
+  "host.addTitle": "원격 호스트 추가",
+  "host.manage": "호스트 관리",
+  "host.remove": "호스트 제거",
 };

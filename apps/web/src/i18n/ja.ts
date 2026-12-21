@@ -879,4 +879,11 @@ export const ja: Record<MessageKey, string> = {
   "changes.mentionFile": "メッセージでメンション",
   "thread.copyMarkdown": "Markdown としてコピー",
   "thread.exportMarkdown": "Markdown として書き出し",
+  "host.local": "ローカル",
+  "host.remote": "リモート",
+  "host.switch": "ホストを切り替え",
+  "host.add": "ホストを追加",
+  "host.addTitle": "リモートホストを追加",
+  "host.manage": "ホストを管理",
+  "host.remove": "ホストを削除",
 };

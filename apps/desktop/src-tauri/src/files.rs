@@ -1,11 +1,13 @@
 use tauri::{
     ipc::{InvokeBody, Request},
-    webview::NewWindowResponse,
-    AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    Manager, WebviewWindow,
 };
 use tauri_plugin_dialog::DialogExt;
 
-use super::{open_external, require_local_window};
+use super::{
+    publish_hosts_snapshot, remote_window_title, require_local_window, validate_remote_origin,
+    AllowedHosts,
+};
 
 const MAX_DOWNLOAD_BYTES: usize = 32 * 1024 * 1024;
 
@@ -22,12 +24,6 @@ fn filter_for_extension(ext: &str) -> Option<(&'static str, &'static [&'static s
         "svg" => Some(("SVG", &["svg"])),
         "ico" => Some(("ICO", &["ico"])),
         _ => None,
-    }
-}
-
-fn open_remote_external(app: &AppHandle, url: &Url) {
-    if matches!(url.scheme(), "http" | "https") {
-        open_external(app, url);
     }
 }
 
@@ -102,71 +98,32 @@ pub async fn desktop_recovery(
 #[tauri::command]
 pub async fn open_host(window: WebviewWindow, address: String) -> Result<(), String> {
     require_local_window(&window)?;
-    let url = Url::parse(&address).map_err(|e| e.to_string())?;
-    if url.scheme() != "https"
-        || url.host_str().is_none()
-        || url.path() != "/"
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return Err("Enter an HTTPS origin without a path or credentials".into());
+    let (url, origin) = validate_remote_origin(&address)?;
+    if let Some(allowed) = window.try_state::<AllowedHosts>() {
+        let mut list = allowed.0.lock().unwrap();
+        list.retain(|item| item != &origin);
+        list.insert(0, origin);
+        list.truncate(20);
     }
-    let origin = url.origin();
-    let label = format!(
-        "host-{}",
-        origin
-            .ascii_serialization()
-            .bytes()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-    );
-    let app = window.app_handle().clone();
-    if let Some(existing) = app.get_webview_window(&label) {
-        let _ = existing.unminimize();
-        return existing.set_focus().map_err(|e| e.to_string());
-    }
-    let builder = WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
-        .title(format!("Lunee · {}", origin.ascii_serialization()))
-        .inner_size(1100.0, 780.0)
-        .min_inner_size(480.0, 520.0)
-        .center();
-    #[cfg(target_os = "windows")]
-    let builder = builder.additional_browser_args(super::BROWSER_ARGS);
-    #[cfg(not(target_os = "macos"))]
-    let builder = {
-        let tag = app
-            .try_state::<super::InstanceTag>()
-            .and_then(|state| state.0.clone());
-        if let Some(data) = super::webview_data_dir(&app, tag.as_deref()) {
-            builder.data_directory(data)
-        } else {
-            builder
+    let _ = window.set_title(&remote_window_title(&url));
+    window.navigate(url).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn sync_hosts(window: WebviewWindow, hosts: Vec<String>) -> Result<(), String> {
+    require_local_window(&window)?;
+    let mut cleaned = Vec::new();
+    for raw in hosts {
+        if let Ok((_, origin)) = validate_remote_origin(&raw) {
+            if !cleaned.contains(&origin) {
+                cleaned.push(origin);
+            }
         }
-    };
-    builder
-        .on_navigation({
-            let app = app.clone();
-            let origin = origin.clone();
-            move |target| {
-                if target.origin() == origin || target.as_str() == "about:blank" {
-                    return true;
-                }
-                open_remote_external(&app, target);
-                false
-            }
-        })
-        .on_new_window({
-            let app = app.clone();
-            move |target, _| {
-                if target.origin() != origin {
-                    open_remote_external(&app, &target);
-                }
-                NewWindowResponse::Deny
-            }
-        })
-        .build()
-        .map_err(|e| e.to_string())?;
+    }
+    cleaned.truncate(20);
+    if let Some(allowed) = window.try_state::<AllowedHosts>() {
+        *allowed.0.lock().unwrap() = cleaned;
+    }
+    publish_hosts_snapshot(&window);
     Ok(())
 }

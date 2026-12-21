@@ -16,9 +16,17 @@ export interface DesktopChromeState {
   hidden: boolean;
 }
 
+export interface DesktopHostsSnapshot {
+  localName: string;
+  localOrigin: string;
+  activeOrigin: string;
+  hosts: string[];
+}
+
 declare global {
   interface Window {
     __LUNEE_DESKTOP__?: { platform?: string; chrome?: string; maximized?: boolean; fullscreen?: boolean; embeddedCore?: boolean };
+    __LUNEE_HOSTS__?: DesktopHostsSnapshot;
     __TAURI_INTERNALS__?: {
       invoke?: (cmd: string, args?: Record<string, unknown> | ArrayBuffer) => Promise<unknown>;
       transformCallback?: (callback: (event: { payload: unknown }) => void, once?: boolean) => number;
@@ -159,6 +167,50 @@ export function canPickSystemFolder() {
 
 export function canOpenRemoteHost() {
   return state.chrome !== "web" && !!window.__TAURI_INTERNALS__?.invoke;
+}
+
+const hostListeners = new Set<() => void>();
+let hostsSnapshot: DesktopHostsSnapshot | null = window.__LUNEE_HOSTS__ ?? null;
+
+window.addEventListener("lunee:hosts-changed", () => {
+  hostsSnapshot = window.__LUNEE_HOSTS__ ?? null;
+  for (const listener of hostListeners) listener();
+});
+
+export function getDesktopHosts(): DesktopHostsSnapshot | null {
+  return hostsSnapshot ?? window.__LUNEE_HOSTS__ ?? null;
+}
+
+export function useDesktopHosts(): DesktopHostsSnapshot | null {
+  return useSyncExternalStore(
+    (listener) => {
+      hostListeners.add(listener);
+      return () => hostListeners.delete(listener);
+    },
+    getDesktopHosts,
+    () => null,
+  );
+}
+
+export function switchToLocalHost(openAdd = false) {
+  location.assign(`http://lunee-host.invalid/local${openAdd ? "?add=1" : ""}`);
+}
+
+export async function switchToRemoteHost(origin: string) {
+  if (isLocalDesktopShell()) {
+    await window.__TAURI_INTERNALS__!.invoke!("open_host", { address: origin });
+    return;
+  }
+  location.assign(`http://lunee-host.invalid/switch?origin=${encodeURIComponent(origin)}`);
+}
+
+export async function syncDesktopHosts(hosts: string[]) {
+  if (!isLocalDesktopShell()) return;
+  try {
+    await window.__TAURI_INTERNALS__!.invoke!("sync_hosts", { hosts });
+  } catch {
+    // Older desktop shells ignore host sync until updated.
+  }
 }
 
 export async function pickSystemFolder(defaultPath?: string): Promise<string | null> {

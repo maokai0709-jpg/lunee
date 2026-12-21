@@ -879,4 +879,11 @@ export const fr: Record<MessageKey, string> = {
   "changes.mentionFile": "Mentionner dans le message",
   "thread.copyMarkdown": "Copier en Markdown",
   "thread.exportMarkdown": "Exporter en Markdown",
+  "host.local": "Local",
+  "host.remote": "Distant",
+  "host.switch": "Changer d’hôte",
+  "host.add": "Ajouter un hôte",
+  "host.addTitle": "Ajouter un hôte distant",
+  "host.manage": "Gérer les hôtes",
+  "host.remove": "Supprimer l’hôte",
 };

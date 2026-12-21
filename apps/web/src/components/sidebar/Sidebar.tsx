@@ -1,3 +1,4 @@
+import { HostSwitcher } from "./HostSwitcher";
 import { ServerStatusFooter } from "./ServerStatusFooter";
 import {
   ArchiveIcon,
@@ -1616,6 +1617,7 @@ export function SidebarContent() {
           </Tip>
         </div>
         <div className="flex shrink-0 flex-col gap-1 px-2 pb-2">
+          <HostSwitcher />
           <div className="flex items-center gap-1 pointer-coarse:gap-1.5">
             <Tip label={paletteKey ? `${t("sidebar.search")} · ${formatShortcut(paletteKey)}` : t("sidebar.search")} side="bottom">
               <button

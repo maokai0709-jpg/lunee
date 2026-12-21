@@ -46,7 +46,7 @@ import type { PushStatus } from "~/api/bindings/PushStatus";
 import type { RemoteSetParams } from "~/api/bindings/RemoteSetParams";
 import type { TailscaleStatus } from "~/api/bindings/TailscaleStatus";
 import { htmlLangTag, LOCALE_LABELS, LOCALES, useLang, useT } from "~/i18n";
-import { canOpenRemoteHost, canPickSystemFolder, getLaunchAtLogin, pickSystemFolder, setLaunchAtLogin, useDesktopChrome } from "~/lib/desktopChrome";
+import { canOpenRemoteHost, canPickSystemFolder, getLaunchAtLogin, pickSystemFolder, setLaunchAtLogin, syncDesktopHosts, useDesktopChrome } from "~/lib/desktopChrome";
 import { formatBytes, relativeTime, shortVersion } from "~/lib/format";
 import { disablePush, enablePush, pushBlocker } from "~/lib/push";
 import {
@@ -1203,8 +1203,9 @@ function HostConnection() {
       if (url.protocol !== "https:" || !url.hostname || url.username || url.password || url.href !== `${url.origin}/`) {
         throw new Error(t("settings.hostInvalid"));
       }
-      await window.__TAURI_INTERNALS__!.invoke!("open_host", { address: url.origin });
       addRecentHost(url.origin);
+      void syncDesktopHosts([url.origin, ...recentHosts.filter((item) => item !== url.origin)]);
+      await window.__TAURI_INTERNALS__!.invoke!("open_host", { address: url.origin });
       setDraft(url.origin);
     } catch (error) {
       toast.error(errorMessage(error));
@@ -1255,7 +1256,11 @@ function HostConnection() {
               variant="ghost"
               aria-label={t("composer.removeAttachment")}
               disabled={busy}
-              onClick={() => removeRecentHost(host)}
+              onClick={() => {
+                const next = recentHosts.filter((item) => item !== host);
+                removeRecentHost(host);
+                void syncDesktopHosts(next);
+              }}
             >
               <XIcon className="size-3.5" />
             </Button>

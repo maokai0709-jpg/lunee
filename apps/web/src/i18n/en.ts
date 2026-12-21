@@ -877,6 +877,13 @@ export const en = {
   "changes.mentionFile": "Mention in message",
   "thread.copyMarkdown": "Copy as Markdown",
   "thread.exportMarkdown": "Export as Markdown",
+  "host.local": "Local",
+  "host.remote": "Remote",
+  "host.switch": "Switch host",
+  "host.add": "Add host",
+  "host.addTitle": "Add remote host",
+  "host.manage": "Manage hosts",
+  "host.remove": "Remove host",
 } as const;
 
 export type MessageKey = keyof typeof en;

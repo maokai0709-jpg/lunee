@@ -879,4 +879,11 @@ export const zh: Record<MessageKey, string> = {
   "changes.mentionFile": "在输入框中提及",
   "thread.copyMarkdown": "复制为 Markdown",
   "thread.exportMarkdown": "导出为 Markdown",
+  "host.local": "本地",
+  "host.remote": "远程",
+  "host.switch": "切换主机",
+  "host.add": "添加主机",
+  "host.addTitle": "添加远程主机",
+  "host.manage": "管理主机",
+  "host.remove": "移除主机",
 };
