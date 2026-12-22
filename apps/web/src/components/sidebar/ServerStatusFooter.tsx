@@ -246,7 +246,7 @@ export function ServerStatusFooter() {
               <span className="font-medium text-foreground tabular-nums">{formatPct(metrics.diskPercent)}</span>
             </div>
             {metrics.mounts.length > 0 ? (
-              <div className="mt-2 space-y-2 ps-5">
+              <div className="mt-2 space-y-2">
                 {metrics.mounts.map((m) => (
                   <div key={m.mountPoint}>
                     <div className="flex items-center justify-between gap-2 text-[11px]">

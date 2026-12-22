@@ -48,8 +48,41 @@ export function Kbd({ className, ...props }: React.ComponentProps<"kbd">) {
   );
 }
 
+const SYNCED_LOADER_DURATION_MS = 950;
+// Row-major 2x3 grid indices mapped to a clockwise perimeter snake (0 -> 1 -> 3 -> 5 -> 4 -> 2).
+const SYNCED_LOADER_PHASES = [0, 1, 5, 2, 4, 3] as const;
+
 export function Spinner({ className, ...props }: React.ComponentProps<typeof LoaderCircleIcon>) {
   return <LoaderCircleIcon role="status" className={cn("size-4 animate-spin", className)} {...props} />;
+}
+
+export function DotLoader({ size = 12, className }: { size?: number; className?: string }) {
+  const gap = Math.max(1, Math.round(0.12 * size));
+  const dot = Math.max(2, (size - 2 * gap) / 3);
+  return (
+    <span
+      aria-hidden="true"
+      className={cn("inline-grid shrink-0 grid-cols-2", className)}
+      style={{
+        gap,
+        width: 2 * dot + gap,
+        height: 3 * dot + 2 * gap,
+      }}
+    >
+      {SYNCED_LOADER_PHASES.map((phase, index) => (
+        <span
+          key={index}
+          className="rounded-full bg-current"
+          style={{
+            width: dot,
+            height: dot,
+            animation: `synced-dot ${SYNCED_LOADER_DURATION_MS}ms step-end infinite`,
+            animationDelay: `${-(((6 - phase) % 6) * SYNCED_LOADER_DURATION_MS) / 6}ms`,
+          }}
+        />
+      ))}
+    </span>
+  );
 }
 
 export function Switch({ className, ...props }: SwitchPrimitive.Root.Props) {

@@ -347,7 +347,7 @@ function SystemPromptCard({
   onSave: (patch: unknown) => Promise<Settings | null>;
 }) {
   const t = useT();
-  const local = useIsLocalDesktop();
+  const canManage = useCanManageHost();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
@@ -382,7 +382,7 @@ function SystemPromptCard({
             </div>
           ) : null}
         </div>
-        <Button size="sm" variant="outline" disabled={!settings || !local} onClick={openEditor}>
+        <Button size="sm" variant="outline" disabled={!settings || !canManage} onClick={openEditor}>
           {t("settings.systemPromptEdit")}
         </Button>
       </div>

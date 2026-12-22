@@ -11,7 +11,7 @@ import { useNow } from "../hooks";
 import { isQuickChatFolder } from "../sidebar/Sidebar";
 import { Button } from "../ui/button";
 import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "../ui/overlay";
-import { Spinner } from "../ui/primitives";
+import { DotLoader, Spinner } from "../ui/primitives";
 import { focusComposer } from "./Composer";
 import { isNativeForkTurnId, resolveMessageEditActions } from "./historyEdit";
 import { ThreadCwdContext, UnobservedCallsContext } from "./threadContext";
@@ -494,7 +494,7 @@ function WorkingRow({ threadId, turnKey, seedTs }: { threadId: string; turnKey: 
   return (
     <div className="mt-2">
       <WorkLogRow
-        icon={<Spinner className="size-3.5" />}
+        icon={<DotLoader size={12} className="text-muted-foreground" />}
         label={<span className="live-tool-shine">{t("item.working", { duration: elapsed })}</span>}
       />
     </div>

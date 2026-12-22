@@ -580,7 +580,8 @@ fn read_disk_mounts() -> Vec<DiskMountMetrics> {
     // APFS shares container space across `/` and `/System/Volumes/Data` (plus VM/Preboot/etc.).
     let mut by_container: HashMap<String, DiskMountMetrics> = HashMap::new();
     for stat in stats {
-        if (stat.f_flags as libc::c_int) & libc::MNT_LOCAL == 0 {
+        let flags = stat.f_flags as libc::c_int;
+        if flags & libc::MNT_LOCAL == 0 {
             continue;
         }
         let dev = c_chars_to_string(&stat.f_mntfromname);
@@ -588,12 +589,7 @@ fn read_disk_mounts() -> Vec<DiskMountMetrics> {
             continue;
         }
         let mount_point = c_chars_to_string(&stat.f_mntonname);
-        if mount_point.starts_with("/System/Volumes/")
-            && mount_point != "/System/Volumes/Data"
-        {
-            continue;
-        }
-        if mount_point.starts_with("/private/var/") || mount_point.starts_with("/dev/") {
+        if should_skip_macos_mount(&mount_point, flags & libc::MNT_RDONLY != 0) {
             continue;
         }
         let total_bytes = stat.f_blocks.saturating_mul(stat.f_bsize as u64);
@@ -649,6 +645,15 @@ fn c_chars_to_string(buf: &[libc::c_char]) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
+/// Skips internal macOS mounts and read-only volumes under `/Volumes/` (such as mounted `.dmg` images).
+#[cfg(any(target_os = "macos", test))]
+fn should_skip_macos_mount(mount_point: &str, read_only: bool) -> bool {
+    (mount_point.starts_with("/System/Volumes/") && mount_point != "/System/Volumes/Data")
+        || mount_point.starts_with("/private/var/")
+        || mount_point.starts_with("/dev/")
+        || (mount_point.starts_with("/Volumes/") && read_only)
+}
+
 /// Maps `/dev/disk3s1s1` or `/dev/disk3s5` to `/dev/disk3` so APFS volumes in one container
 /// are counted once.
 #[cfg(any(target_os = "macos", test))]
@@ -696,5 +701,17 @@ mod tests {
         assert_eq!(apfs_container_key("/dev/disk3s5"), "/dev/disk3");
         assert_eq!(apfs_container_key("/dev/disk12s2"), "/dev/disk12");
         assert_eq!(apfs_container_key("/dev/sda1"), "/dev/sda1");
+    }
+
+    #[test]
+    fn skips_read_only_volumes_and_internal_macos_mounts() {
+        assert!(should_skip_macos_mount("/Volumes/Lunee", true));
+        assert!(should_skip_macos_mount("/Volumes/Lunee 3", true));
+        assert!(!should_skip_macos_mount("/Volumes/ExternalSSD", false));
+        assert!(!should_skip_macos_mount("/", true));
+        assert!(!should_skip_macos_mount("/System/Volumes/Data", false));
+        assert!(should_skip_macos_mount("/System/Volumes/VM", false));
+        assert!(should_skip_macos_mount("/private/var/vm", false));
+        assert!(should_skip_macos_mount("/dev/fd", true));
     }
 }

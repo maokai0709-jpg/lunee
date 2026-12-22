@@ -4,6 +4,7 @@ import { useT } from "~/i18n";
 import { cn } from "~/lib/utils";
 import { relativeToCwd } from "~/lib/format";
 import { OpenFileButton } from "../OpenFileButton";
+import { DotLoader } from "../ui/primitives";
 import { useHighlighter } from "./highlight";
 import { useThreadCwd } from "./threadContext";
 
@@ -28,7 +29,7 @@ export function TerminalBlock({ command, output, exitCode, running }: { command:
       {output || running ? (
         <pre className={cn(mono, "max-h-72 overflow-auto whitespace-pre-wrap break-words px-3 py-2 text-secondary-label")}>
           {output}
-          {running ? <span className="inline-block h-3 w-1.5 translate-y-0.5 animate-pulse bg-muted-foreground/60" /> : null}
+          {running ? <DotLoader size={10} className="ms-1 align-middle text-muted-foreground" /> : null}
         </pre>
       ) : null}
     </div>

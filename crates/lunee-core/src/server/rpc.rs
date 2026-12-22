@@ -704,6 +704,7 @@ fn management_patch(patch: &Value) -> bool {
         fields.iter().all(|(key, value)| match key.as_str() {
             "idleReleaseMinutes" => value.is_u64(),
             "notifications" => value.is_object(),
+            "systemPrompt" => value.is_string() || value.is_null(),
             "agents" => value.as_object().is_some_and(|agents| {
                 agents.values().all(|agent| {
                     agent
@@ -727,6 +728,9 @@ fn management_never_accepts_launch_configuration() {
     ));
     assert!(!management_patch(&json!({"agents":{"test":null}})));
     assert!(!management_patch(&json!({"customAcpAgents":[]})));
+    assert!(management_patch(&json!({"systemPrompt":"be concise"})));
+    assert!(management_patch(&json!({"systemPrompt":null})));
+    assert!(!management_patch(&json!({"systemPrompt":123})));
     assert!(!management_patch(
         &json!({"idleReleaseMinutes":5, "port":5})
     ));

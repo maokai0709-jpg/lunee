@@ -454,9 +454,77 @@ html.dark[data-paper-grain="true"]::after {
 .chat-prose :is(pre, code, kbd, .font-mono) {
   font-family: var(--font-mono);
 }
-@keyframes caret-blink {
+@keyframes synced-dot {
+  0%, 100% {
+    opacity: 1;
+  }
+  16.6667% {
+    opacity: 0.78;
+  }
+  33.3333% {
+    opacity: 0.56;
+  }
   50% {
+    opacity: 0.34;
+  }
+  66.6667%, 83.3333% {
     opacity: 0;
+  }
+}
+@keyframes synced-dot-cursor {
+  0%, 100% {
+    background: color-mix(in srgb, currentcolor 100%, transparent);
+    box-shadow:
+      4px 0 transparent,
+      0 4px color-mix(in srgb, currentcolor 78%, transparent),
+      4px 4px transparent,
+      0 8px color-mix(in srgb, currentcolor 56%, transparent),
+      4px 8px color-mix(in srgb, currentcolor 34%, transparent);
+  }
+  16.6667% {
+    background: color-mix(in srgb, currentcolor 78%, transparent);
+    box-shadow:
+      4px 0 color-mix(in srgb, currentcolor 100%, transparent),
+      0 4px color-mix(in srgb, currentcolor 56%, transparent),
+      4px 4px transparent,
+      0 8px color-mix(in srgb, currentcolor 34%, transparent),
+      4px 8px transparent;
+  }
+  33.3333% {
+    background: color-mix(in srgb, currentcolor 56%, transparent);
+    box-shadow:
+      4px 0 color-mix(in srgb, currentcolor 78%, transparent),
+      0 4px color-mix(in srgb, currentcolor 34%, transparent),
+      4px 4px color-mix(in srgb, currentcolor 100%, transparent),
+      0 8px transparent,
+      4px 8px transparent;
+  }
+  50% {
+    background: color-mix(in srgb, currentcolor 34%, transparent);
+    box-shadow:
+      4px 0 color-mix(in srgb, currentcolor 56%, transparent),
+      0 4px transparent,
+      4px 4px color-mix(in srgb, currentcolor 78%, transparent),
+      0 8px transparent,
+      4px 8px color-mix(in srgb, currentcolor 100%, transparent);
+  }
+  66.6667% {
+    background: transparent;
+    box-shadow:
+      4px 0 color-mix(in srgb, currentcolor 34%, transparent),
+      0 4px transparent,
+      4px 4px color-mix(in srgb, currentcolor 56%, transparent),
+      0 8px color-mix(in srgb, currentcolor 100%, transparent),
+      4px 8px color-mix(in srgb, currentcolor 78%, transparent);
+  }
+  83.3333% {
+    background: transparent;
+    box-shadow:
+      4px 0 transparent,
+      0 4px color-mix(in srgb, currentcolor 100%, transparent),
+      4px 4px color-mix(in srgb, currentcolor 34%, transparent),
+      0 8px color-mix(in srgb, currentcolor 78%, transparent),
+      4px 8px color-mix(in srgb, currentcolor 56%, transparent);
   }
 }
 .chat-markdown.streaming > :last-child:not(ol):not(ul)::after,
@@ -464,13 +532,14 @@ html.dark[data-paper-grain="true"]::after {
 .chat-markdown.streaming > :is(ol, ul):last-child li:last-child > p:last-child::after {
   content: "";
   display: inline-block;
-  width: 0.45em;
-  height: 1em;
-  margin-inline-start: 2px;
-  vertical-align: -0.15em;
-  border-radius: 1px;
-  background: color-mix(in srgb, currentcolor 55%, transparent);
-  animation: caret-blink 1s steps(1) infinite;
+  width: 2.5px;
+  height: 2.5px;
+  margin-inline-start: 6px;
+  margin-inline-end: 6px;
+  vertical-align: 0.48em;
+  border-radius: 9999px;
+  color: var(--foreground);
+  animation: synced-dot-cursor 950ms step-end infinite;
 }
 .chat-markdown > :first-child {
   margin-top: 0;
