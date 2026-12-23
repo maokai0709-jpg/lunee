@@ -12,9 +12,10 @@ import {
   CopyIcon,
   FileDiffIcon,
   GitBranchIcon,
+  GitBranchPlusIcon,
   GitCommitHorizontalIcon,
   GitMergeIcon,
-  HistoryIcon,
+  GitPullRequestIcon,
   MessageSquarePlusIcon,
   MinusIcon,
   MoreHorizontalIcon,
@@ -22,6 +23,7 @@ import {
   PlusIcon,
   RefreshCwIcon,
   Rows2Icon,
+  SearchIcon,
   SendIcon,
   Trash2Icon,
   Undo2Icon,
@@ -40,14 +42,12 @@ import type {
   ToolContent,
 } from "~/api/types";
 import { type MessageKey, useT } from "~/i18n";
-import { relativeTime } from "~/lib/format";
 import { cn, copyText } from "~/lib/utils";
 import { actions, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { mentionComposerPath, mentionComposerText } from "../chat/Composer";
 import { ThreadCwdContext } from "../chat/threadContext";
 import { DiffBlock, diffStats } from "../chat/ToolDetails";
-import { useNow } from "../hooks";
 import { OpenFileButton } from "../OpenFileButton";
 import { Button } from "../ui/button";
 import {
@@ -63,7 +63,9 @@ import {
   Tip,
 } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
+import { CommitGraph } from "./CommitGraph";
 import { DrawerHeader } from "./DrawerHeader";
+import { PrPanel } from "./PrPanel";
 
 const MAX_DIFF_CONCURRENCY = 4;
 
@@ -283,7 +285,6 @@ function Expanded({ children }: { children: React.ReactNode }) {
 
 export function ChangesPanel({ threadId, embedded }: { threadId: string; embedded?: boolean }) {
   const t = useT();
-  const now = useNow(60_000);
   const summary = useStore((s) => s.threads[threadId] ?? s.open[threadId]?.summary);
   const cwd = summary?.cwd ?? null;
   const canMention = !!summary?.resumable;
@@ -291,7 +292,10 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
   const edited = useEditedFiles(threadId);
 
   const [mode, setMode] = useState<GitDiffMode>("uncommitted");
-  const [view, setView] = useState<"changes" | "commits">("changes");
+  const [view, setView] = useState<"changes" | "graph" | "branches" | "pr">("changes");
+  const [branchQuery, setBranchQuery] = useState("");
+  const [newBranchName, setNewBranchName] = useState("");
+  const [graphQuery, setGraphQuery] = useState("");
   const [diffStyle, setDiffStyle] = useState<"unified" | "split">("unified");
   const [hideWhitespace, setHideWhitespace] = useState(false);
   const [wrapLines, setWrapLines] = useState(false);
@@ -380,12 +384,20 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
     } else {
       setModeFiles(null);
     }
-    if (view === "commits") {
+    if (view === "graph") {
       tasks.push(
         client()
-          .request("workspace.gitCommits", { cwd })
+          .request("workspace.gitCommits", { cwd, allRefs: true })
           .then((res) => setCommits(res.commits))
           .catch(() => setCommits([])),
+      );
+    }
+    if (view === "branches") {
+      tasks.push(
+        client()
+          .request("workspace.branches", { cwd })
+          .then((res) => setBranches(res.branches))
+          .catch(() => setBranches([])),
       );
     }
     void Promise.allSettled(tasks).finally(() => setRefreshing(false));
@@ -747,39 +759,58 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
       ) : null}
 
       {repo ? (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b px-2 py-1 text-[11px]">
-          <div className="flex items-center gap-0.5">
-            {(["uncommitted", "all", "committed"] as GitDiffMode[]).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => {
-                  setView("changes");
-                  setMode(m);
-                }}
-                className={cn(
-                  "rounded px-1.5 py-0.5 transition-colors",
-                  view === "changes" && mode === m ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {m === "uncommitted" ? "未提交" : m === "all" ? "全部" : "已提交"}
-              </button>
-            ))}
+        <div className="flex shrink-0 flex-col border-b">
+          <div className="flex items-center gap-0.5 overflow-x-auto px-2 text-xs [scrollbar-width:none]">
+            {([
+              { id: "changes", label: "更改", icon: FileDiffIcon },
+              { id: "graph", label: "提交图", icon: GitCommitHorizontalIcon },
+              { id: "branches", label: "分支", icon: GitBranchIcon },
+              { id: "pr", label: "PR", icon: GitPullRequestIcon },
+            ] as const).map(({ id, label, icon: Icon }) => {
+              const active = view === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setView(id)}
+                  className={cn(
+                    "inline-flex h-8 shrink-0 items-center gap-1.5 border-b-2 px-2 transition-colors",
+                    active ? "border-primary font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Icon className="size-3.5 shrink-0" />
+                  <span>{label}</span>
+                  {id === "changes" && files.length > 0 && mode === "uncommitted" ? (
+                    <span className="rounded bg-muted px-1 font-mono text-[10px] tabular-nums">{files.length}</span>
+                  ) : null}
+                </button>
+              );
+            })}
           </div>
-          <button
-            type="button"
-            onClick={() => setView((v) => (v === "commits" ? "changes" : "commits"))}
-            className={cn(
-              "inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors",
-              view === "commits" ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <HistoryIcon className="size-3" />
-            提交{repo.aheadOfBase > 0 ? ` (${repo.aheadOfBase})` : ""}
-          </button>
+          {view === "changes" ? (
+            <div className="flex items-center gap-1 border-t border-border/50 px-2 py-1 text-[11px]">
+              {(["uncommitted", "all", "committed"] as GitDiffMode[]).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setMode(m)}
+                  className={cn(
+                    "rounded px-1.5 py-0.5 transition-colors",
+                    mode === m ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {m === "uncommitted" ? "未提交" : m === "all" ? "全部" : "已提交"}
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
+      {view === "pr" ? (
+        <PrPanel threadId={threadId} cwd={cwd} />
+      ) : (
+      <>
       <ThreadCwdContext value={openCwd}>
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
           {!cwd ? (
@@ -788,7 +819,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
             <div className="flex justify-center py-10">
               <Spinner className="text-muted-foreground" />
             </div>
-          ) : view === "commits" ? (
+          ) : view === "graph" ? (
             selectedCommit ? (
               <div className="space-y-1">
                 <button
@@ -796,35 +827,148 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                   onClick={() => setSelectedCommit(null)}
                   className="mb-1 inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
                 >
-                  ← 返回提交列表
+                  ← 返回提交图
                 </button>
                 <div className="px-2 pb-1 text-xs font-medium">{selectedCommit.subject}</div>
                 {selectedCommit.files.map((f) => renderFileRow(f, `c:${selectedCommit.sha}:${f.path}`, selectedCommit.sha))}
               </div>
-            ) : commits.length === 0 ? (
-              <p className="py-8 text-center text-xs text-muted-foreground">暂无领先于基准分支的提交</p>
             ) : (
-              <div className="space-y-0.5">
-                {commits.map((c) => (
-                  <button
-                    key={c.sha}
-                    type="button"
-                    onClick={() => void openCommit(c)}
-                    className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent/60"
-                  >
-                    <GitCommitHorizontalIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate font-medium text-foreground">{c.subject}</div>
-                      <div className="mt-0.5 flex items-center gap-2 text-[11px] text-muted-foreground">
-                        <span className="font-mono">{c.shortSha}</span>
-                        <span className="truncate">{c.author}</span>
-                        <span className="ms-auto shrink-0">{relativeTime(c.ts, t, now)}</span>
-                      </div>
-                    </div>
-                  </button>
-                ))}
+              <div className="space-y-1">
+                <div className="relative px-1 pb-1">
+                  <SearchIcon className="pointer-events-none absolute top-1.5 left-3 size-3.5 text-muted-foreground" />
+                  <input
+                    value={graphQuery}
+                    placeholder="筛选提交 / 分支 / 作者..."
+                    onChange={(e) => setGraphQuery(e.target.value)}
+                    className="h-7 w-full rounded-md border bg-muted/40 pl-7 pr-2 text-xs outline-none focus:border-ring"
+                  />
+                </div>
+                <CommitGraph
+                  commits={
+                    graphQuery.trim()
+                      ? commits.filter((c) => {
+                          const q = graphQuery.trim().toLowerCase();
+                          return (
+                            c.subject.toLowerCase().includes(q) ||
+                            c.shortSha.toLowerCase().includes(q) ||
+                            c.author.toLowerCase().includes(q) ||
+                            c.refs.some((r) => r.toLowerCase().includes(q))
+                          );
+                        })
+                      : commits
+                  }
+                  onSelect={(c) => void openCommit(c)}
+                />
               </div>
             )
+          ) : view === "branches" ? (
+            <div className="space-y-2">
+              <div className="flex gap-1.5">
+                <input
+                  value={newBranchName}
+                  placeholder="新建分支名..."
+                  onChange={(e) => setNewBranchName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && newBranchName.trim() && cwd) {
+                      const b = newBranchName.trim();
+                      setNewBranchName("");
+                      setActing(true);
+                      void client()
+                        .request("workspace.switchBranch", { cwd, branch: b, create: true })
+                        .then(() => {
+                          toast.success(`已创建并切换到 ${b}`);
+                          refresh();
+                        })
+                        .catch((err) => toast.error(errorMessage(err)))
+                        .finally(() => setActing(false));
+                    }
+                  }}
+                  className="h-7 min-w-0 flex-1 rounded-md border bg-background px-2 font-mono text-xs outline-none focus:border-ring"
+                />
+                <Button
+                  size="xs"
+                  disabled={acting || !newBranchName.trim() || !cwd}
+                  onClick={() => {
+                    const b = newBranchName.trim();
+                    if (!b || !cwd) return;
+                    setNewBranchName("");
+                    setActing(true);
+                    void client()
+                      .request("workspace.switchBranch", { cwd, branch: b, create: true })
+                      .then(() => {
+                        toast.success(`已创建并切换到 ${b}`);
+                        refresh();
+                      })
+                      .catch((err) => toast.error(errorMessage(err)))
+                      .finally(() => setActing(false));
+                  }}
+                >
+                  <GitBranchPlusIcon className="size-3.5" />
+                  新建
+                </Button>
+              </div>
+              <div className="relative">
+                <SearchIcon className="pointer-events-none absolute top-1.5 left-2 size-3.5 text-muted-foreground" />
+                <input
+                  value={branchQuery}
+                  placeholder="搜索分支..."
+                  onChange={(e) => setBranchQuery(e.target.value)}
+                  className="h-7 w-full rounded-md border bg-muted/40 pl-7 pr-2 text-xs outline-none focus:border-ring"
+                />
+              </div>
+              <div className="space-y-0.5">
+                {branches
+                  .filter((b) => !branchQuery.trim() || b.toLowerCase().includes(branchQuery.trim().toLowerCase()))
+                  .map((b) => {
+                    const isCurrent = b === repo?.branch;
+                    return (
+                      <div
+                        key={b}
+                        className={cn(
+                          "group/br flex h-8 items-center gap-1.5 rounded-md px-2 text-xs",
+                          isCurrent ? "bg-accent/70 font-medium text-foreground" : "hover:bg-accent/50",
+                        )}
+                      >
+                        <GitBranchIcon className={cn("size-3.5 shrink-0", isCurrent ? "text-primary" : "text-muted-foreground")} />
+                        <button
+                          type="button"
+                          onClick={() => (!isCurrent ? void attemptSwitchBranch(b) : undefined)}
+                          className="min-w-0 flex-1 truncate text-left font-mono"
+                        >
+                          {b}
+                        </button>
+                        {isCurrent ? (
+                          <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary">当前</span>
+                        ) : (
+                          <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/br:opacity-100">
+                            <Tip label={`合并 ${b} 到当前分支`}>
+                              <Button
+                                size="icon-xs"
+                                variant="ghost-muted"
+                                disabled={acting || !cwd}
+                                onClick={() => cwd && void applyOp(client().request("workspace.gitMerge", { cwd, target: b }))}
+                              >
+                                <GitMergeIcon className="size-3.5" />
+                              </Button>
+                            </Tip>
+                            <Tip label={`删除 ${b}`}>
+                              <Button
+                                size="icon-xs"
+                                variant="ghost-muted"
+                                disabled={acting || !cwd}
+                                onClick={() => cwd && void applyOp(client().request("workspace.gitDeleteBranch", { cwd, branch: b }))}
+                              >
+                                <Trash2Icon className="size-3.5" />
+                              </Button>
+                            </Tip>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                {branches.length === 0 ? <p className="py-6 text-center text-xs text-muted-foreground">暂无本地分支</p> : null}
+              </div>
+            </div>
           ) : (
             <>
               {files.length > 0 ? (
@@ -918,6 +1062,8 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
           </div>
         </div>
       ) : null}
+      </>
+      )}
 
       <Dialog open={branchDialog.open} onOpenChange={(o) => !o && setBranchDialog({ open: false, target: "", dirtyPrompt: false })}>
         <DialogPopup>

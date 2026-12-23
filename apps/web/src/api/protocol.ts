@@ -182,6 +182,7 @@ export interface Methods {
   "workspace.gitStashSave": [GitStashSaveParams, GitOpResult];
   "workspace.gitStashPop": [GitStashPopParams, GitOpResult];
   "workspace.gitRenameBranch": [GitRenameBranchParams, GitOpResult];
+  "workspace.gitDeleteBranch": [GitRenameBranchParams, GitOpResult];
   "workspace.gitMerge": [GitMergeParams, GitOpResult];
   "workspace.listDir": [WorkspaceDirParams, WorkspaceDirResult];
   "workspace.writeFile": [WorkspaceWriteParams, WorkspaceWriteResult];

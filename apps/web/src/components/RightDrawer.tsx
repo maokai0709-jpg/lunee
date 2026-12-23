@@ -2,9 +2,8 @@ import {
   ArrowLeftIcon,
   CornerDownRightIcon,
   ExternalLinkIcon,
-  FileDiffIcon,
   FolderTreeIcon,
-  GitPullRequestIcon,
+  GitBranchIcon,
   Maximize2Icon,
   Minimize2Icon,
   TerminalSquareIcon,
@@ -23,7 +22,6 @@ import { ChangesPanel } from "./drawer/ChangesPanel";
 import { DrawerHeader } from "./drawer/DrawerHeader";
 import { FilesPanel } from "./drawer/FilesPanel";
 import { PreviewPanel } from "./drawer/PreviewPanel";
-import { PrPanel } from "./drawer/PrPanel";
 import { SidePanel } from "./drawer/SidePanel";
 import { TerminalPanel } from "./drawer/TerminalPanel";
 import { useMediaQuery, useNow } from "./hooks";
@@ -38,12 +36,11 @@ function maxWidth() {
   return Math.max(DRAWER_MIN, Math.floor(window.innerWidth * MAX_VIEWPORT_SHARE));
 }
 
-type DockTab = "changes" | "files" | "pr" | "terminal";
+type DockTab = "files" | "changes" | "terminal";
 
 const DOCK_TABS: { id: DockTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: "changes", label: "更改", icon: FileDiffIcon },
   { id: "files", label: "文件", icon: FolderTreeIcon },
-  { id: "pr", label: "PR", icon: GitPullRequestIcon },
+  { id: "changes", label: "Git", icon: GitBranchIcon },
   { id: "terminal", label: "终端", icon: TerminalSquareIcon },
 ];
 
@@ -63,7 +60,6 @@ export function RightDrawer({ threadId }: { threadId: string }) {
   const isDockKind =
     drawer.kind === "changes" ||
     drawer.kind === "files" ||
-    drawer.kind === "pr" ||
     drawer.kind === "terminal" ||
     drawer.kind === "preview";
 
@@ -91,7 +87,6 @@ export function RightDrawer({ threadId }: { threadId: string }) {
   const openDockTab = (id: DockTab) => {
     if (id === "changes") actions.openChangesDrawer();
     else if (id === "files") actions.openFilesDrawer();
-    else if (id === "pr") actions.openPrDrawer();
     else actions.openTerminalDrawer();
   };
 
@@ -157,8 +152,6 @@ export function RightDrawer({ threadId }: { threadId: string }) {
               <ChangesPanel threadId={threadId} embedded />
             ) : drawer.kind === "files" ? (
               <FilesPanel threadId={threadId} cwd={cwd} />
-            ) : drawer.kind === "pr" ? (
-              <PrPanel threadId={threadId} cwd={cwd} />
             ) : drawer.kind === "terminal" ? (
               <TerminalPanel cwd={cwd} />
             ) : (

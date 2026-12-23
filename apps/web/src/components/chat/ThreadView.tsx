@@ -6,7 +6,6 @@ import {
   CornerDownRightIcon,
   CornerLeftUpIcon,
   DownloadIcon,
-  FileDiffIcon,
   FolderOpenIcon,
   GitForkIcon,
   LockIcon,
@@ -33,7 +32,6 @@ import { rememberAgentOption, usePrefs } from "~/state/prefs";
 import { errorMessage, toast } from "~/state/toast";
 import { AgentIcon } from "../AgentIcon";
 import { DeleteThreadDialog } from "../DeleteThreadDialog";
-import { useEditedFiles } from "../drawer/ChangesPanel";
 import { RightDrawer } from "../RightDrawer";
 import { MobileSidebarButton } from "../Shell";
 import { isQuickChatFolder, isScratchOrTempPath } from "../sidebar/Sidebar";
@@ -295,39 +293,6 @@ function SubSessionsPill({ summary }: { summary: ThreadSummary }) {
   );
 }
 
-function ChangesPill({ threadId, cwd }: { threadId: string; cwd: string | null }) {
-  const t = useT();
-  const changesShortcut = formatShortcut(useBinding("changes"));
-  const status = useStore((s) => (cwd ? s.gitStatus[cwd] : undefined));
-  const edited = useEditedFiles(threadId);
-  const active = useStore((s) => s.rightDrawer?.kind === "changes");
-  const git = status?.isRepo ? status.files : [];
-  const fromGit = git.length > 0;
-  const count = fromGit ? git.length : edited.length;
-  if (count === 0) return null;
-  const additions = fromGit ? git.reduce((sum, file) => sum + (file.additions ?? 0), 0) : edited.reduce((sum, file) => sum + file.additions, 0);
-  const deletions = fromGit ? git.reduce((sum, file) => sum + (file.deletions ?? 0), 0) : edited.reduce((sum, file) => sum + file.deletions, 0);
-  return (
-    <Tip label={changesShortcut ? `${t("changes.pill", { n: count })} · ${changesShortcut}` : t("changes.pill", { n: count })}>
-      <Button
-        size="xs"
-        variant="ghost-muted"
-        aria-pressed={active}
-        className={cn("tabular-nums", active && "bg-accent text-foreground")}
-        onClick={actions.toggleChangesDrawer}
-      >
-        <FileDiffIcon />
-        <span>{count}</span>
-        {additions + deletions > 0 ? (
-          <span className="font-mono text-[11px] max-sm:hidden">
-            <span className="text-diff-addition-foreground">+{additions}</span> <span className="text-diff-deletion-foreground">−{deletions}</span>
-          </span>
-        ) : null}
-      </Button>
-    </Tip>
-  );
-}
-
 function OpenMenu({ cwd }: { cwd: string }) {
   const t = useT();
   return (
@@ -408,15 +373,14 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
         ) : null}
         {summary.archived ? <Badge variant="secondary">{t("sidebar.archived")}</Badge> : null}
         <SubSessionsPill summary={summary} />
-        <ChangesPill threadId={threadId} cwd={cwd} />
-        <Tip label="右侧面板（文件 / Git / PR / 终端）">
+        <Tip label="右侧面板（文件 / Git / 终端）">
           <Button
             size="icon-sm"
             variant="ghost"
             aria-label="右侧面板"
             onClick={() => {
               const cur = useStore.getState().rightDrawer;
-              if (cur && ["changes", "files", "pr", "terminal", "preview"].includes(cur.kind)) actions.closeDrawer();
+              if (cur && ["changes", "files", "terminal", "preview"].includes(cur.kind)) actions.closeDrawer();
               else actions.openFilesDrawer();
             }}
           >

@@ -82,14 +82,14 @@ export function TerminalTabView({
           <MobileSidebarButton />
           <ThreadTabs activeId={null} tabRoot={tabRoot} activeTerminalId={terminalId} projectPath={rootPath} />
           <div aria-hidden className="min-w-0 flex-1 self-stretch" />
-          <Tip label="右侧面板（文件 / Git / PR / 终端）">
+          <Tip label="右侧面板（文件 / Git / 终端）">
             <Button
               size="icon-sm"
               variant="ghost"
               aria-label="右侧面板"
               onClick={() => {
                 const cur = useStore.getState().rightDrawer;
-                if (cur && ["changes", "files", "pr", "terminal", "preview"].includes(cur.kind)) actions.closeDrawer();
+                if (cur && ["changes", "files", "terminal", "preview"].includes(cur.kind)) actions.closeDrawer();
                 else actions.openFilesDrawer();
               }}
             >

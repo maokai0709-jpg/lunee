@@ -987,6 +987,10 @@ export class MockTransport implements Transport {
       message: `Renamed branch to ${params.branch}`,
       status: { isRepo: true, root: params.cwd, branch: params.branch, dirty: false, files: [], upstream: null, ahead: 0, behind: 0, baseRef: "origin/main", aheadOfBase: 0, remoteUrl: null, stagedCount: 0, isWorktree: false },
     }),
+    "workspace.gitDeleteBranch": (params) => ({
+      message: `Deleted branch ${params.branch}`,
+      status: { isRepo: true, root: params.cwd, branch: "main", dirty: false, files: [], upstream: "origin/main", ahead: 0, behind: 0, baseRef: "origin/main", aheadOfBase: 0, remoteUrl: null, stagedCount: 0, isWorktree: false },
+    }),
     "workspace.gitMerge": (params) => ({
       message: `Merged ${params.target}`,
       status: { isRepo: true, root: params.cwd, branch: "main", dirty: false, files: [], upstream: "origin/main", ahead: 0, behind: 0, baseRef: "origin/main", aheadOfBase: 0, remoteUrl: null, stagedCount: 0, isWorktree: false },

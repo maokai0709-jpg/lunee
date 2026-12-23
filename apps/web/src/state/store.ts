@@ -173,7 +173,6 @@ export type RightDrawer =
   | { kind: "raw" }
   | { kind: "changes" }
   | { kind: "files" }
-  | { kind: "pr" }
   | { kind: "terminal" }
   | { kind: "children"; parentId: string }
   | { kind: "child"; threadId: string; fromParentId?: string }
@@ -1587,10 +1586,6 @@ export const actions = {
 
   openFilesDrawer() {
     set({ rightDrawer: { kind: "files" } });
-  },
-
-  openPrDrawer() {
-    set({ rightDrawer: { kind: "pr" } });
   },
 
   openTerminalDrawer() {

@@ -538,7 +538,19 @@ async fn call(
         "workspace.gitCommits" => {
             let params: GitChangesParams = parse(params)?;
             let cwd = workspace_cwd(state, client, &params.cwd)?;
-            output(crate::workspace_git::commits(&cwd, params.base_ref.as_deref()).await?)
+            output(
+                crate::workspace_git::commits(
+                    &cwd,
+                    params.base_ref.as_deref(),
+                    params.all_refs.unwrap_or(false),
+                )
+                .await?,
+            )
+        }
+        "workspace.gitDeleteBranch" => {
+            let params: GitRenameBranchParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(crate::workspace_git::delete_branch(&cwd, &params.branch).await?)
         }
         "workspace.gitCommitFiles" => {
             let params: GitCommitDiffParams = parse(params)?;

@@ -542,20 +542,31 @@ pub(crate) async fn diff_extended(cwd: &Path, params: &GitDiffParams) -> Result<
     })
 }
 
-pub(crate) async fn commits(cwd: &Path, base_ref: Option<&str>) -> Result<GitCommitsResult> {
+pub(crate) async fn commits(
+    cwd: &Path,
+    base_ref: Option<&str>,
+    all_refs: bool,
+) -> Result<GitCommitsResult> {
     let root = repo_root(cwd).await?;
     let branch = git_opt(&root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).await;
-    let base = match base_ref.filter(|s| !s.trim().is_empty()) {
-        Some(r) => Some(validate_ref(r)?),
-        None => detect_base_ref(&root, branch.as_deref()).await,
+    let base = if all_refs {
+        None
+    } else {
+        match base_ref.filter(|s| !s.trim().is_empty()) {
+            Some(r) => Some(validate_ref(r)?),
+            None => detect_base_ref(&root, branch.as_deref()).await,
+        }
     };
     let range = base.as_ref().map(|b| format!("{b}..HEAD"));
     let mut args = vec![
         "log",
-        "--max-count=50",
-        "--format=%H%x1f%h%x1f%s%x1f%an%x1f%ct",
+        if all_refs { "--max-count=120" } else { "--max-count=50" },
+        "--format=%H%x1f%h%x1f%s%x1f%an%x1f%ct%x1f%P%x1f%D",
     ];
-    if let Some(ref r) = range {
+    if all_refs {
+        args.push("--all");
+        args.push("--topo-order");
+    } else if let Some(ref r) = range {
         args.push(r);
     }
     let out = git_exec(&root, &args, GIT_READ_TIMEOUT).await?;
@@ -564,12 +575,33 @@ pub(crate) async fn commits(cwd: &Path, base_ref: Option<&str>) -> Result<GitCom
             .lines()
             .filter_map(|line| {
                 let mut parts = line.split('\x1f');
+                let sha = parts.next()?.to_owned();
+                let short_sha = parts.next()?.to_owned();
+                let subject = parts.next()?.to_owned();
+                let author = parts.next()?.to_owned();
+                let ts = parts.next()?.parse::<i64>().ok()? * 1000;
+                let parents = parts
+                    .next()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .map(str::to_owned)
+                    .collect();
+                let refs = parts
+                    .next()
+                    .unwrap_or("")
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect();
                 Some(GitCommitInfo {
-                    sha: parts.next()?.to_owned(),
-                    short_sha: parts.next()?.to_owned(),
-                    subject: parts.next()?.to_owned(),
-                    author: parts.next()?.to_owned(),
-                    ts: parts.next()?.parse::<i64>().ok()? * 1000,
+                    sha,
+                    short_sha,
+                    subject,
+                    author,
+                    ts,
+                    parents,
+                    refs,
                 })
             })
             .collect()
@@ -580,6 +612,87 @@ pub(crate) async fn commits(cwd: &Path, base_ref: Option<&str>) -> Result<GitCom
         base_ref: base,
         commits,
     })
+}
+
+fn worktree_path_for_branch(porcelain: &str, branch: &str) -> Option<(String, bool)> {
+    let target_ref = format!("refs/heads/{branch}");
+    let mut index = 0usize;
+    let mut current_path: Option<String> = None;
+    let mut is_main = false;
+    for line in porcelain.lines().chain(std::iter::once("")) {
+        if line.is_empty() {
+            current_path = None;
+            continue;
+        }
+        if let Some(p) = line.strip_prefix("worktree ") {
+            current_path = Some(p.to_owned());
+            is_main = index == 0;
+            index += 1;
+        } else if let Some(r) = line.strip_prefix("branch ") {
+            if r == target_ref {
+                return current_path.map(|p| (p, is_main));
+            }
+        }
+    }
+    None
+}
+
+pub(crate) async fn delete_branch(cwd: &Path, branch: &str) -> Result<GitOpResult> {
+    let root = repo_root(cwd).await?;
+    let branch = validate_ref(branch)?;
+    if let Ok(wt_out) = git_exec(&root, &["worktree", "list", "--porcelain"], GIT_READ_TIMEOUT).await {
+        if wt_out.status.success() {
+            let text = String::from_utf8_lossy(&wt_out.stdout);
+            if let Some((wt_path, is_main)) = worktree_path_for_branch(&text, &branch) {
+                if is_main {
+                    return Err(bad_request(format!(
+                        "Cannot delete branch '{branch}': it is checked out in the main repository"
+                    )));
+                }
+                if Path::new(&wt_path) == root {
+                    return Err(bad_request(format!(
+                        "Cannot delete branch '{branch}': switch away from this worktree first"
+                    )));
+                }
+                git_ok(&root, &["worktree", "remove", &wt_path], GIT_MUT_TIMEOUT).await?;
+            }
+        }
+    }
+    let out = git_ok(&root, &["branch", "-d", &branch], GIT_MUT_TIMEOUT).await?;
+    Ok(GitOpResult {
+        message: if out.trim().is_empty() {
+            format!("Deleted branch {branch}")
+        } else {
+            out.trim().to_owned()
+        },
+        status: status_rich(&root).await?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn delete_branch_removes_clean_linked_worktree_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let wt = dir.path().join("wt-feature");
+        std::fs::create_dir_all(&repo).unwrap();
+        git_ok(&repo, &["init", "-b", "main"], GIT_MUT_TIMEOUT).await.unwrap();
+        git_ok(&repo, &["config", "user.email", "test@example.com"], GIT_MUT_TIMEOUT).await.unwrap();
+        git_ok(&repo, &["config", "user.name", "Test"], GIT_MUT_TIMEOUT).await.unwrap();
+        std::fs::write(repo.join("README.md"), "hello\n").unwrap();
+        git_ok(&repo, &["add", "."], GIT_MUT_TIMEOUT).await.unwrap();
+        git_ok(&repo, &["commit", "-m", "init"], GIT_MUT_TIMEOUT).await.unwrap();
+        git_ok(&repo, &["worktree", "add", "-b", "lunee/wt-test", wt.to_str().unwrap()], GIT_MUT_TIMEOUT).await.unwrap();
+        assert!(wt.exists());
+
+        let res = delete_branch(&repo, "lunee/wt-test").await.unwrap();
+        assert!(!wt.exists());
+        assert!(res.message.contains("lunee/wt-test"));
+        assert!(git_opt(&repo, &["show-ref", "--verify", "refs/heads/lunee/wt-test"]).await.is_none());
+    }
 }
 
 pub(crate) async fn commit_files(cwd: &Path, sha: &str) -> Result<GitCommitFilesResult> {
