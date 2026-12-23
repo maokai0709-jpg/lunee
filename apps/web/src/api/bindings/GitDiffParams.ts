@@ -5,4 +5,4 @@ export type GitDiffParams = { cwd: string,
 /**
  * File path relative to the repository root (or `cwd`).
  */
-path: string, mode?: GitDiffMode, baseRef?: string, commitSha?: string, hideWhitespace?: boolean, stagedOnly?: boolean, };
+path: string, mode?: GitDiffMode, baseRef?: string, commitSha?: string, hideWhitespace?: boolean, stagedOnly?: boolean, compareHead?: boolean, };

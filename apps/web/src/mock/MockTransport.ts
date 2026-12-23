@@ -995,6 +995,10 @@ export class MockTransport implements Transport {
       message: `Merged ${params.target}`,
       status: { isRepo: true, root: params.cwd, branch: "main", dirty: false, files: [], upstream: "origin/main", ahead: 0, behind: 0, baseRef: "origin/main", aheadOfBase: 0, remoteUrl: null, stagedCount: 0, isWorktree: false },
     }),
+    "workspace.gitCommitAction": (params) => ({
+      message: `${params.action} ${params.target}`,
+      status: { isRepo: true, root: params.cwd, branch: "main", dirty: false, files: [], upstream: "origin/main", ahead: 0, behind: 0, baseRef: "origin/main", aheadOfBase: 0, remoteUrl: null, stagedCount: 0, isWorktree: false },
+    }),
     "workspace.listDir": (params) => ({ path: params.path ?? "", entries: [] }),
     "workspace.writeFile": (params) => ({ path: params.path, sizeBytes: params.content.length, modifiedMs: Date.now(), conflict: false }),
     "workspace.createEntry": (params) => ({ path: params.path }),

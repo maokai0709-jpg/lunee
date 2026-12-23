@@ -555,7 +555,10 @@ async fn call(
         "workspace.gitCommitFiles" => {
             let params: GitCommitDiffParams = parse(params)?;
             let cwd = workspace_cwd(state, client, &params.cwd)?;
-            output(crate::workspace_git::commit_files(&cwd, &params.sha).await?)
+            output(
+                crate::workspace_git::commit_files(&cwd, &params.sha, params.compare_head.unwrap_or(false))
+                    .await?,
+            )
         }
         "workspace.gitStage" => {
             let params: GitStageParams = parse(params)?;
@@ -611,6 +614,11 @@ async fn call(
             let params: GitMergeParams = parse(params)?;
             let cwd = workspace_cwd(state, client, &params.cwd)?;
             output(crate::workspace_git::merge(&cwd, &params).await?)
+        }
+        "workspace.gitCommitAction" => {
+            let params: GitCommitActionParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(crate::workspace_git::commit_action(&cwd, &params).await?)
         }
         "workspace.listDir" => {
             let params: WorkspaceDirParams = parse(params)?;

@@ -72,7 +72,7 @@ jobs:
 
       - name: Verify macOS system metrics
         if: matrix.enabled == true
-        run: cargo test -p lunee-core --target ${{ matrix.target }} system_metrics::tests
+        run: cargo test -p lunee-core --lib --target ${{ matrix.target }} system_metrics::tests
 
       - name: Bundle herdr-core sidecar
         if: matrix.enabled == true

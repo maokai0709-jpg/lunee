@@ -1,189 +1,507 @@
+import {
+  CloudIcon,
+  CopyIcon,
+  DiffIcon,
+  FileTextIcon,
+  GitBranchIcon,
+  GitBranchPlusIcon,
+  GitCommitHorizontalIcon,
+  GitMergeIcon,
+  MoreHorizontalIcon,
+  RotateCcwIcon,
+  TagIcon,
+  Undo2Icon,
+} from "lucide-react";
 import { useMemo } from "react";
 import type { GitCommitInfo } from "~/api/types";
 import { useT } from "~/i18n";
 import { relativeTime } from "~/lib/format";
 import { cn } from "~/lib/utils";
 import { useNow } from "../hooks";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/overlay";
+
+const MAX_LANES = 10;
+const ROW_H = 28;
+const LANE_W = 14;
+const PAD_X = 10;
+const CORNER_R = 5;
 
 const LANE_COLORS = [
-  "#7c3aed",
-  "#2563eb",
-  "#059669",
-  "#d97706",
-  "#dc2626",
-  "#0891b2",
-  "#db2777",
-  "#4f46e5",
+  "#7c5cdb",
+  "#9a6324",
+  "#2f855a",
+  "#b83227",
+  "#5a6b7c",
+  "#2b6cb0",
+  "#0f766e",
+  "#be185d",
+  "#4338ca",
+  "#ca8a04",
 ];
+
+interface EdgeSegment {
+  key: string;
+  d: string;
+  color: string;
+}
 
 interface GraphRow {
   commit: GitCommitInfo;
   lane: number;
-  maxLane: number;
+  cols: number;
   color: string;
-  activeLanes: (string | null)[];
-  nextLanes: (string | null)[];
-  parentLanes: number[];
+  isMerge: boolean;
+  lines: { key: string; x1: number; y1: number; x2: number; y2: number; color: string }[];
+  paths: EdgeSegment[];
 }
 
-function layoutGraph(commits: GitCommitInfo[]): GraphRow[] {
-  const active: (string | null)[] = [];
+interface LaneSlot {
+  sha: string;
+  colorIdx: number;
+}
+
+function pickColor(used: Set<number>, preferred: number): number {
+  if (!used.has(preferred)) return preferred;
+  for (let i = 0; i < LANE_COLORS.length; i += 1) {
+    if (!used.has(i)) return i;
+  }
+  return preferred % LANE_COLORS.length;
+}
+
+function layoutGraph(commits: GitCommitInfo[]): { rows: GraphRow[]; overflowed: boolean } {
+  const active: (LaneSlot | null)[] = [];
   const rows: GraphRow[] = [];
+  let overflowed = false;
+  let nextColor = 0;
 
   for (const commit of commits) {
-    const before = [...active];
-    let lane = active.indexOf(commit.sha);
+    const cy = ROW_H / 2;
+    const before = active.map((slot) => (slot ? { ...slot } : null));
+
+    let lane = active.findIndex((s) => s?.sha === commit.sha);
     if (lane === -1) {
-      lane = active.indexOf(null);
+      lane = active.findIndex((s) => s === null);
+      const usedColors = new Set(active.filter((s): s is LaneSlot => s !== null).map((s) => s.colorIdx));
+      const colorIdx = pickColor(usedColors, nextColor % LANE_COLORS.length);
+      nextColor = (nextColor + 1) % LANE_COLORS.length;
       if (lane === -1) {
         lane = active.length;
-        active.push(commit.sha);
+        active.push({ sha: commit.sha, colorIdx });
       } else {
-        active[lane] = commit.sha;
+        active[lane] = { sha: commit.sha, colorIdx };
       }
     }
-    const afterSlot = [...active];
-    // Clear any duplicate pointers targeting this same commit.
+
+    const nodeColorIdx = active[lane]!.colorIdx;
+    const nodeColor = LANE_COLORS[nodeColorIdx % LANE_COLORS.length]!;
+
+    // Collect any other incoming lanes that also converge on this commit.
+    const incomingMergeLanes: { fromLane: number; color: string }[] = [];
     for (let i = 0; i < active.length; i += 1) {
-      if (i !== lane && active[i] === commit.sha) active[i] = null;
+      if (i !== lane && active[i]?.sha === commit.sha) {
+        incomingMergeLanes.push({
+          fromLane: i,
+          color: LANE_COLORS[active[i]!.colorIdx % LANE_COLORS.length]!,
+        });
+        active[i] = null;
+      }
     }
 
-    const parentLanes: number[] = [];
     const parents = commit.parents ?? [];
+    const outgoingEdges: { toLane: number; color: string }[] = [];
     if (parents.length === 0) {
       active[lane] = null;
     } else {
       const firstParent = parents[0]!;
-      const existingFirst = active.indexOf(firstParent);
+      const existingFirst = active.findIndex((s) => s?.sha === firstParent);
       if (existingFirst !== -1 && existingFirst !== lane) {
-        parentLanes.push(existingFirst);
+        outgoingEdges.push({ toLane: existingFirst, color: nodeColor });
         active[lane] = null;
       } else {
-        active[lane] = firstParent;
-        parentLanes.push(lane);
+        active[lane] = { sha: firstParent, colorIdx: nodeColorIdx };
+        outgoingEdges.push({ toLane: lane, color: nodeColor });
       }
+
       for (let p = 1; p < parents.length; p += 1) {
         const pSha = parents[p]!;
-        let pLane = active.indexOf(pSha);
-        if (pLane === -1) {
-          pLane = active.indexOf(null);
+        const existing = active.findIndex((s) => s?.sha === pSha);
+        if (existing !== -1) {
+          outgoingEdges.push({
+            toLane: existing,
+            color: LANE_COLORS[active[existing]!.colorIdx % LANE_COLORS.length]!,
+          });
+        } else {
+          let pLane = active.findIndex((s) => s === null);
+          const usedColors = new Set(active.filter((s): s is LaneSlot => s !== null).map((s) => s.colorIdx));
+          const pColorIdx = pickColor(usedColors, nextColor % LANE_COLORS.length);
+          nextColor = (nextColor + 1) % LANE_COLORS.length;
           if (pLane === -1) {
             pLane = active.length;
-            active.push(pSha);
+            active.push({ sha: pSha, colorIdx: pColorIdx });
           } else {
-            active[pLane] = pSha;
+            active[pLane] = { sha: pSha, colorIdx: pColorIdx };
           }
+          outgoingEdges.push({
+            toLane: pLane,
+            color: LANE_COLORS[pColorIdx % LANE_COLORS.length]!,
+          });
         }
-        parentLanes.push(pLane);
       }
     }
 
     while (active.length > 0 && active[active.length - 1] === null) active.pop();
-    const maxLane = Math.max(before.length, afterSlot.length, active.length, lane + 1);
+    const rawCols = Math.max(
+      before.length,
+      active.length,
+      lane + 1,
+      ...incomingMergeLanes.map((e) => e.fromLane + 1),
+      ...outgoingEdges.map((e) => e.toLane + 1),
+    );
+    if (rawCols > MAX_LANES) overflowed = true;
+    const cols = Math.min(MAX_LANES, Math.max(1, rawCols));
+
+    const lines: GraphRow["lines"] = [];
+    const paths: EdgeSegment[] = [];
+
+    // Draw through-lanes and node incoming/outgoing vertical rails.
+    for (let i = 0; i < cols; i += 1) {
+      const hadBefore = before[i] !== null && before[i] !== undefined;
+      const hasAfter = active[i] !== null && active[i] !== undefined;
+      const x = PAD_X + i * LANE_W;
+      if (i === lane) {
+        if (hadBefore) {
+          lines.push({
+            key: `in-${i}`,
+            x1: x,
+            y1: 0,
+            x2: x,
+            y2: cy,
+            color: LANE_COLORS[before[i]!.colorIdx % LANE_COLORS.length]!,
+          });
+        }
+        if (hasAfter && outgoingEdges.some((e) => e.toLane === lane)) {
+          lines.push({
+            key: `out-${i}`,
+            x1: x,
+            y1: cy,
+            x2: x,
+            y2: ROW_H,
+            color: LANE_COLORS[active[i]!.colorIdx % LANE_COLORS.length]!,
+          });
+        }
+        continue;
+      }
+      const isConverging = incomingMergeLanes.some((e) => e.fromLane === i);
+      if (hadBefore && hasAfter && !isConverging) {
+        lines.push({
+          key: `pass-${i}`,
+          x1: x,
+          y1: 0,
+          x2: x,
+          y2: ROW_H,
+          color: LANE_COLORS[before[i]!.colorIdx % LANE_COLORS.length]!,
+        });
+      } else if (hasAfter && !hadBefore) {
+        const isBranchSpawn = outgoingEdges.some((e) => e.toLane === i);
+        if (!isBranchSpawn) {
+          lines.push({
+            key: `out-${i}`,
+            x1: x,
+            y1: cy,
+            x2: x,
+            y2: ROW_H,
+            color: LANE_COLORS[active[i]!.colorIdx % LANE_COLORS.length]!,
+          });
+        }
+      }
+    }
+
+    const cx = PAD_X + lane * LANE_W;
+    if (lane < MAX_LANES) {
+      for (const conv of incomingMergeLanes) {
+        if (conv.fromLane >= MAX_LANES) continue;
+        const fx = PAD_X + conv.fromLane * LANE_W;
+        const dir = cx > fx ? 1 : -1;
+        const r = Math.min(CORNER_R, Math.abs(cx - fx) / 2, cy);
+        paths.push({
+          key: `conv-${conv.fromLane}`,
+          d: `M ${fx} 0 V ${cy - r} Q ${fx} ${cy} ${fx + dir * r} ${cy} H ${cx}`,
+          color: conv.color,
+        });
+      }
+
+      for (let idx = 0; idx < outgoingEdges.length; idx += 1) {
+        const edge = outgoingEdges[idx]!;
+        if (edge.toLane === lane || edge.toLane >= MAX_LANES) continue;
+        const tx = PAD_X + edge.toLane * LANE_W;
+        const dir = tx > cx ? 1 : -1;
+        const r = Math.min(CORNER_R, Math.abs(tx - cx) / 2, ROW_H - cy);
+        paths.push({
+          key: `branch-${idx}-${edge.toLane}`,
+          d: `M ${cx} ${cy} H ${tx - dir * r} Q ${tx} ${cy} ${tx} ${cy + r} V ${ROW_H}`,
+          color: edge.color,
+        });
+      }
+    }
+
     rows.push({
       commit,
       lane,
-      maxLane,
-      color: LANE_COLORS[lane % LANE_COLORS.length]!,
-      activeLanes: before,
-      nextLanes: [...active],
-      parentLanes,
+      cols,
+      color: nodeColor,
+      isMerge: parents.length > 1,
+      lines,
+      paths,
     });
   }
-  return rows;
+
+  return { rows, overflowed };
 }
 
-const ROW_H = 44;
-const LANE_W = 14;
-const PAD_X = 10;
+interface ParsedRef {
+  raw: string;
+  label: string;
+  kind: "head" | "branch" | "remote" | "tag";
+}
+
+function parseRef(raw: string): ParsedRef {
+  if (raw.startsWith("HEAD -> ")) {
+    return { raw, label: raw.slice("HEAD -> ".length), kind: "head" };
+  }
+  if (raw === "HEAD") {
+    return { raw, label: "HEAD", kind: "head" };
+  }
+  if (raw.startsWith("tag: ")) {
+    return { raw, label: raw.slice("tag: ".length), kind: "tag" };
+  }
+  if (/^(origin|upstream|github|gitlab|remote)\//.test(raw) || raw.startsWith("refs/remotes/")) {
+    return { raw, label: raw.replace(/^refs\/remotes\//, ""), kind: "remote" };
+  }
+  return { raw, label: raw, kind: "branch" };
+}
+
+export interface CommitGraphActions {
+  onSelect: (commit: GitCommitInfo) => void;
+  onCompareHead: (commit: GitCommitInfo) => void;
+  onCheckout: (commit: GitCommitInfo) => void;
+  onCreateBranch: (commit: GitCommitInfo) => void;
+  onCreateTag: (commit: GitCommitInfo) => void;
+  onCherryPick: (commit: GitCommitInfo) => void;
+  onRevert: (commit: GitCommitInfo) => void;
+  onReset: (commit: GitCommitInfo) => void;
+  onInteractiveRebase: (commit: GitCommitInfo) => void;
+  onMerge: (commit: GitCommitInfo, target: string) => void;
+  onRebase: (commit: GitCommitInfo, target: string) => void;
+  onCopySha: (commit: GitCommitInfo) => void;
+  onCopySubject: (commit: GitCommitInfo) => void;
+}
 
 export function CommitGraph({
   commits,
-  onSelect,
+  actions: graphActions,
+  disabled,
 }: {
   commits: GitCommitInfo[];
-  onSelect: (commit: GitCommitInfo) => void;
+  actions: CommitGraphActions;
+  disabled?: boolean;
 }) {
   const t = useT();
   const now = useNow(60_000);
-  const rows = useMemo(() => layoutGraph(commits), [commits]);
-  const maxCols = useMemo(() => Math.min(8, Math.max(1, ...rows.map((r) => r.maxLane))), [rows]);
-  const graphW = PAD_X * 2 + (maxCols - 1) * LANE_W;
+  const { rows, overflowed } = useMemo(() => layoutGraph(commits), [commits]);
 
   if (commits.length === 0) {
     return <p className="py-10 text-center text-xs text-muted-foreground">尚无提交</p>;
   }
 
   return (
-    <div className="divide-y divide-border/40">
-      {rows.map((row) => {
-        const cx = PAD_X + Math.min(row.lane, maxCols - 1) * LANE_W;
-        const cy = ROW_H / 2;
-        return (
-          <button
-            key={row.commit.sha}
-            type="button"
-            onClick={() => onSelect(row.commit)}
-            style={{ height: ROW_H }}
-            className="flex w-full items-center gap-2 pe-2 text-left text-xs transition-colors hover:bg-accent/60"
-          >
-            <svg width={graphW} height={ROW_H} className="shrink-0" aria-hidden="true">
-              {row.activeLanes.map((sha, i) => {
-                if (!sha || i >= maxCols) return null;
-                const x = PAD_X + i * LANE_W;
-                const color = LANE_COLORS[i % LANE_COLORS.length]!;
-                return <line key={`in-${i}`} x1={x} y1={0} x2={x} y2={cy} stroke={color} strokeWidth={1.75} />;
-              })}
-              {row.nextLanes.map((sha, i) => {
-                if (!sha || i >= maxCols) return null;
-                const x = PAD_X + i * LANE_W;
-                const color = LANE_COLORS[i % LANE_COLORS.length]!;
-                return <line key={`out-${i}`} x1={x} y1={cy} x2={x} y2={ROW_H} stroke={color} strokeWidth={1.75} />;
-              })}
-              {row.parentLanes.map((pLane, idx) => {
-                if (pLane === row.lane || pLane >= maxCols) return null;
-                const px = PAD_X + pLane * LANE_W;
-                const color = LANE_COLORS[pLane % LANE_COLORS.length]!;
-                return (
-                  <path
-                    key={`merge-${idx}`}
-                    d={`M ${cx} ${cy} C ${cx} ${cy + 12}, ${px} ${ROW_H - 12}, ${px} ${ROW_H}`}
-                    fill="none"
-                    stroke={color}
-                    strokeWidth={1.75}
-                  />
-                );
-              })}
-              <circle cx={cx} cy={cy} r={3.8} fill={row.color} stroke="var(--background)" strokeWidth={1.5} />
-            </svg>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                {row.commit.refs.slice(0, 2).map((ref) => {
-                  const isHead = ref.startsWith("HEAD");
-                  const label = ref.replace(/^HEAD -> /, "");
-                  return (
-                    <span
-                      key={ref}
-                      className={cn(
-                        "shrink-0 rounded px-1 py-0.5 font-mono text-[10px] leading-none",
-                        isHead ? "bg-primary/15 font-semibold text-primary" : "bg-accent text-foreground/80",
-                      )}
-                    >
-                      {label}
-                    </span>
-                  );
-                })}
-                <span className="min-w-0 truncate font-medium text-foreground">{row.commit.subject}</span>
-              </div>
-              <div className="mt-0.5 flex items-center gap-2 text-[10px] text-muted-foreground">
-                <span className="font-mono">{row.commit.shortSha}</span>
-                <span className="truncate">{row.commit.author}</span>
-                <span className="ms-auto shrink-0 tabular-nums">{relativeTime(row.commit.ts, t, now)}</span>
-              </div>
+    <div>
+      {overflowed ? (
+        <p className="border-b border-border/50 px-2 py-1 text-[11px] text-muted-foreground">
+          并行的分支超过 {MAX_LANES} 条，超出部分的分支线未绘制。
+        </p>
+      ) : null}
+      <div className="py-0.5">
+        {rows.map((row) => {
+          const graphW = PAD_X * 2 + (row.cols - 1) * LANE_W;
+          const cx = PAD_X + row.lane * LANE_W;
+          const cy = ROW_H / 2;
+          const parsedRefs = row.commit.refs.map(parseRef);
+          const primaryRef = parsedRefs[0];
+          const extraRefCount = Math.max(0, parsedRefs.length - 1);
+          const targetRef =
+            parsedRefs.find((r) => r.kind === "branch" || r.kind === "remote")?.label ?? row.commit.sha;
+
+          return (
+            <div
+              key={row.commit.sha}
+              style={{ height: ROW_H }}
+              className="group flex w-full items-center gap-1.5 pr-1 text-left text-xs transition-colors hover:bg-accent/60"
+            >
+              <button
+                type="button"
+                onClick={() => graphActions.onSelect(row.commit)}
+                className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left"
+              >
+                <svg width={graphW} height={ROW_H} className="shrink-0" aria-hidden="true">
+                  {row.lines.map((l) => (
+                    <line
+                      key={l.key}
+                      x1={l.x1}
+                      y1={l.y1}
+                      x2={l.x2}
+                      y2={l.y2}
+                      stroke={l.color}
+                      strokeWidth={1.75}
+                      strokeLinecap="round"
+                    />
+                  ))}
+                  {row.paths.map((p) => (
+                    <path
+                      key={p.key}
+                      d={p.d}
+                      fill="none"
+                      stroke={p.color}
+                      strokeWidth={1.75}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  ))}
+                  {row.lane < MAX_LANES ? (
+                    row.isMerge ? (
+                      <>
+                        <circle
+                          cx={cx}
+                          cy={cy}
+                          r={4.8}
+                          fill="var(--background)"
+                          stroke={row.color}
+                          strokeWidth={1.75}
+                        />
+                        <circle cx={cx} cy={cy} r={1.9} fill={row.color} />
+                      </>
+                    ) : (
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={3.2}
+                        fill={row.color}
+                        stroke="var(--background)"
+                        strokeWidth={1}
+                      />
+                    )
+                  ) : null}
+                </svg>
+
+                {primaryRef ? (
+                  <span
+                    title={parsedRefs.map((r) => r.label).join(", ")}
+                    style={{ backgroundColor: row.color }}
+                    className="inline-flex h-[18px] max-w-[140px] shrink-0 items-center gap-1 rounded-full px-1.5 text-[10px] font-medium leading-none text-white"
+                  >
+                    {primaryRef.kind === "remote" ? (
+                      <CloudIcon className="size-2.5 shrink-0" />
+                    ) : primaryRef.kind === "tag" ? (
+                      <TagIcon className="size-2.5 shrink-0" />
+                    ) : (
+                      <GitBranchIcon className="size-2.5 shrink-0" />
+                    )}
+                    <span className="truncate">{primaryRef.label}</span>
+                  </span>
+                ) : null}
+
+                {extraRefCount > 0 ? (
+                  <span
+                    title={parsedRefs.slice(1).map((r) => r.label).join(", ")}
+                    className="inline-flex h-[18px] shrink-0 items-center rounded-full bg-muted px-1.5 text-[10px] font-medium leading-none text-muted-foreground tabular-nums"
+                  >
+                    +{extraRefCount}
+                  </span>
+                ) : null}
+
+                <span
+                  title={`${row.commit.shortSha} · ${row.commit.author}\n${row.commit.subject}`}
+                  className={cn(
+                    "min-w-0 flex-1 truncate leading-none text-foreground",
+                    row.isMerge && "text-foreground/90",
+                  )}
+                >
+                  {row.commit.subject}
+                </span>
+              </button>
+
+              <span className="shrink-0 whitespace-nowrap text-[10px] text-muted-foreground tabular-nums">
+                {relativeTime(row.commit.ts, t, now)}
+              </span>
+
+              <Menu>
+                <MenuTrigger
+                  aria-label="提交操作"
+                  className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  <MoreHorizontalIcon className="size-3.5" />
+                </MenuTrigger>
+                <MenuPopup align="end" className="w-52">
+                  <MenuItem disabled={disabled} onClick={() => graphActions.onCheckout(row.commit)}>
+                    <GitCommitHorizontalIcon className="size-3.5" />
+                    <span>检出（分离头指针）</span>
+                  </MenuItem>
+                  <MenuItem disabled={disabled} onClick={() => graphActions.onCreateBranch(row.commit)}>
+                    <GitBranchPlusIcon className="size-3.5" />
+                    <span>在此处创建分支...</span>
+                  </MenuItem>
+                  <MenuItem disabled={disabled} onClick={() => graphActions.onCreateTag(row.commit)}>
+                    <TagIcon className="size-3.5" />
+                    <span>在此处创建标签...</span>
+                  </MenuItem>
+                  <MenuSeparator />
+                  <MenuItem disabled={disabled} onClick={() => graphActions.onCherryPick(row.commit)}>
+                    <GitCommitHorizontalIcon className="size-3.5" />
+                    <span>拣选</span>
+                  </MenuItem>
+                  <MenuItem disabled={disabled} onClick={() => graphActions.onRevert(row.commit)}>
+                    <Undo2Icon className="size-3.5" />
+                    <span>还原</span>
+                  </MenuItem>
+                  <MenuItem disabled={disabled} onClick={() => graphActions.onReset(row.commit)}>
+                    <RotateCcwIcon className="size-3.5" />
+                    <span>将当前分支重置到此处...</span>
+                  </MenuItem>
+                  <MenuItem disabled={disabled} onClick={() => graphActions.onInteractiveRebase(row.commit)}>
+                    <GitBranchIcon className="size-3.5" />
+                    <span>从此处开始交互式变基...</span>
+                  </MenuItem>
+                  <MenuItem disabled={disabled} onClick={() => graphActions.onMerge(row.commit, targetRef)}>
+                    <GitMergeIcon className="size-3.5" />
+                    <span className="truncate">合并到当前分支</span>
+                  </MenuItem>
+                  <MenuItem disabled={disabled} onClick={() => graphActions.onRebase(row.commit, targetRef)}>
+                    <GitBranchIcon className="size-3.5" />
+                    <span className="truncate">将当前分支变基到</span>
+                  </MenuItem>
+                  <MenuSeparator />
+                  <MenuItem onClick={() => graphActions.onCompareHead(row.commit)}>
+                    <DiffIcon className="size-3.5" />
+                    <span>与 HEAD 比较</span>
+                  </MenuItem>
+                  <MenuItem onClick={() => graphActions.onSelect(row.commit)}>
+                    <FileTextIcon className="size-3.5" />
+                    <span>选择</span>
+                  </MenuItem>
+                  <MenuSeparator />
+                  <MenuItem onClick={() => graphActions.onCopySha(row.commit)}>
+                    <CopyIcon className="size-3.5" />
+                    <span>复制提交哈希</span>
+                  </MenuItem>
+                  <MenuItem onClick={() => graphActions.onCopySubject(row.commit)}>
+                    <FileTextIcon className="size-3.5" />
+                    <span>复制提交标题</span>
+                  </MenuItem>
+                </MenuPopup>
+              </Menu>
             </div>
-          </button>
-        );
-      })}
+          );
+        })}
+      </div>
     </div>
   );
 }

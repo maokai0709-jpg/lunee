@@ -18,6 +18,7 @@ import type { ForgePrMergeParams } from "./bindings/ForgePrMergeParams";
 import type { ForgePrStatusResult } from "./bindings/ForgePrStatusResult";
 import type { GitChangesParams } from "./bindings/GitChangesParams";
 import type { GitChangesResult } from "./bindings/GitChangesResult";
+import type { GitCommitActionParams } from "./bindings/GitCommitActionParams";
 import type { GitCommitDiffParams } from "./bindings/GitCommitDiffParams";
 import type { GitCommitFilesResult } from "./bindings/GitCommitFilesResult";
 import type { GitCommitParams } from "./bindings/GitCommitParams";
@@ -184,6 +185,7 @@ export interface Methods {
   "workspace.gitRenameBranch": [GitRenameBranchParams, GitOpResult];
   "workspace.gitDeleteBranch": [GitRenameBranchParams, GitOpResult];
   "workspace.gitMerge": [GitMergeParams, GitOpResult];
+  "workspace.gitCommitAction": [GitCommitActionParams, GitOpResult];
   "workspace.listDir": [WorkspaceDirParams, WorkspaceDirResult];
   "workspace.writeFile": [WorkspaceWriteParams, WorkspaceWriteResult];
   "workspace.createEntry": [WorkspaceCreateEntryParams, WorkspaceEntryResult];

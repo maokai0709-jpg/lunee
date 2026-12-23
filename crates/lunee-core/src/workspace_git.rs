@@ -6,10 +6,11 @@ use std::{
 
 use lunee_agent_api::Result;
 use lunee_proto::rpc::{
-    GitChangesParams, GitChangesResult, GitCommitFilesResult, GitCommitInfo, GitCommitParams,
-    GitCommitsResult, GitDiffMode, GitDiffParams, GitDiffResult, GitDiscardParams, GitFileChange,
-    GitMergeParams, GitOpResult, GitRenameBranchParams, GitStageParams, GitStashEntry,
-    GitStashListResult, GitStashPopParams, GitStashSaveParams, GitStatusResult,
+    GitChangesParams, GitChangesResult, GitCommitActionKind, GitCommitActionParams,
+    GitCommitFilesResult, GitCommitInfo, GitCommitParams, GitCommitsResult, GitDiffMode,
+    GitDiffParams, GitDiffResult, GitDiscardParams, GitFileChange, GitMergeParams, GitOpResult,
+    GitRenameBranchParams, GitStageParams, GitStashEntry, GitStashListResult, GitStashPopParams,
+    GitStashSaveParams, GitStatusResult,
 };
 
 use crate::{bad_request, internal};
@@ -432,21 +433,40 @@ pub(crate) async fn diff_extended(cwd: &Path, params: &GitDiffParams) -> Result<
     let base_owned;
     if let Some(ref sha) = params.commit_sha {
         let sha = validate_ref(sha)?;
-        let out = git_exec(
-            &root,
-            &[
-                "show",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--format=",
-                if params.hide_whitespace.unwrap_or(false) { "-w" } else { "--unified=3" },
-                &sha,
-                "--",
-                &path,
-            ],
-            GIT_READ_TIMEOUT,
-        )
-        .await?;
+        let ws_flag = if params.hide_whitespace.unwrap_or(false) { "-w" } else { "--unified=3" };
+        let out = if params.compare_head.unwrap_or(false) {
+            git_exec(
+                &root,
+                &[
+                    "diff",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    ws_flag,
+                    &sha,
+                    "HEAD",
+                    "--",
+                    &path,
+                ],
+                GIT_READ_TIMEOUT,
+            )
+            .await?
+        } else {
+            git_exec(
+                &root,
+                &[
+                    "show",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--format=",
+                    ws_flag,
+                    &sha,
+                    "--",
+                    &path,
+                ],
+                GIT_READ_TIMEOUT,
+            )
+            .await?
+        };
         let text = String::from_utf8_lossy(&out.stdout);
         let truncated = text.len() > DIFF_LIMIT;
         let diff = if truncated {
@@ -695,31 +715,49 @@ mod tests {
     }
 }
 
-pub(crate) async fn commit_files(cwd: &Path, sha: &str) -> Result<GitCommitFilesResult> {
+pub(crate) async fn commit_files(cwd: &Path, sha: &str, compare_head: bool) -> Result<GitCommitFilesResult> {
     let root = repo_root(cwd).await?;
     let sha = validate_ref(sha)?;
     let subject = git_ok(&root, &["show", "-s", "--format=%s", &sha], GIT_READ_TIMEOUT)
         .await?
         .trim()
         .to_owned();
-    let ns_out = git_exec(
-        &root,
-        &["diff-tree", "--no-commit-id", "--name-status", "-r", "-z", "--find-renames", "--root", &sha],
-        GIT_READ_TIMEOUT,
-    )
-    .await?;
+    let ns_out = if compare_head {
+        git_exec(
+            &root,
+            &["diff", "--name-status", "-r", "-z", "--find-renames", &sha, "HEAD"],
+            GIT_READ_TIMEOUT,
+        )
+        .await?
+    } else {
+        git_exec(
+            &root,
+            &["diff-tree", "--no-commit-id", "--name-status", "-r", "-z", "--find-renames", "--root", &sha],
+            GIT_READ_TIMEOUT,
+        )
+        .await?
+    };
     let mut files = if ns_out.status.success() {
         parse_name_status_z(&ns_out.stdout)
     } else {
         Vec::new()
     };
-    if let Ok(num_out) = git_exec(
-        &root,
-        &["diff-tree", "--no-commit-id", "--numstat", "-r", "-z", "--find-renames", "--root", &sha],
-        GIT_READ_TIMEOUT,
-    )
-    .await
-    {
+    let num_res = if compare_head {
+        git_exec(
+            &root,
+            &["diff", "--numstat", "-r", "-z", "--find-renames", &sha, "HEAD"],
+            GIT_READ_TIMEOUT,
+        )
+        .await
+    } else {
+        git_exec(
+            &root,
+            &["diff-tree", "--no-commit-id", "--numstat", "-r", "-z", "--find-renames", "--root", &sha],
+            GIT_READ_TIMEOUT,
+        )
+        .await
+    };
+    if let Ok(num_out) = num_res {
         if num_out.status.success() {
             apply_numstat(&mut files, &num_out.stdout);
         }
@@ -927,6 +965,59 @@ pub(crate) async fn merge(cwd: &Path, params: &GitMergeParams) -> Result<GitOpRe
     let out = git_ok(&root, &["merge", &target], GIT_MUT_TIMEOUT).await?;
     Ok(GitOpResult {
         message: out.lines().next().unwrap_or("Merged").to_owned(),
+        status: status_rich(&root).await?,
+    })
+}
+
+pub(crate) async fn commit_action(cwd: &Path, params: &GitCommitActionParams) -> Result<GitOpResult> {
+    let root = repo_root(cwd).await?;
+    let target = validate_ref(&params.target)?;
+    let message = match params.action {
+        GitCommitActionKind::Checkout => {
+            git_ok(&root, &["checkout", "--detach", &target], GIT_MUT_TIMEOUT).await?;
+            format!("Detached HEAD at {target}")
+        }
+        GitCommitActionKind::CreateBranch => {
+            let raw = params.name.as_deref().unwrap_or("");
+            let name = validate_ref(raw)?;
+            git_ok(&root, &["check-ref-format", "--branch", &name], GIT_READ_TIMEOUT).await?;
+            git_ok(&root, &["checkout", "-b", &name, &target], GIT_MUT_TIMEOUT).await?;
+            format!("Created and switched to branch {name}")
+        }
+        GitCommitActionKind::CreateTag => {
+            let raw = params.name.as_deref().unwrap_or("");
+            let name = validate_ref(raw)?;
+            git_ok(&root, &["check-ref-format", &format!("refs/tags/{name}")], GIT_READ_TIMEOUT).await?;
+            git_ok(&root, &["tag", &name, &target], GIT_MUT_TIMEOUT).await?;
+            format!("Created tag {name}")
+        }
+        GitCommitActionKind::CherryPick => {
+            let out = git_ok(&root, &["cherry-pick", &target], GIT_MUT_TIMEOUT).await?;
+            out.lines().next().unwrap_or("Cherry-picked commit").to_owned()
+        }
+        GitCommitActionKind::Revert => {
+            let out = git_ok(&root, &["revert", "--no-edit", &target], GIT_MUT_TIMEOUT).await?;
+            out.lines().next().unwrap_or("Reverted commit").to_owned()
+        }
+        GitCommitActionKind::ResetSoft => {
+            git_ok(&root, &["reset", "--soft", &target], GIT_MUT_TIMEOUT).await?;
+            format!("Soft reset to {target}")
+        }
+        GitCommitActionKind::ResetMixed => {
+            git_ok(&root, &["reset", "--mixed", &target], GIT_MUT_TIMEOUT).await?;
+            format!("Mixed reset to {target}")
+        }
+        GitCommitActionKind::ResetHard => {
+            git_ok(&root, &["reset", "--hard", &target], GIT_MUT_TIMEOUT).await?;
+            format!("Hard reset to {target}")
+        }
+        GitCommitActionKind::Rebase => {
+            let out = git_ok(&root, &["rebase", &target], GIT_MUT_TIMEOUT).await?;
+            out.lines().next().unwrap_or("Rebased onto target").to_owned()
+        }
+    };
+    Ok(GitOpResult {
+        message,
         status: status_rich(&root).await?,
     })
 }

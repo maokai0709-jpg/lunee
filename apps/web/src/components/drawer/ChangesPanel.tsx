@@ -306,7 +306,9 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
   const [diffs, setDiffs] = useState<Record<string, DiffState>>({});
   const [commitMsg, setCommitMsg] = useState("");
   const [commits, setCommits] = useState<GitCommitInfo[]>([]);
-  const [selectedCommit, setSelectedCommit] = useState<{ sha: string; subject: string; files: GitFileChange[] } | null>(null);
+  const [selectedCommit, setSelectedCommit] = useState<{ sha: string; subject: string; files: GitFileChange[]; compareHead?: boolean } | null>(null);
+  const [commitRefDialog, setCommitRefDialog] = useState<{ kind: "createBranch" | "createTag"; target: string; shortSha: string; value: string } | null>(null);
+  const [resetDialog, setResetDialog] = useState<{ target: string; shortSha: string; subject: string } | null>(null);
   const [stashes, setStashes] = useState<GitStashEntry[]>([]);
   const [stashOpen, setStashOpen] = useState(false);
   const [stashMsg, setStashMsg] = useState("");
@@ -320,7 +322,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
   const seqRef = useRef(0);
   const cwdRef = useRef<string | null>(cwd);
   cwdRef.current = cwd;
-  const queueRef = useRef<{ file: GitFileChange; key: string; commitSha?: string }[]>([]);
+  const queueRef = useRef<{ file: GitFileChange; key: string; commitSha?: string; compareHead?: boolean }[]>([]);
   const activeLoadsRef = useRef(0);
 
   const repo = status?.isRepo ? status : null;
@@ -340,6 +342,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
           mode: task.commitSha ? undefined : mode,
           baseRef: repo?.baseRef ?? undefined,
           commitSha: task.commitSha,
+          compareHead: task.compareHead || undefined,
           hideWhitespace: hideWhitespace || undefined,
         })
         .then((result) => {
@@ -357,13 +360,13 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
     }
   };
 
-  const enqueueDiff = (file: GitFileChange, key: string, commitSha?: string) => {
+  const enqueueDiff = (file: GitFileChange, key: string, commitSha?: string, compareHead?: boolean) => {
     if (!cwd) return;
     const existing = diffs[key];
     if (existing?.loading || (existing && !existing.error)) return;
     if (queueRef.current.some((q) => q.key === key)) return;
     setDiffs((current) => ({ ...current, [key]: { loading: true } }));
-    queueRef.current.push({ file, key, commitSha });
+    queueRef.current.push({ file, key, commitSha, compareHead });
     pumpQueue();
   };
 
@@ -478,11 +481,11 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
     }
   };
 
-  const openCommit = async (c: GitCommitInfo) => {
+  const openCommit = async (c: GitCommitInfo, compareHead = false) => {
     if (!cwd) return;
     try {
-      const res = await client().request("workspace.gitCommitFiles", { cwd, sha: c.sha });
-      setSelectedCommit({ sha: res.sha, subject: res.subject, files: res.files });
+      const res = await client().request("workspace.gitCommitFiles", { cwd, sha: c.sha, compareHead: compareHead || undefined });
+      setSelectedCommit({ sha: res.sha, subject: compareHead ? `与 HEAD 比较 · ${c.shortSha} ${res.subject}` : res.subject, files: res.files, compareHead });
       setOpen({});
     } catch (err) {
       toast.error(errorMessage(err));
@@ -578,7 +581,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
     );
   };
 
-  const renderFileRow = (file: GitFileChange, key: string, commitSha?: string) => {
+  const renderFileRow = (file: GitFileChange, key: string, commitSha?: string, compareHead?: boolean) => {
     const { dir, name } = splitPath(file.path);
     const isOpen = !!open[key];
     return (
@@ -590,14 +593,14 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
           onClick={() => {
             const next = !open[key];
             setOpen((cur) => ({ ...cur, [key]: next }));
-            if (next) enqueueDiff(file, key, commitSha);
+            if (next) enqueueDiff(file, key, commitSha, compareHead);
           }}
           onKeyDown={(e) => {
             if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
               e.preventDefault();
               const next = !open[key];
               setOpen((cur) => ({ ...cur, [key]: next }));
-              if (next) enqueueDiff(file, key, commitSha);
+              if (next) enqueueDiff(file, key, commitSha, compareHead);
             }
           }}
           title={file.path}
@@ -830,7 +833,11 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                   ← 返回提交图
                 </button>
                 <div className="px-2 pb-1 text-xs font-medium">{selectedCommit.subject}</div>
-                {selectedCommit.files.map((f) => renderFileRow(f, `c:${selectedCommit.sha}:${f.path}`, selectedCommit.sha))}
+                {selectedCommit.files.length === 0 ? (
+                  <p className="px-2 py-6 text-center text-xs text-muted-foreground">无文件差异</p>
+                ) : (
+                  selectedCommit.files.map((f) => renderFileRow(f, `c:${selectedCommit.compareHead ? "h:" : ""}${selectedCommit.sha}:${f.path}`, selectedCommit.sha, selectedCommit.compareHead))
+                )}
               </div>
             ) : (
               <div className="space-y-1">
@@ -844,6 +851,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                   />
                 </div>
                 <CommitGraph
+                  disabled={acting || !cwd}
                   commits={
                     graphQuery.trim()
                       ? commits.filter((c) => {
@@ -857,7 +865,33 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                         })
                       : commits
                   }
-                  onSelect={(c) => void openCommit(c)}
+                  actions={{
+                    onSelect: (c) => void openCommit(c),
+                    onCompareHead: (c) => void openCommit(c, true),
+                    onCheckout: (c) => {
+                      if (cwd) void applyOp(client().request("workspace.gitCommitAction", { cwd, target: c.sha, action: "checkout" }));
+                    },
+                    onCreateBranch: (c) => setCommitRefDialog({ kind: "createBranch", target: c.sha, shortSha: c.shortSha, value: "" }),
+                    onCreateTag: (c) => setCommitRefDialog({ kind: "createTag", target: c.sha, shortSha: c.shortSha, value: "" }),
+                    onCherryPick: (c) => {
+                      if (cwd) void applyOp(client().request("workspace.gitCommitAction", { cwd, target: c.sha, action: "cherryPick" }));
+                    },
+                    onRevert: (c) => {
+                      if (cwd) void applyOp(client().request("workspace.gitCommitAction", { cwd, target: c.sha, action: "revert" }));
+                    },
+                    onReset: (c) => setResetDialog({ target: c.sha, shortSha: c.shortSha, subject: c.subject }),
+                    onInteractiveRebase: (c) => {
+                      if (cwd) actions.openNewTerminalTab(repo?.root ?? cwd, cwd, undefined, `git rebase -i ${c.shortSha}`);
+                    },
+                    onMerge: (_c, target) => {
+                      if (cwd) void applyOp(client().request("workspace.gitMerge", { cwd, target }));
+                    },
+                    onRebase: (_c, target) => {
+                      if (cwd) void applyOp(client().request("workspace.gitCommitAction", { cwd, target, action: "rebase" }));
+                    },
+                    onCopySha: (c) => void copyText(c.sha).then((ok) => ok && toast.success("已复制提交哈希")),
+                    onCopySubject: (c) => void copyText(c.subject).then((ok) => ok && toast.success("已复制提交标题")),
+                  }}
                 />
               </div>
             )
@@ -1195,6 +1229,86 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
               }}
             >
               放弃
+            </Button>
+          </div>
+        </DialogPopup>
+      </Dialog>
+
+      <Dialog open={!!commitRefDialog} onOpenChange={(o) => !o && setCommitRefDialog(null)}>
+        <DialogPopup>
+          <DialogTitle>{commitRefDialog?.kind === "createTag" ? "在此处创建标签" : "在此处创建分支"}</DialogTitle>
+          <DialogDescription>基于提交 {commitRefDialog?.shortSha}</DialogDescription>
+          <input
+            autoFocus
+            value={commitRefDialog?.value ?? ""}
+            placeholder={commitRefDialog?.kind === "createTag" ? "例如 v1.0.0" : "例如 feat/new-branch"}
+            onChange={(e) => setCommitRefDialog((cur) => (cur ? { ...cur, value: e.target.value } : null))}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && commitRefDialog?.value.trim() && cwd) {
+                const req = commitRefDialog;
+                setCommitRefDialog(null);
+                void applyOp(client().request("workspace.gitCommitAction", { cwd, target: req.target, action: req.kind, name: req.value.trim() }));
+              }
+            }}
+            className="mt-3 h-8 w-full rounded-md border bg-background px-2.5 font-mono text-xs outline-none focus:border-ring"
+          />
+          <div className="mt-4 flex justify-end gap-2">
+            <Button size="sm" variant="outline" onClick={() => setCommitRefDialog(null)}>
+              取消
+            </Button>
+            <Button
+              size="sm"
+              disabled={acting || !commitRefDialog?.value.trim() || !cwd}
+              onClick={() => {
+                const req = commitRefDialog;
+                setCommitRefDialog(null);
+                if (cwd && req) {
+                  void applyOp(client().request("workspace.gitCommitAction", { cwd, target: req.target, action: req.kind, name: req.value.trim() }));
+                }
+              }}
+            >
+              创建
+            </Button>
+          </div>
+        </DialogPopup>
+      </Dialog>
+
+      <Dialog open={!!resetDialog} onOpenChange={(o) => !o && setResetDialog(null)}>
+        <DialogPopup>
+          <DialogTitle>将当前分支重置到 {resetDialog?.shortSha}</DialogTitle>
+          <DialogDescription className="truncate">{resetDialog?.subject}</DialogDescription>
+          <div className="mt-3 space-y-2">
+            {(
+              [
+                { action: "resetSoft", label: "软重置（--soft）", desc: "保留暂存区和工作区更改" },
+                { action: "resetMixed", label: "混合重置（--mixed）", desc: "取消暂存，保留工作区更改" },
+                { action: "resetHard", label: "硬重置（--hard）", desc: "丢弃暂存区与工作区的所有更改" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.action}
+                type="button"
+                disabled={acting || !cwd}
+                onClick={() => {
+                  const req = resetDialog;
+                  setResetDialog(null);
+                  if (cwd && req) {
+                    void applyOp(client().request("workspace.gitCommitAction", { cwd, target: req.target, action: opt.action }));
+                  }
+                }}
+                className={cn(
+                  "flex w-full flex-col rounded-md border px-3 py-2 text-left text-xs transition-colors hover:bg-accent",
+                  opt.action === "resetHard" && "border-destructive/40 text-destructive hover:bg-destructive/10",
+                )}
+              >
+                <span className="font-medium">{opt.label}</span>
+                <span className="text-[11px] text-muted-foreground">{opt.desc}</span>
+              </button>
+            ))}
+          </div>
+          <div className="mt-3 flex justify-end">
+            <Button size="sm" variant="outline" onClick={() => setResetDialog(null)}>
+              取消
             </Button>
           </div>
         </DialogPopup>

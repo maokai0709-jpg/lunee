@@ -703,10 +703,14 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
     assert!(!listed(&first.call("projects.list", json!({})).await));
     fs::remove_dir(&spare).unwrap();
     assert!(remote.call("fs.list", json!({"path": cwd})).await["parent"].is_null());
+    let file = remote
+        .call("workspace.readFile", json!({"cwd": cwd, "path": "file.rs"}))
+        .await;
+    assert!(file["modifiedMs"].as_u64().is_some_and(|ms| ms > 0));
+    let mut file = file;
+    file.as_object_mut().unwrap().remove("modifiedMs");
     assert_eq!(
-        remote
-            .call("workspace.readFile", json!({"cwd": cwd, "path": "file.rs"}))
-            .await,
+        file,
         json!({"path": "file.rs", "resolvedPath": "file.rs", "sizeBytes": 8,
             "content": {"kind": "text", "text": "sentinel", "language": "rust", "truncated": false}})
     );
