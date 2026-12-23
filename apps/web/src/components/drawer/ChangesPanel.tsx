@@ -1,17 +1,67 @@
-import { AtSignIcon, ChevronRightIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, CopyIcon, FileDiffIcon, GitBranchIcon, RefreshCwIcon, XIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArchiveIcon,
+  ArrowDownIcon,
+  ArrowUpDownIcon,
+  ArrowUpIcon,
+  AtSignIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
+  Columns2Icon,
+  CopyIcon,
+  FileDiffIcon,
+  GitBranchIcon,
+  GitCommitHorizontalIcon,
+  GitMergeIcon,
+  HistoryIcon,
+  MessageSquarePlusIcon,
+  MinusIcon,
+  MoreHorizontalIcon,
+  PencilIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  Rows2Icon,
+  SendIcon,
+  Trash2Icon,
+  Undo2Icon,
+  WrapTextIcon,
+  XIcon,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { client } from "~/api/client";
-import type { GitDiffResult, GitFileChange, Item, ToolContent } from "~/api/types";
+import type {
+  GitCommitInfo,
+  GitDiffMode,
+  GitDiffResult,
+  GitFileChange,
+  GitStashEntry,
+  Item,
+  ToolContent,
+} from "~/api/types";
 import { type MessageKey, useT } from "~/i18n";
+import { relativeTime } from "~/lib/format";
 import { cn, copyText } from "~/lib/utils";
 import { actions, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
-import { mentionComposerPath } from "../chat/Composer";
+import { mentionComposerPath, mentionComposerText } from "../chat/Composer";
 import { ThreadCwdContext } from "../chat/threadContext";
 import { DiffBlock, diffStats } from "../chat/ToolDetails";
+import { useNow } from "../hooks";
 import { OpenFileButton } from "../OpenFileButton";
 import { Button } from "../ui/button";
-import { Tip } from "../ui/overlay";
+import {
+  Dialog,
+  DialogDescription,
+  DialogPopup,
+  DialogTitle,
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+  Tip,
+} from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
 import { DrawerHeader } from "./DrawerHeader";
 
@@ -48,9 +98,7 @@ export interface EditedFile {
 }
 
 const EDIT_KINDS = new Set(["edit", "delete", "move"]);
-
 type BlockStats = { block: DiffContent; additions: number; deletions: number };
-/** Items keep their identity until they change, so diff stats are computed once per item. */
 const statsCache = new WeakMap<Item, BlockStats[]>();
 
 function blockStats(item: Extract<Item, { type: "tool_call" }>) {
@@ -62,7 +110,6 @@ function blockStats(item: Extract<Item, { type: "tool_call" }>) {
   return cached;
 }
 
-/** Files this thread's own tool calls changed, for folders that are not Git repositories. */
 export function editedFiles(items: Item[]): EditedFile[] {
   const files = new Map<string, EditedFile>();
   for (const item of items) {
@@ -108,106 +155,125 @@ function Counts({ additions, deletions }: { additions: number | null; deletions:
   );
 }
 
-function FileRow({
-  path,
-  status,
-  additions,
-  deletions,
-  open,
-  onToggle,
-  openCwd,
-  onMention,
-}: {
+interface ReviewComment {
+  id: string;
   path: string;
-  status?: string;
-  additions: number | null;
-  deletions: number | null;
-  open: boolean;
-  onToggle: () => void;
-  openCwd: string | null;
-  onMention?: () => void;
-}) {
-  const t = useT();
-  const { dir, name } = splitPath(path);
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      aria-expanded={open}
-      onClick={onToggle}
-      onKeyDown={(event) => {
-        if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
-          event.preventDefault();
-          onToggle();
-        }
-      }}
-      title={path}
-      className="group/file flex h-8 cursor-pointer select-none items-center gap-2 rounded-md px-2 text-sm outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-    >
-      <ChevronRightIcon className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
-      {status ? (
-        <span
-          className={cn("w-3 shrink-0 text-center font-mono text-[11px] font-semibold", STATUS_CLASS[status] ?? "text-muted-foreground")}
-          title={t(`changes.status.${STATUS_LETTER[status] ? status : "other"}` as MessageKey)}
-        >
-          {STATUS_LETTER[status] ?? "?"}
-        </span>
-      ) : null}
-      <span className="flex min-w-0 flex-1 items-baseline font-mono text-xs">
-        <span className="truncate text-muted-foreground">{dir}</span>
-        <span className="shrink-0 text-foreground">{name}</span>
-      </span>
-      <Counts additions={additions} deletions={deletions} />
-      <div
-        className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/file:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100"
-        onClick={(event) => event.stopPropagation()}
-      >
-        {onMention ? (
-          <Tip label={t("changes.mentionFile")}>
-            <Button size="icon-xs" variant="ghost-muted" className="size-6" aria-label={t("changes.mentionFile")} onClick={onMention}>
-              <AtSignIcon className="size-3.5" />
-            </Button>
-          </Tip>
-        ) : null}
-        <Tip label={t("open.copyFilePath")}>
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            className="size-6"
-            aria-label={t("open.copyFilePath")}
-            onClick={() => void copyText(path).then((ok) => ok && toast.success(t("common.copied")))}
-          >
-            <CopyIcon className="size-3.5" />
-          </Button>
-        </Tip>
-        <OpenFileButton cwd={openCwd} path={path} />
-      </div>
-    </div>
-  );
+  line: number;
+  text: string;
 }
 
 type DiffState = { loading: true } | { loading: false; result: GitDiffResult | null; error: string | null };
 
-function GitDiffView({ state, path }: { state: DiffState | undefined; path: string }) {
-  const t = useT();
-  if (!state || state.loading)
-    return (
-      <div className="flex justify-center py-3">
-        <Spinner className="size-3.5 text-muted-foreground" />
-      </div>
-    );
-  if (state.error) return <p className="px-3 py-2 text-xs text-destructive-foreground">{state.error}</p>;
-  const result = state.result;
-  if (!result) return null;
-  if (result.binary) return <p className="px-3 py-2 text-xs text-muted-foreground">{t("changes.binary")}</p>;
-  if (!result.diff && result.newText === null && result.oldText === null)
-    return <p className="px-3 py-2 text-xs text-muted-foreground">{t("changes.noText")}</p>;
-  const block: DiffContent = { type: "diff", path, oldText: result.oldText, newText: result.newText, unified: result.diff };
+interface SplitRow {
+  leftNum: number | null;
+  left: string;
+  leftKind: "ctx" | "del" | "empty";
+  rightNum: number | null;
+  right: string;
+  rightKind: "ctx" | "add" | "empty";
+}
+
+function buildSplitRows(diff: string): SplitRow[] {
+  const rows: SplitRow[] = [];
+  let oldLine = 0;
+  let newLine = 0;
+  let delQueue: { num: number; text: string }[] = [];
+  let addQueue: { num: number; text: string }[] = [];
+  const flush = () => {
+    const n = Math.max(delQueue.length, addQueue.length);
+    for (let i = 0; i < n; i += 1) {
+      const d = delQueue[i];
+      const a = addQueue[i];
+      rows.push({
+        leftNum: d?.num ?? null,
+        left: d?.text ?? "",
+        leftKind: d ? "del" : "empty",
+        rightNum: a?.num ?? null,
+        right: a?.text ?? "",
+        rightKind: a ? "add" : "empty",
+      });
+    }
+    delQueue = [];
+    addQueue = [];
+  };
+  for (const raw of diff.split("\n")) {
+    if (raw.startsWith("@@")) {
+      flush();
+      const m = /@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(raw);
+      if (m) {
+        oldLine = Number(m[1]);
+        newLine = Number(m[2]);
+      }
+      continue;
+    }
+    if (raw.startsWith("diff --git") || raw.startsWith("index ") || raw.startsWith("---") || raw.startsWith("+++")) continue;
+    if (raw.startsWith("-")) {
+      delQueue.push({ num: oldLine++, text: raw.slice(1) });
+    } else if (raw.startsWith("+")) {
+      addQueue.push({ num: newLine++, text: raw.slice(1) });
+    } else if (raw.startsWith(" ")) {
+      flush();
+      rows.push({ leftNum: oldLine++, left: raw.slice(1), leftKind: "ctx", rightNum: newLine++, right: raw.slice(1), rightKind: "ctx" });
+    }
+  }
+  flush();
+  return rows;
+}
+
+function SplitDiffView({
+  diff,
+  wrap,
+  onAddComment,
+}: {
+  diff: string;
+  wrap: boolean;
+  onAddComment: (line: number) => void;
+}) {
+  const rows = useMemo(() => buildSplitRows(diff), [diff]);
   return (
-    <>
-      <DiffBlock block={block} bare />
-      {result.truncated ? <p className="border-t px-3 py-1.5 text-xs text-muted-foreground">{t("changes.truncated")}</p> : null}
-    </>
+    <div className="overflow-x-auto font-mono text-[11px] leading-5">
+      <table className="w-full border-collapse">
+        <tbody>
+          {rows.map((r, idx) => (
+            <tr key={idx} className="align-top">
+              <td className={cn("w-9 select-none border-r px-1.5 text-right text-muted-foreground/60 tabular-nums", r.leftKind === "del" && "bg-diff-deletion/20")}>
+                {r.leftNum ?? ""}
+              </td>
+              <td
+                className={cn(
+                  "w-1/2 border-r px-2",
+                  wrap ? "whitespace-pre-wrap break-all" : "whitespace-pre",
+                  r.leftKind === "del" && "bg-diff-deletion/15 text-diff-deletion-foreground",
+                  r.leftKind === "empty" && "bg-muted/30",
+                )}
+              >
+                {r.left || " "}
+              </td>
+              <td
+                onClick={() => r.rightNum && onAddComment(r.rightNum)}
+                className={cn(
+                  "w-9 cursor-pointer select-none border-r px-1.5 text-right text-muted-foreground/60 tabular-nums hover:text-foreground",
+                  r.rightKind === "add" && "bg-diff-addition/20",
+                )}
+                title="点击添加 Review 评论"
+              >
+                {r.rightNum ?? ""}
+              </td>
+              <td
+                className={cn(
+                  "w-1/2 px-2",
+                  wrap ? "whitespace-pre-wrap break-all" : "whitespace-pre",
+                  r.rightKind === "add" && "bg-diff-addition/15 text-diff-addition-foreground",
+                  r.rightKind === "empty" && "bg-muted/30",
+                )}
+              >
+                {r.right || " "}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -215,40 +281,70 @@ function Expanded({ children }: { children: React.ReactNode }) {
   return <div className="mx-2 mt-0.5 mb-2 overflow-hidden rounded-lg border bg-muted/60 dark:bg-white/[0.02]">{children}</div>;
 }
 
-/** Read-only view of what changed in the thread's folder: Git's working tree, or this thread's own
- * edits when the folder is not a repository. */
-export function ChangesPanel({ threadId }: { threadId: string }) {
+export function ChangesPanel({ threadId, embedded }: { threadId: string; embedded?: boolean }) {
   const t = useT();
+  const now = useNow(60_000);
   const summary = useStore((s) => s.threads[threadId] ?? s.open[threadId]?.summary);
   const cwd = summary?.cwd ?? null;
   const canMention = !!summary?.resumable;
   const status = useStore((s) => (cwd ? s.gitStatus[cwd] : undefined));
   const edited = useEditedFiles(threadId);
+
+  const [mode, setMode] = useState<GitDiffMode>("uncommitted");
+  const [view, setView] = useState<"changes" | "commits">("changes");
+  const [diffStyle, setDiffStyle] = useState<"unified" | "split">("unified");
+  const [hideWhitespace, setHideWhitespace] = useState(false);
+  const [wrapLines, setWrapLines] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [acting, setActing] = useState(false);
+  const [modeFiles, setModeFiles] = useState<GitFileChange[] | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [diffs, setDiffs] = useState<Record<string, DiffState>>({});
+  const [commitMsg, setCommitMsg] = useState("");
+  const [commits, setCommits] = useState<GitCommitInfo[]>([]);
+  const [selectedCommit, setSelectedCommit] = useState<{ sha: string; subject: string; files: GitFileChange[] } | null>(null);
+  const [stashes, setStashes] = useState<GitStashEntry[]>([]);
+  const [stashOpen, setStashOpen] = useState(false);
+  const [stashMsg, setStashMsg] = useState("");
+  const [branches, setBranches] = useState<string[]>([]);
+  const [branchDialog, setBranchDialog] = useState<{ open: boolean; target: string; dirtyPrompt: boolean }>({ open: false, target: "", dirtyPrompt: false });
+  const [renameDialog, setRenameDialog] = useState<{ open: boolean; value: string }>({ open: false, value: "" });
+  const [discardConfirm, setDiscardConfirm] = useState<{ path?: string; all?: boolean } | null>(null);
+  const [reviewComments, setReviewComments] = useState<ReviewComment[]>([]);
+  const [commentDraft, setCommentDraft] = useState<{ path: string; line: number; text: string } | null>(null);
+
   const seqRef = useRef(0);
   const cwdRef = useRef<string | null>(cwd);
   cwdRef.current = cwd;
-  const queueRef = useRef<GitFileChange[]>([]);
+  const queueRef = useRef<{ file: GitFileChange; key: string; commitSha?: string }[]>([]);
   const activeLoadsRef = useRef(0);
+
+  const repo = status?.isRepo ? status : null;
+  const openCwd = repo?.root ?? cwd;
 
   const pumpQueue = () => {
     const seq = seqRef.current;
     const targetCwd = cwdRef.current;
     if (!targetCwd) return;
     while (activeLoadsRef.current < MAX_DIFF_CONCURRENCY && queueRef.current.length > 0) {
-      const file = queueRef.current.shift()!;
+      const task = queueRef.current.shift()!;
       activeLoadsRef.current += 1;
       client()
-        .request("workspace.gitDiff", { cwd: targetCwd, path: file.path })
+        .request("workspace.gitDiff", {
+          cwd: targetCwd,
+          path: task.file.path,
+          mode: task.commitSha ? undefined : mode,
+          baseRef: repo?.baseRef ?? undefined,
+          commitSha: task.commitSha,
+          hideWhitespace: hideWhitespace || undefined,
+        })
         .then((result) => {
           if (seqRef.current !== seq) return;
-          setDiffs((current) => ({ ...current, [file.path]: { loading: false, result, error: null } }));
+          setDiffs((current) => ({ ...current, [task.key]: { loading: false, result, error: null } }));
         })
         .catch((error: unknown) => {
           if (seqRef.current !== seq) return;
-          setDiffs((current) => ({ ...current, [file.path]: { loading: false, result: null, error: errorMessage(error) } }));
+          setDiffs((current) => ({ ...current, [task.key]: { loading: false, result: null, error: errorMessage(error) } }));
         })
         .finally(() => {
           activeLoadsRef.current = Math.max(0, activeLoadsRef.current - 1);
@@ -257,102 +353,433 @@ export function ChangesPanel({ threadId }: { threadId: string }) {
     }
   };
 
-  const enqueueDiffs = (targets: GitFileChange[]) => {
-    if (!cwd || targets.length === 0) return;
-    const pending: GitFileChange[] = [];
-    for (const file of targets) {
-      const existing = diffs[file.path];
-      if (existing?.loading || (existing && !existing.error)) continue;
-      if (queueRef.current.some((queued) => queued.path === file.path)) continue;
-      pending.push(file);
-    }
-    if (pending.length === 0) return;
-    setDiffs((current) => {
-      const next = { ...current };
-      for (const file of pending) next[file.path] = { loading: true };
-      return next;
-    });
-    queueRef.current.push(...pending);
+  const enqueueDiff = (file: GitFileChange, key: string, commitSha?: string) => {
+    if (!cwd) return;
+    const existing = diffs[key];
+    if (existing?.loading || (existing && !existing.error)) return;
+    if (queueRef.current.some((q) => q.key === key)) return;
+    setDiffs((current) => ({ ...current, [key]: { loading: true } }));
+    queueRef.current.push({ file, key, commitSha });
     pumpQueue();
   };
 
-  const refresh = () => {
+  const refresh = useCallback(() => {
     if (!cwd) return;
     seqRef.current += 1;
     queueRef.current = [];
     setRefreshing(true);
-    setOpen({});
     setDiffs({});
-    void actions.refreshGitStatus(cwd).finally(() => setRefreshing(false));
-  };
+    const tasks: Promise<unknown>[] = [actions.refreshGitStatus(cwd)];
+    if (mode !== "uncommitted") {
+      tasks.push(
+        client()
+          .request("workspace.gitChanges", { cwd, mode })
+          .then((res) => setModeFiles(res.files))
+          .catch(() => setModeFiles([])),
+      );
+    } else {
+      setModeFiles(null);
+    }
+    if (view === "commits") {
+      tasks.push(
+        client()
+          .request("workspace.gitCommits", { cwd })
+          .then((res) => setCommits(res.commits))
+          .catch(() => setCommits([])),
+      );
+    }
+    void Promise.allSettled(tasks).finally(() => setRefreshing(false));
+  }, [cwd, mode, view]);
 
   useEffect(() => {
+    setOpen({});
+    setSelectedCommit(null);
     refresh();
     return () => {
       seqRef.current += 1;
       queueRef.current = [];
     };
-  }, [cwd]);
+  }, [cwd, mode, view, hideWhitespace]);
 
-  const toggleGit = (file: GitFileChange) => {
-    const next = !open[`g:${file.path}`];
-    setOpen((current) => ({ ...current, [`g:${file.path}`]: next }));
-    if (next) enqueueDiffs([file]);
+  useEffect(() => {
+    if (!cwd || !repo) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") void actions.refreshGitStatus(cwd);
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [cwd, !!repo]);
+
+  const applyOp = async (promise: Promise<{ message: string; status: NonNullable<typeof status> }>) => {
+    setActing(true);
+    try {
+      const res = await promise;
+      toast.success(res.message);
+      refresh();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setActing(false);
+    }
   };
 
-  const repo = status?.isRepo ? status : null;
-  const files = repo?.files ?? [];
-  const showEdited = edited.length > 0 && files.length === 0;
-  const openCwd = repo?.root ?? cwd;
-  const activeKeys = showEdited ? edited.map((file) => `e:${file.path}`) : files.map((file) => `g:${file.path}`);
-  const allExpanded = activeKeys.length > 0 && activeKeys.every((key) => open[key]);
+  const loadStashes = async () => {
+    if (!cwd) return;
+    try {
+      const res = await client().request("workspace.gitStashList", { cwd });
+      setStashes(res.stashes);
+      setStashOpen(true);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
+
+  const loadBranches = async () => {
+    if (!cwd) return;
+    try {
+      const res = await client().request("workspace.branches", { cwd });
+      setBranches(res.branches);
+      setBranchDialog({ open: true, target: "", dirtyPrompt: false });
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
+
+  const attemptSwitchBranch = async (branch: string, stashFirst = false) => {
+    if (!cwd) return;
+    if (repo?.dirty && !stashFirst) {
+      setBranchDialog({ open: true, target: branch, dirtyPrompt: true });
+      return;
+    }
+    setActing(true);
+    try {
+      if (stashFirst) {
+        await client().request("workspace.gitStashSave", { cwd, message: `Auto-stash before switching to ${branch}`, includeUntracked: true });
+      }
+      await client().request("workspace.switchBranch", { cwd, branch, create: false });
+      setBranchDialog({ open: false, target: "", dirtyPrompt: false });
+      toast.success(`已切换到 ${branch}`);
+      refresh();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setActing(false);
+    }
+  };
+
+  const openCommit = async (c: GitCommitInfo) => {
+    if (!cwd) return;
+    try {
+      const res = await client().request("workspace.gitCommitFiles", { cwd, sha: c.sha });
+      setSelectedCommit({ sha: res.sha, subject: res.subject, files: res.files });
+      setOpen({});
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
+
+  const sendReviewFeedback = () => {
+    if (reviewComments.length === 0) return;
+    const body = [
+      "请处理以下 Code Review 评论：",
+      "",
+      ...reviewComments.map((c) => `- \`${c.path}:${c.line}\`: ${c.text}`),
+    ].join("\n");
+    mentionComposerText(threadId, body);
+    setReviewComments([]);
+    toast.success("已将 Review 评论发送到输入框");
+  };
+
+  const files = mode === "uncommitted" ? (repo?.files ?? []) : (modeFiles ?? []);
+  const showEdited = mode === "uncommitted" && view === "changes" && edited.length > 0 && files.length === 0;
+  const activeKeys = showEdited ? edited.map((f) => `e:${f.path}`) : files.map((f) => `g:${f.path}`);
+  const allExpanded = activeKeys.length > 0 && activeKeys.every((k) => open[k]);
+
   const toggleAll = () => {
     if (allExpanded) {
       setOpen({});
       return;
     }
     const next: Record<string, boolean> = {};
-    for (const key of activeKeys) next[key] = true;
+    for (const k of activeKeys) next[k] = true;
     setOpen(next);
-    if (!showEdited) enqueueDiffs(files);
+    if (!showEdited) {
+      for (const f of files) enqueueDiff(f, `g:${f.path}`);
+    }
+  };
+
+  const renderDiffBody = (key: string, file: GitFileChange, commitSha?: string) => {
+    const state = diffs[key];
+    if (!state || state.loading) {
+      return (
+        <div className="flex justify-center py-3">
+          <Spinner className="size-3.5 text-muted-foreground" />
+        </div>
+      );
+    }
+    if (state.error) return <p className="px-3 py-2 text-xs text-destructive-foreground">{state.error}</p>;
+    const result = state.result;
+    if (!result) return null;
+    if (result.binary) return <p className="px-3 py-2 text-xs text-muted-foreground">{t("changes.binary")}</p>;
+    if (!result.diff && result.newText === null && result.oldText === null) {
+      return <p className="px-3 py-2 text-xs text-muted-foreground">{t("changes.noText")}</p>;
+    }
+    const fileComments = reviewComments.filter((c) => c.path === file.path);
+    return (
+      <>
+        {diffStyle === "split" && result.diff ? (
+          <SplitDiffView diff={result.diff} wrap={wrapLines} onAddComment={(line) => setCommentDraft({ path: file.path, line, text: "" })} />
+        ) : (
+          <div className={cn(wrapLines && "[&_pre]:whitespace-pre-wrap [&_pre]:break-all")}>
+            <DiffBlock block={{ type: "diff", path: file.path, oldText: result.oldText, newText: result.newText, unified: result.diff }} bare />
+          </div>
+        )}
+        {result.truncated ? <p className="border-t px-3 py-1.5 text-xs text-muted-foreground">{t("changes.truncated")}</p> : null}
+        {!commitSha ? (
+          <div className="flex items-center justify-between border-t px-2 py-1">
+            <div className="text-[10px] text-muted-foreground">{fileComments.length > 0 ? `${fileComments.length} 条 Review 评论` : ""}</div>
+            <Button size="xs" variant="ghost-muted" onClick={() => setCommentDraft({ path: file.path, line: 1, text: "" })}>
+              <MessageSquarePlusIcon className="size-3" />
+              添加评论
+            </Button>
+          </div>
+        ) : null}
+        {fileComments.length > 0 ? (
+          <div className="space-y-1 border-t bg-background/60 p-2">
+            {fileComments.map((c) => (
+              <div key={c.id} className="flex items-start justify-between gap-2 rounded border bg-muted/40 px-2 py-1 text-xs">
+                <span className="min-w-0 break-words">
+                  <span className="me-1.5 font-mono text-muted-foreground">:{c.line}</span>
+                  {c.text}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setReviewComments((cur) => cur.filter((x) => x.id !== c.id))}
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  <XIcon className="size-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </>
+    );
+  };
+
+  const renderFileRow = (file: GitFileChange, key: string, commitSha?: string) => {
+    const { dir, name } = splitPath(file.path);
+    const isOpen = !!open[key];
+    return (
+      <div key={key}>
+        <div
+          role="button"
+          tabIndex={0}
+          aria-expanded={isOpen}
+          onClick={() => {
+            const next = !open[key];
+            setOpen((cur) => ({ ...cur, [key]: next }));
+            if (next) enqueueDiff(file, key, commitSha);
+          }}
+          onKeyDown={(e) => {
+            if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+              e.preventDefault();
+              const next = !open[key];
+              setOpen((cur) => ({ ...cur, [key]: next }));
+              if (next) enqueueDiff(file, key, commitSha);
+            }
+          }}
+          title={file.path}
+          className="group/file flex h-8 cursor-pointer select-none items-center gap-1.5 rounded-md px-2 text-sm outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <ChevronRightIcon className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", isOpen && "rotate-90")} />
+          <span
+            className={cn("w-3 shrink-0 text-center font-mono text-[11px] font-semibold", STATUS_CLASS[file.status] ?? "text-muted-foreground")}
+            title={t(`changes.status.${STATUS_LETTER[file.status] ? file.status : "other"}` as MessageKey)}
+          >
+            {STATUS_LETTER[file.status] ?? "?"}
+          </span>
+          <span className="flex min-w-0 flex-1 items-baseline font-mono text-xs">
+            <span className="truncate text-muted-foreground">{dir}</span>
+            <span className="shrink-0 text-foreground">{name}</span>
+          </span>
+          <Counts additions={file.additions} deletions={file.deletions} />
+          <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/file:opacity-100 focus-within:opacity-100" onClick={(e) => e.stopPropagation()}>
+            {mode === "uncommitted" && !commitSha && cwd ? (
+              <>
+                <Tip label={file.staged ? "取消暂存" : "暂存"}>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    className="size-6"
+                    disabled={acting}
+                    onClick={() => void applyOp(client().request("workspace.gitStage", { cwd, paths: [file.path], all: false, unstage: file.staged }))}
+                  >
+                    {file.staged ? <MinusIcon className="size-3.5" /> : <PlusIcon className="size-3.5" />}
+                  </Button>
+                </Tip>
+                <Tip label="放弃更改">
+                  <Button size="icon-xs" variant="ghost-muted" className="size-6" disabled={acting} onClick={() => setDiscardConfirm({ path: file.path })}>
+                    <Undo2Icon className="size-3.5" />
+                  </Button>
+                </Tip>
+              </>
+            ) : null}
+            {canMention ? (
+              <Tip label={t("changes.mentionFile")}>
+                <Button size="icon-xs" variant="ghost-muted" className="size-6" onClick={() => mentionComposerPath(threadId, relativePathForCwd(repo?.root, cwd, file.path))}>
+                  <AtSignIcon className="size-3.5" />
+                </Button>
+              </Tip>
+            ) : null}
+            <Tip label={t("open.copyFilePath")}>
+              <Button size="icon-xs" variant="ghost-muted" className="size-6" onClick={() => void copyText(file.path).then((ok) => ok && toast.success(t("common.copied")))}>
+                <CopyIcon className="size-3.5" />
+              </Button>
+            </Tip>
+            <OpenFileButton cwd={openCwd} path={file.path} />
+          </div>
+        </div>
+        {isOpen ? <Expanded>{renderDiffBody(key, file, commitSha)}</Expanded> : null}
+      </div>
+    );
   };
 
   return (
     <>
-      <DrawerHeader>
-        <FileDiffIcon className="size-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 truncate text-sm font-medium">{t("changes.title")}</span>
-        {repo?.branch ? (
-          <span className="inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground @max-[16rem]:hidden" title={repo.root ?? undefined}>
-            <GitBranchIcon className="size-3 shrink-0" />
-            <span className="truncate font-mono">{repo.branch}</span>
-          </span>
-        ) : null}
-        <div className="ms-auto flex shrink-0 items-center gap-0.5">
-          {activeKeys.length > 1 ? (
-            <Tip label={allExpanded ? t("changes.collapseAll") : t("changes.expandAll")}>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label={allExpanded ? t("changes.collapseAll") : t("changes.expandAll")}
-                onClick={toggleAll}
-              >
-                {allExpanded ? <ChevronsDownUpIcon /> : <ChevronsUpDownIcon />}
+      {!embedded ? (
+        <DrawerHeader>
+          <FileDiffIcon className="size-4 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 truncate text-sm font-medium">{t("changes.title")}</span>
+          <div className="ms-auto flex shrink-0 items-center gap-0.5">
+            <Tip label={t("common.close")}>
+              <Button size="icon-sm" variant="ghost" aria-label={t("common.close")} onClick={actions.closeDrawer}>
+                <XIcon />
               </Button>
             </Tip>
+          </div>
+        </DrawerHeader>
+      ) : null}
+
+      {repo ? (
+        <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1.5">
+          <Button size="xs" variant="outline" className="h-6 max-w-36 gap-1 font-mono text-[11px]" onClick={() => void loadBranches()}>
+            <GitBranchIcon className="size-3 shrink-0" />
+            <span className="truncate">{repo.branch ?? "HEAD"}</span>
+          </Button>
+          {(repo.ahead > 0 || repo.behind > 0) ? (
+            <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+              {repo.ahead > 0 ? <span className="inline-flex items-center"><ArrowUpIcon className="size-2.5" />{repo.ahead}</span> : null}
+              {repo.behind > 0 ? <span className="inline-flex items-center"><ArrowDownIcon className="size-2.5" />{repo.behind}</span> : null}
+            </span>
           ) : null}
-          <Tip label={t("changes.refresh")}>
-            <Button size="icon-sm" variant="ghost" aria-label={t("changes.refresh")} disabled={!cwd || refreshing} onClick={refresh}>
-              {refreshing ? <Spinner className="size-3.5" /> : <RefreshCwIcon />}
-            </Button>
-          </Tip>
-          <Tip label={t("common.close")}>
-            <Button size="icon-sm" variant="ghost" aria-label={t("common.close")} onClick={actions.closeDrawer}>
-              <XIcon />
-            </Button>
-          </Tip>
+          <div className="ms-auto flex items-center gap-0.5">
+            <Tip label="Pull">
+              <Button size="icon-xs" variant="ghost" disabled={acting || !cwd} onClick={() => cwd && void applyOp(client().request("workspace.gitPull", { cwd }))}>
+                <ArrowDownIcon className="size-3.5" />
+              </Button>
+            </Tip>
+            <Tip label="Push">
+              <Button size="icon-xs" variant="ghost" disabled={acting || !cwd} onClick={() => cwd && void applyOp(client().request("workspace.gitPush", { cwd }))}>
+                <ArrowUpIcon className="size-3.5" />
+              </Button>
+            </Tip>
+            <Menu>
+              <MenuTrigger render={<Button size="icon-xs" variant="ghost" aria-label="更多 Git 操作" />}>
+                <MoreHorizontalIcon className="size-3.5" />
+              </MenuTrigger>
+              <MenuPopup align="end" className="w-48">
+                <MenuItem disabled={acting} onClick={() => cwd && void applyOp(client().request("workspace.gitPullAndPush", { cwd }))}>
+                  <ArrowUpDownIcon />
+                  Pull 并 push
+                </MenuItem>
+                <MenuItem onClick={() => setRenameDialog({ open: true, value: repo.branch ?? "" })}>
+                  <PencilIcon />
+                  重命名当前分支
+                </MenuItem>
+                <MenuItem onClick={() => void loadStashes()}>
+                  <ArchiveIcon />
+                  Stash 管理
+                </MenuItem>
+                {repo.baseRef ? (
+                  <MenuItem disabled={acting} onClick={() => cwd && void applyOp(client().request("workspace.gitMerge", { cwd, target: repo.baseRef! }))}>
+                    <GitMergeIcon />
+                    从 {repo.baseRef} 更新
+                  </MenuItem>
+                ) : null}
+                <MenuSeparator />
+                <MenuItem onClick={() => setDiffStyle((s) => (s === "unified" ? "split" : "unified"))}>
+                  {diffStyle === "unified" ? <Columns2Icon /> : <Rows2Icon />}
+                  {diffStyle === "unified" ? "切换到 Split 视图" : "切换到 Unified 视图"}
+                </MenuItem>
+                <MenuItem onClick={() => setHideWhitespace((v) => !v)}>
+                  <CheckIcon className={cn(!hideWhitespace && "opacity-0")} />
+                  忽略空白字符
+                </MenuItem>
+                <MenuItem onClick={() => setWrapLines((v) => !v)}>
+                  <WrapTextIcon />
+                  {wrapLines ? "关闭自动换行" : "开启自动换行"}
+                </MenuItem>
+                {files.length > 0 && mode === "uncommitted" ? (
+                  <>
+                    <MenuSeparator />
+                    <MenuItem className="text-destructive-foreground" onClick={() => setDiscardConfirm({ all: true })}>
+                      <Trash2Icon />
+                      放弃全部更改
+                    </MenuItem>
+                  </>
+                ) : null}
+              </MenuPopup>
+            </Menu>
+            {activeKeys.length > 1 && view === "changes" ? (
+              <Tip label={allExpanded ? t("changes.collapseAll") : t("changes.expandAll")}>
+                <Button size="icon-xs" variant="ghost" onClick={toggleAll}>
+                  {allExpanded ? <ChevronsDownUpIcon className="size-3.5" /> : <ChevronsUpDownIcon className="size-3.5" />}
+                </Button>
+              </Tip>
+            ) : null}
+            <Tip label={t("changes.refresh")}>
+              <Button size="icon-xs" variant="ghost" disabled={!cwd || refreshing} onClick={refresh}>
+                {refreshing ? <Spinner className="size-3.5" /> : <RefreshCwIcon className="size-3.5" />}
+              </Button>
+            </Tip>
+          </div>
         </div>
-      </DrawerHeader>
+      ) : null}
+
+      {repo ? (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b px-2 py-1 text-[11px]">
+          <div className="flex items-center gap-0.5">
+            {(["uncommitted", "all", "committed"] as GitDiffMode[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => {
+                  setView("changes");
+                  setMode(m);
+                }}
+                className={cn(
+                  "rounded px-1.5 py-0.5 transition-colors",
+                  view === "changes" && mode === m ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {m === "uncommitted" ? "未提交" : m === "all" ? "全部" : "已提交"}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setView((v) => (v === "commits" ? "changes" : "commits"))}
+            className={cn(
+              "inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors",
+              view === "commits" ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <HistoryIcon className="size-3" />
+            提交{repo.aheadOfBase > 0 ? ` (${repo.aheadOfBase})` : ""}
+          </button>
+        </div>
+      ) : null}
+
       <ThreadCwdContext value={openCwd}>
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
           {!cwd ? (
@@ -361,30 +788,63 @@ export function ChangesPanel({ threadId }: { threadId: string }) {
             <div className="flex justify-center py-10">
               <Spinner className="text-muted-foreground" />
             </div>
+          ) : view === "commits" ? (
+            selectedCommit ? (
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => setSelectedCommit(null)}
+                  className="mb-1 inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  ← 返回提交列表
+                </button>
+                <div className="px-2 pb-1 text-xs font-medium">{selectedCommit.subject}</div>
+                {selectedCommit.files.map((f) => renderFileRow(f, `c:${selectedCommit.sha}:${f.path}`, selectedCommit.sha))}
+              </div>
+            ) : commits.length === 0 ? (
+              <p className="py-8 text-center text-xs text-muted-foreground">暂无领先于基准分支的提交</p>
+            ) : (
+              <div className="space-y-0.5">
+                {commits.map((c) => (
+                  <button
+                    key={c.sha}
+                    type="button"
+                    onClick={() => void openCommit(c)}
+                    className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent/60"
+                  >
+                    <GitCommitHorizontalIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-medium text-foreground">{c.subject}</div>
+                      <div className="mt-0.5 flex items-center gap-2 text-[11px] text-muted-foreground">
+                        <span className="font-mono">{c.shortSha}</span>
+                        <span className="truncate">{c.author}</span>
+                        <span className="ms-auto shrink-0">{relativeTime(c.ts, t, now)}</span>
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )
           ) : (
             <>
               {files.length > 0 ? (
-                <div className="mb-1 px-2 pt-1 pb-1.5 text-xs text-muted-foreground">{t("changes.workingTree", { n: files.length })}</div>
-              ) : null}
-              {files.map((file) => (
-                <div key={file.path}>
-                  <FileRow
-                    path={file.path}
-                    status={file.status}
-                    additions={file.additions}
-                    deletions={file.deletions}
-                    open={!!open[`g:${file.path}`]}
-                    onToggle={() => toggleGit(file)}
-                    openCwd={openCwd}
-                    onMention={canMention ? () => mentionComposerPath(threadId, relativePathForCwd(repo?.root, cwd, file.path)) : undefined}
-                  />
-                  {open[`g:${file.path}`] ? (
-                    <Expanded>
-                      <GitDiffView state={diffs[file.path]} path={file.path} />
-                    </Expanded>
+                <div className="mb-1 flex items-center justify-between px-2 pt-1 pb-1.5 text-xs text-muted-foreground">
+                  <span>{t("changes.workingTree", { n: files.length })}</span>
+                  {mode === "uncommitted" && cwd ? (
+                    <div className="flex gap-1">
+                      <button type="button" className="hover:text-foreground" onClick={() => void applyOp(client().request("workspace.gitStage", { cwd, paths: null, all: true, unstage: false }))}>
+                        全部暂存
+                      </button>
+                      {(repo?.stagedCount ?? 0) > 0 ? (
+                        <button type="button" className="hover:text-foreground" onClick={() => void applyOp(client().request("workspace.gitStage", { cwd, paths: null, all: true, unstage: true }))}>
+                          全部取消
+                        </button>
+                      ) : null}
+                    </div>
                   ) : null}
                 </div>
-              ))}
+              ) : null}
+              {files.map((file) => renderFileRow(file, `g:${file.path}`))}
               {showEdited ? (
                 <>
                   <div className="mb-1 px-2 pt-1 pb-1.5 text-xs text-muted-foreground">
@@ -392,15 +852,16 @@ export function ChangesPanel({ threadId }: { threadId: string }) {
                   </div>
                   {edited.map((file) => (
                     <div key={file.path}>
-                      <FileRow
-                        path={file.path}
-                        additions={file.additions}
-                        deletions={file.deletions}
-                        open={!!open[`e:${file.path}`]}
-                        onToggle={() => setOpen((current) => ({ ...current, [`e:${file.path}`]: !current[`e:${file.path}`] }))}
-                        openCwd={cwd}
-                        onMention={canMention ? () => mentionComposerPath(threadId, file.path) : undefined}
-                      />
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setOpen((cur) => ({ ...cur, [`e:${file.path}`]: !cur[`e:${file.path}`] }))}
+                        className="flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-xs hover:bg-accent/60"
+                      >
+                        <ChevronRightIcon className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open[`e:${file.path}`] && "rotate-90")} />
+                        <span className="min-w-0 flex-1 truncate font-mono">{file.path}</span>
+                        <Counts additions={file.additions} deletions={file.deletions} />
+                      </div>
                       {open[`e:${file.path}`] ? (
                         <Expanded>
                           {file.blocks.map((block, index) => (
@@ -421,6 +882,214 @@ export function ChangesPanel({ threadId }: { threadId: string }) {
           )}
         </div>
       </ThreadCwdContext>
+
+      {reviewComments.length > 0 ? (
+        <div className="flex shrink-0 items-center justify-between border-t bg-accent/40 px-3 py-1.5 text-xs">
+          <span>待发送 Review 评论：{reviewComments.length}</span>
+          <Button size="xs" onClick={sendReviewFeedback}>
+            <SendIcon className="size-3" />
+            发送反馈
+          </Button>
+        </div>
+      ) : null}
+
+      {repo && view === "changes" && mode === "uncommitted" && repo.dirty && cwd ? (
+        <div className="shrink-0 space-y-1.5 border-t p-2">
+          <textarea
+            rows={2}
+            value={commitMsg}
+            placeholder="输入 Commit 信息..."
+            onChange={(e) => setCommitMsg(e.target.value)}
+            className="w-full resize-none rounded-md border bg-background px-2.5 py-1.5 text-xs outline-none focus:border-ring"
+          />
+          <div className="flex items-center justify-end gap-1.5">
+            <Button
+              size="xs"
+              disabled={acting || !commitMsg.trim()}
+              onClick={() => {
+                const msg = commitMsg.trim();
+                setCommitMsg("");
+                void applyOp(client().request("workspace.gitCommit", { cwd, message: msg, stageAll: (repo.stagedCount ?? 0) === 0, amend: false }));
+              }}
+            >
+              {acting ? <Spinner className="size-3" /> : null}
+              Commit
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      <Dialog open={branchDialog.open} onOpenChange={(o) => !o && setBranchDialog({ open: false, target: "", dirtyPrompt: false })}>
+        <DialogPopup>
+          {branchDialog.dirtyPrompt ? (
+            <>
+              <DialogTitle>未提交的变更</DialogTitle>
+              <DialogDescription>切换到“{branchDialog.target}”前需要先 Stash 当前更改吗？</DialogDescription>
+              <div className="mt-4 flex justify-end gap-2">
+                <Button size="sm" variant="outline" onClick={() => setBranchDialog({ open: false, target: "", dirtyPrompt: false })}>
+                  取消
+                </Button>
+                <Button size="sm" disabled={acting} onClick={() => void attemptSwitchBranch(branchDialog.target, true)}>
+                  Stash 并切换
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <DialogTitle>切换分支</DialogTitle>
+              <div className="mt-2 max-h-64 space-y-0.5 overflow-y-auto">
+                {branches.map((b) => (
+                  <button
+                    key={b}
+                    type="button"
+                    onClick={() => (b === repo?.branch ? setBranchDialog({ open: false, target: "", dirtyPrompt: false }) : void attemptSwitchBranch(b))}
+                    className="flex h-8 w-full items-center justify-between rounded-md px-2 text-left font-mono text-xs hover:bg-accent"
+                  >
+                    <span className="truncate">{b}</span>
+                    {b === repo?.branch ? <CheckIcon className="size-3.5 text-primary" /> : null}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </DialogPopup>
+      </Dialog>
+
+      <Dialog open={renameDialog.open} onOpenChange={(o) => !o && setRenameDialog({ open: false, value: "" })}>
+        <DialogPopup>
+          <DialogTitle>重命名当前分支</DialogTitle>
+          <input
+            autoFocus
+            value={renameDialog.value}
+            onChange={(e) => setRenameDialog((cur) => ({ ...cur, value: e.target.value }))}
+            className="mt-3 h-8 w-full rounded-md border bg-background px-2.5 font-mono text-xs outline-none focus:border-ring"
+          />
+          <div className="mt-4 flex justify-end gap-2">
+            <Button size="sm" variant="outline" onClick={() => setRenameDialog({ open: false, value: "" })}>
+              取消
+            </Button>
+            <Button
+              size="sm"
+              disabled={acting || !renameDialog.value.trim() || !cwd}
+              onClick={() => {
+                const branch = renameDialog.value.trim();
+                setRenameDialog({ open: false, value: "" });
+                if (cwd) void applyOp(client().request("workspace.gitRenameBranch", { cwd, branch }));
+              }}
+            >
+              确定
+            </Button>
+          </div>
+        </DialogPopup>
+      </Dialog>
+
+      <Dialog open={stashOpen} onOpenChange={setStashOpen}>
+        <DialogPopup>
+          <DialogTitle>Stash 管理</DialogTitle>
+          <div className="mt-2 flex gap-1.5">
+            <input
+              value={stashMsg}
+              placeholder="Stash 说明（可选）"
+              onChange={(e) => setStashMsg(e.target.value)}
+              className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-xs outline-none focus:border-ring"
+            />
+            <Button
+              size="xs"
+              disabled={acting || !repo?.dirty || !cwd}
+              onClick={() => {
+                const message = stashMsg.trim() || null;
+                setStashMsg("");
+                if (cwd) void applyOp(client().request("workspace.gitStashSave", { cwd, message, includeUntracked: true })).then(() => setStashOpen(false));
+              }}
+            >
+              保存
+            </Button>
+          </div>
+          <div className="mt-3 max-h-56 space-y-1 overflow-y-auto">
+            {stashes.length === 0 ? (
+              <p className="py-4 text-center text-xs text-muted-foreground">暂无 Stash</p>
+            ) : (
+              stashes.map((s) => (
+                <div key={s.index} className="flex items-center justify-between gap-2 rounded border px-2 py-1.5 text-xs">
+                  <span className="min-w-0 truncate">{s.message}</span>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={acting || !cwd}
+                    onClick={() => {
+                      if (cwd) void applyOp(client().request("workspace.gitStashPop", { cwd, index: s.index })).then(() => setStashOpen(false));
+                    }}
+                  >
+                    恢复
+                  </Button>
+                </div>
+              ))
+            )}
+          </div>
+        </DialogPopup>
+      </Dialog>
+
+      <Dialog open={!!discardConfirm} onOpenChange={(o) => !o && setDiscardConfirm(null)}>
+        <DialogPopup>
+          <DialogTitle>放弃更改？</DialogTitle>
+          <DialogDescription>
+            {discardConfirm?.all ? "工作区的所有未提交更改和未跟踪文件将被永久删除。" : `对“${discardConfirm?.path}”的更改将被永久放弃。`}
+          </DialogDescription>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button size="sm" variant="outline" onClick={() => setDiscardConfirm(null)}>
+              取消
+            </Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              onClick={() => {
+                const req = discardConfirm;
+                setDiscardConfirm(null);
+                if (cwd && req) void applyOp(client().request("workspace.gitDiscard", { cwd, path: req.path ?? null, all: !!req.all }));
+              }}
+            >
+              放弃
+            </Button>
+          </div>
+        </DialogPopup>
+      </Dialog>
+
+      <Dialog open={!!commentDraft} onOpenChange={(o) => !o && setCommentDraft(null)}>
+        <DialogPopup>
+          <DialogTitle>添加 Review 评论</DialogTitle>
+          <DialogDescription>
+            {commentDraft?.path}:{commentDraft?.line}
+          </DialogDescription>
+          <textarea
+            autoFocus
+            rows={3}
+            value={commentDraft?.text ?? ""}
+            placeholder="输入评论内容..."
+            onChange={(e) => setCommentDraft((cur) => (cur ? { ...cur, text: e.target.value } : null))}
+            className="mt-2 w-full rounded-md border bg-background p-2 text-xs outline-none focus:border-ring"
+          />
+          <div className="mt-3 flex justify-end gap-2">
+            <Button size="sm" variant="outline" onClick={() => setCommentDraft(null)}>
+              取消
+            </Button>
+            <Button
+              size="sm"
+              disabled={!commentDraft?.text.trim()}
+              onClick={() => {
+                if (commentDraft && commentDraft.text.trim()) {
+                  setReviewComments((cur) => [
+                    ...cur,
+                    { id: `${Date.now()}-${Math.random()}`, path: commentDraft.path, line: commentDraft.line, text: commentDraft.text.trim() },
+                  ]);
+                }
+                setCommentDraft(null);
+              }}
+            >
+              保存
+            </Button>
+          </div>
+        </DialogPopup>
+      </Dialog>
     </>
   );
 }

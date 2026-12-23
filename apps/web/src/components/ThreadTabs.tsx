@@ -1,4 +1,4 @@
-import { LoaderCircleIcon, PlusIcon, XIcon } from "lucide-react";
+import { LoaderCircleIcon, PlusIcon, SquarePenIcon, SquareTerminalIcon, XIcon } from "lucide-react";
 import { useEffect } from "react";
 import { useT } from "~/i18n";
 import { cn } from "~/lib/utils";
@@ -6,7 +6,7 @@ import { closeTabInGroups, rememberGroupActiveTab, usePrefs } from "~/state/pref
 import { actions, useStore } from "~/state/store";
 import { clearPendingArchive, findGroupRoot, getGroupActiveTab, getGroupTabs, markPendingArchive } from "~/state/tabGroups";
 import { AgentIcon } from "./AgentIcon";
-import { Tip } from "./ui/overlay";
+import { Menu, MenuItem, MenuPopup, MenuTrigger, Tip } from "./ui/overlay";
 
 /**
  * Paseo-style top tab bar scoped strictly to the active sidebar item.
@@ -17,17 +17,20 @@ import { Tip } from "./ui/overlay";
 export function ThreadTabs({
   activeId,
   tabRoot = null,
+  activeTerminalId = null,
   projectPath,
   quickChat = false,
 }: {
   activeId: string | null;
   tabRoot?: string | null;
+  activeTerminalId?: string | null;
   projectPath: string | null;
   quickChat?: boolean;
 }) {
   const t = useT();
   const tabGroups = usePrefs((s) => s.tabGroups);
   const threads = useStore((s) => s.threads);
+  const terminalTabsMap = useStore((s) => s.terminalTabs);
 
   const rootId = activeId ? findGroupRoot(tabGroups, activeId) : tabRoot ? findGroupRoot(tabGroups, tabRoot) : null;
 
@@ -37,10 +40,12 @@ export function ThreadTabs({
 
   if (!rootId) return null;
 
-  const isDraftActive = activeId === null && tabRoot !== null;
+  const isDraftActive = activeId === null && tabRoot !== null && !activeTerminalId;
   const rawTabs = getGroupTabs(tabGroups, rootId);
-  const shown = rawTabs.filter((id) => threads[id] || id === activeId || id === rootId);
-  const canCloseRealTab = shown.length > 1;
+  const shown = rawTabs.filter((id) => threads[id] || id === activeId);
+  const termTabs = terminalTabsMap[rootId] ?? [];
+  const canCloseRealTab = shown.length > 1 || termTabs.length > 0;
+  const activeCwd = projectPath || threads[rootId]?.cwd || null;
 
   const closeRealTab = (id: string) => {
     if (!canCloseRealTab) {
@@ -129,6 +134,44 @@ export function ThreadTabs({
             </div>
           );
         })}
+        {termTabs.map((tab) => {
+          const active = tab.id === activeTerminalId;
+          return (
+            <div
+              key={tab.id}
+              role="tab"
+              aria-selected={active}
+              className={cn(
+                "group/tab relative flex h-7 max-w-44 min-w-0 shrink-0 items-center overflow-hidden rounded-(--control-radius) px-2 text-sm",
+                active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+              )}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  if (!active) actions.navigate({ view: "terminal", tabRoot: rootId, terminalId: tab.id, cwd: tab.cwd });
+                }}
+                title={tab.title}
+                className="flex min-w-0 cursor-pointer items-center gap-1.5 outline-none group-hover/tab:[mask-image:linear-gradient(to_right,black_calc(100%-2.25rem),transparent_calc(100%-1rem))]"
+              >
+                <SquareTerminalIcon className="size-3.5 shrink-0" />
+                <span className="min-w-0 truncate">{tab.title}</span>
+              </button>
+              <button
+                type="button"
+                aria-label="关闭终端"
+                title="关闭终端"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  actions.closeTerminalTab(rootId, tab.id);
+                }}
+                className="pointer-events-none absolute inset-y-0 end-1 my-auto inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity group-hover/tab:pointer-events-auto group-hover/tab:opacity-100 hover:bg-foreground/10 hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100"
+              >
+                <XIcon className="size-3" />
+              </button>
+            </div>
+          );
+        })}
         {isDraftActive ? (
           <div
             role="tab"
@@ -149,17 +192,37 @@ export function ThreadTabs({
           </div>
         ) : null}
       </div>
-      <Tip label={t("tabs.newThread")}>
-        <button
-          type="button"
-          aria-label={t("tabs.newThread")}
-          data-new-thread-tab
-          onClick={openNewTab}
-          className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-(--control-radius) text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <PlusIcon className="size-4" />
-        </button>
-      </Tip>
+      <Menu>
+        <Tip label={t("tabs.newThread")}>
+          <MenuTrigger
+            render={
+              <button
+                type="button"
+                aria-label={t("tabs.newThread")}
+                data-new-thread-tab
+                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-(--control-radius) text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              />
+            }
+          >
+            <PlusIcon className="size-4" />
+          </MenuTrigger>
+        </Tip>
+        <MenuPopup align="start" className="w-40">
+          <MenuItem onClick={openNewTab}>
+            <SquarePenIcon />
+            智能体
+          </MenuItem>
+          <MenuItem
+            onClick={() => {
+              if (activeCwd) actions.openNewTerminalTab(rootId, activeCwd);
+              else actions.openTerminalDrawer();
+            }}
+          >
+            <SquareTerminalIcon />
+            终端
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
     </div>
   );
 }

@@ -33,6 +33,7 @@ import { getDesktopChrome, isLocalDesktopShell, subscribeDesktopChrome } from "~
 import { normalizePathKey } from "~/lib/format";
 import { syncPush } from "~/lib/push";
 import { insertBlock } from "~/lib/quote";
+import { emitTerminalExit, emitTerminalOutput } from "./terminalBus";
 import { randomId } from "~/lib/utils";
 import {
   type NotificationKind,
@@ -111,10 +112,57 @@ export const nextAttachmentId = () => ++attachmentSeq;
 
 let sideQuestionSeq = 0;
 
+export interface TerminalTab {
+  id: string;
+  title: string;
+  cwd: string;
+  shell?: string;
+  initialCommand?: string;
+  persistent?: boolean;
+  backend?: string;
+}
+
+const TERMINAL_TABS_KEY = "lunee:terminal-tabs";
+
+function loadTerminalTabs(): Record<string, TerminalTab[]> {
+  try {
+    const raw = localStorage.getItem(TERMINAL_TABS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, TerminalTab[]> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!Array.isArray(v)) continue;
+      const valid = v.filter(
+        (item): item is TerminalTab =>
+          !!item &&
+          typeof item === "object" &&
+          typeof (item as TerminalTab).id === "string" &&
+          !(item as TerminalTab).id.startsWith("pending-") &&
+          typeof (item as TerminalTab).title === "string" &&
+          typeof (item as TerminalTab).cwd === "string",
+      );
+      if (valid.length > 0) out[k] = valid;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveTerminalTabs(map: Record<string, TerminalTab[]>) {
+  try {
+    localStorage.setItem(TERMINAL_TABS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export type Route =
   | { view: "empty" }
   | { view: "thread"; threadId: string }
   | { view: "new"; projectPath: string | null; agentId: string | null; tabRoot?: string | null }
+  | { view: "terminal"; tabRoot: string; terminalId: string; cwd: string }
   | { view: "settings"; section: SettingsSection };
 
 export type SettingsSection = "general" | "threads" | "appearance" | "notifications" | "keyboard" | "agents" | "voice" | "remote" | "storage" | "about";
@@ -124,6 +172,9 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = ["general", "thread
 export type RightDrawer =
   | { kind: "raw" }
   | { kind: "changes" }
+  | { kind: "files" }
+  | { kind: "pr" }
+  | { kind: "terminal" }
   | { kind: "children"; parentId: string }
   | { kind: "child"; threadId: string; fromParentId?: string }
   | { kind: "preview"; cwd: string; path: string; line?: number }
@@ -171,6 +222,7 @@ interface State {
   remote: RemoteStatus | null;
   storage: StorageStatus | null;
   route: Route;
+  terminalTabs: Record<string, TerminalTab[]>;
   filters: Filters;
   projectExpanded: Record<string, boolean>;
   rightDrawer: RightDrawer | null;
@@ -224,6 +276,7 @@ function routeToUrl(route: Route) {
   for (const key of ["project", "agent", "tabRoot"]) keep.delete(key);
   let path = "/";
   if (route.view === "thread") path = `/t/${encodeURIComponent(route.threadId)}`;
+  if (route.view === "terminal") path = `/t/${encodeURIComponent(route.tabRoot)}`;
   if (route.view === "settings") path = `/settings/${route.section}`;
   if (route.view === "new") {
     path = "/new";
@@ -391,6 +444,7 @@ export const useStore = create<State>(() => ({
   remote: null,
   storage: null,
   route: getDesktopChrome().embeddedCore ? routeFromLocation() : launchRoute(),
+  terminalTabs: loadTerminalTabs(),
   filters: sanitizeFilters(getPrefs().filters),
   projectExpanded: getPrefs().projectExpanded ?? {},
   rightDrawer: initialDrawer(new URLSearchParams(location.search).get("panel")),
@@ -671,6 +725,12 @@ function handleEvent(event: ServerEvent) {
         updateInstalling: !event.data.done,
       });
       if (event.data.error) toast.error(event.data.error);
+      break;
+    case "terminal.output":
+      emitTerminalOutput(event.data.id, event.data.data);
+      break;
+    case "terminal.exit":
+      emitTerminalExit(event.data.id, event.data.code);
       break;
     case "index.progress":
       break;
@@ -1523,6 +1583,86 @@ export const actions = {
 
   openChangesDrawer() {
     set({ rightDrawer: { kind: "changes" } });
+  },
+
+  openFilesDrawer() {
+    set({ rightDrawer: { kind: "files" } });
+  },
+
+  openPrDrawer() {
+    set({ rightDrawer: { kind: "pr" } });
+  },
+
+  openTerminalDrawer() {
+    set({ rightDrawer: { kind: "terminal" } });
+  },
+
+  openNewTerminalTab(tabRoot: string, cwd: string, shell?: string, initialCommand?: string) {
+    const existing = get().terminalTabs[tabRoot] ?? [];
+    const num = existing.length + 1;
+    const id = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const tab: TerminalTab = {
+      id,
+      title: `终端 ${num}`,
+      cwd,
+      ...(shell ? { shell } : {}),
+      ...(initialCommand ? { initialCommand } : {}),
+    };
+    const next = { ...get().terminalTabs, [tabRoot]: [...existing, tab] };
+    saveTerminalTabs(next);
+    set({ terminalTabs: next });
+    actions.navigate({ view: "terminal", tabRoot, terminalId: id, cwd });
+  },
+
+  resolveTerminalTab(tabRoot: string, tempId: string, real: { id: string; shell: string; backend: string; persistent: boolean }) {
+    const list = get().terminalTabs[tabRoot] ?? [];
+    const updated = list.map((t) =>
+      t.id === tempId ? { id: real.id, title: t.title, cwd: t.cwd, shell: real.shell, backend: real.backend, persistent: real.persistent } : t,
+    );
+    const next = { ...get().terminalTabs, [tabRoot]: updated };
+    saveTerminalTabs(next);
+    const cur = get().route;
+    if (cur.view === "terminal" && cur.tabRoot === tabRoot && cur.terminalId === tempId) {
+      set({ terminalTabs: next, route: { ...cur, terminalId: real.id } });
+    } else {
+      set({ terminalTabs: next });
+    }
+  },
+
+  closeTerminalTab(tabRoot: string, terminalId: string) {
+    const list = get().terminalTabs[tabRoot] ?? [];
+    const remaining = list.filter((t) => t.id !== terminalId);
+    const next = { ...get().terminalTabs };
+    if (remaining.length > 0) next[tabRoot] = remaining;
+    else delete next[tabRoot];
+    saveTerminalTabs(next);
+    set({ terminalTabs: next });
+    if (!terminalId.startsWith("pending-")) {
+      void client().request("terminal.close", { id: terminalId, kill: true }).catch(() => undefined);
+    }
+    const cur = get().route;
+    if (cur.view === "terminal" && cur.tabRoot === tabRoot && cur.terminalId === terminalId) {
+      const nextTerm = remaining.at(-1);
+      if (nextTerm) {
+        actions.navigate({ view: "terminal", tabRoot, terminalId: nextTerm.id, cwd: nextTerm.cwd }, true);
+      } else if (get().threads[tabRoot]) {
+        actions.navigate({ view: "thread", threadId: tabRoot }, true);
+      } else {
+        actions.navigate({ view: "new", projectPath: tabRoot, agentId: null }, true);
+      }
+    }
+  },
+
+  renameTerminalTab(tabRoot: string, terminalId: string, title: string) {
+    const clean = title.trim();
+    if (!clean) return;
+    const list = get().terminalTabs[tabRoot];
+    if (!list) return;
+    const cur = list.find((t) => t.id === terminalId);
+    if (!cur || cur.title === clean) return;
+    const next = { ...get().terminalTabs, [tabRoot]: list.map((t) => (t.id === terminalId ? { ...t, title: clean } : t)) };
+    saveTerminalTabs(next);
+    set({ terminalTabs: next });
   },
 
   toggleChangesDrawer() {

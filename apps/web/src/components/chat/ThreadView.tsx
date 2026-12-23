@@ -11,6 +11,7 @@ import {
   GitForkIcon,
   LockIcon,
   MoreHorizontalIcon,
+  PanelRightIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -408,6 +409,20 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
         {summary.archived ? <Badge variant="secondary">{t("sidebar.archived")}</Badge> : null}
         <SubSessionsPill summary={summary} />
         <ChangesPill threadId={threadId} cwd={cwd} />
+        <Tip label="右侧面板（文件 / Git / PR / 终端）">
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="右侧面板"
+            onClick={() => {
+              const cur = useStore.getState().rightDrawer;
+              if (cur && ["changes", "files", "pr", "terminal", "preview"].includes(cur.kind)) actions.closeDrawer();
+              else actions.openFilesDrawer();
+            }}
+          >
+            <PanelRightIcon />
+          </Button>
+        </Tip>
         {local && cwd ? <OpenMenu cwd={cwd} /> : null}
         <Menu>
           <MenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label={t("thread.more")} />}>

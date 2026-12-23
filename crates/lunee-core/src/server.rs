@@ -73,6 +73,7 @@ struct HttpState {
     stopping: watch::Receiver<bool>,
     starts: rpc::StartReceipts,
     pdf_streams: Arc<Semaphore>,
+    terminals: Arc<crate::terminal::TerminalManager>,
     /// The app as served on the LAN listener while serving. It holds this state, so it is
     /// taken out at shutdown to break the cycle.
     lan_router: Mutex<Option<Router>>,
@@ -104,6 +105,7 @@ impl Server {
             stopping,
             starts: rpc::StartReceipts::default(),
             pdf_streams: Arc::new(Semaphore::new(MAX_CONCURRENT_PDF_STREAMS)),
+            terminals: Arc::new(crate::terminal::TerminalManager::default()),
             lan_router: Mutex::new(None),
         });
         Ok(Self {

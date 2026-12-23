@@ -1,4 +1,4 @@
-import { CodeIcon, CopyIcon, DownloadIcon, EyeIcon, FileIcon, FolderOpenIcon, MoreHorizontalIcon, RefreshCwIcon, XIcon } from "lucide-react";
+import { CodeIcon, CopyIcon, DownloadIcon, EyeIcon, FileIcon, FolderOpenIcon, MoreHorizontalIcon, PencilIcon, RefreshCwIcon, SaveIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { client, fetchWorkspacePdf } from "~/api/client";
 import type { WorkspaceFileResult } from "~/api/types";
@@ -232,20 +232,35 @@ function SourceView({ text, language, line }: { text: string; language: string |
   );
 }
 
-/** Read-only preview of one workspace file: source with line numbers, rendered Markdown or an image. */
-export function PreviewPanel({ cwd, path, line }: { cwd: string; path: string; line?: number }) {
+/** Preview and edit one workspace file: source with line numbers, editable source with conflict check, rendered Markdown/SVG/HTML, PDF, or image. */
+export function PreviewPanel({ cwd, path, line, embedded }: { cwd: string; path: string; line?: number; embedded?: boolean }) {
   const t = useT();
   const local = useIsLocalDesktop();
   const [state, setState] = useState<LoadState>({ loading: true });
   const [attempt, setAttempt] = useState(0);
-  const [mode, setMode] = useState<"preview" | "source">("preview");
+  const [mode, setMode] = useState<"preview" | "source" | "edit">("preview");
+  const [draft, setDraft] = useState("");
+  const [savedText, setSavedText] = useState("");
+  const [modifiedMs, setModifiedMs] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const [cursor, setCursor] = useState({ line: 1, col: 1 });
 
   useEffect(() => {
     let cancelled = false;
     setState({ loading: true });
+    setConflict(false);
     client()
       .request("workspace.readFile", { cwd, path })
-      .then((result) => !cancelled && setState({ loading: false, result, error: null }))
+      .then((result) => {
+        if (cancelled) return;
+        setState({ loading: false, result, error: null });
+        setModifiedMs(result.modifiedMs ?? null);
+        if (result.content.kind === "text") {
+          setDraft(result.content.text);
+          setSavedText(result.content.text);
+        }
+      })
       .catch((error: unknown) => !cancelled && setState({ loading: false, result: null, error: errorMessage(error) }));
     return () => {
       cancelled = true;
@@ -255,6 +270,45 @@ export function PreviewPanel({ cwd, path, line }: { cwd: string; path: string; l
   const result = state.loading ? null : state.result;
   const content = result?.content;
   const folder = content?.kind === "directory";
+  const canEdit = content?.kind === "text" && !content.truncated;
+  const dirty = canEdit && draft !== savedText;
+
+  const saveFile = async (force = false) => {
+    if (!canEdit || saving) return;
+    setSaving(true);
+    setConflict(false);
+    try {
+      const res = await client().request("workspace.writeFile", {
+        cwd,
+        path,
+        content: draft,
+        expectedModifiedMs: force ? null : modifiedMs,
+      });
+      if (res.conflict) {
+        setConflict(true);
+        toast.error("磁盘上的文件已更改，请选择覆盖或重新加载");
+        return;
+      }
+      setSavedText(draft);
+      setModifiedMs(res.modifiedMs ?? null);
+      setState({
+        loading: false,
+        error: null,
+        result: {
+          ...result!,
+          sizeBytes: res.sizeBytes,
+          modifiedMs: res.modifiedMs ?? null,
+          content: { ...content, text: draft },
+        },
+      });
+      void actions.refreshGitStatus(cwd);
+      toast.success("已保存");
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   useEffect(() => {
     if (!folder || !local) return;
@@ -263,7 +317,8 @@ export function PreviewPanel({ cwd, path, line }: { cwd: string; path: string; l
   }, [folder, local, cwd, path]);
   const isMarkdown = content?.kind === "text" && content.language === "markdown";
   const isSvg = content?.kind === "text" && /\.svg$/i.test(path) && !content.truncated;
-  const hasRenderedView = isMarkdown || isSvg;
+  const isHtml = content?.kind === "text" && /\.html?$/i.test(path) && !content.truncated;
+  const hasRenderedView = isMarkdown || isSvg || isHtml;
   const name = basename(path) || path;
   const copyPath = () => void copyText(result?.resolvedPath ?? path).then((ok) => ok && toast.success(t("common.copied")));
   const language = content?.kind === "text" ? (content.language ?? path.split(".").at(-1)) : undefined;
@@ -282,64 +337,115 @@ export function PreviewPanel({ cwd, path, line }: { cwd: string; path: string; l
     if (hasRenderedView && line) setMode("source");
   }, [hasRenderedView, line]);
 
-  return (
+  const updateCursor = (el: HTMLTextAreaElement) => {
+    const before = el.value.slice(0, el.selectionStart);
+    const lines = before.split("\n");
+    setCursor({ line: lines.length, col: (lines.at(-1)?.length ?? 0) + 1 });
+  };
+
+  const toolbar = (
     <>
-      <DrawerHeader>
-        <FileIcon className="size-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 truncate text-sm font-medium" title={result?.resolvedPath ?? path}>
-          {name}
+      <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="min-w-0 truncate text-xs font-medium" title={result?.resolvedPath ?? path}>
+        {name}
+        {dirty ? <span className="ms-1 text-warning-foreground">●</span> : null}
+      </span>
+      {result ? (
+        <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-2xs tabular-nums text-muted-foreground @max-[20rem]:hidden">
+          {formatBytes(result.sizeBytes)}
         </span>
-        {result ? (
-          <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-2xs tabular-nums text-muted-foreground @max-[20rem]:hidden">
-            {formatBytes(result.sizeBytes)}
-          </span>
+      ) : null}
+      <div className="ms-auto flex shrink-0 items-center gap-0.5">
+        {hasRenderedView ? (
+          <Tip label={t("preview.rendered")}>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={t("preview.rendered")}
+              aria-pressed={rendered}
+              className={cn(rendered && "bg-accent text-foreground")}
+              onClick={() => setMode(rendered ? "source" : "preview")}
+            >
+              <EyeIcon />
+            </Button>
+          </Tip>
         ) : null}
-        <div className="ms-auto flex shrink-0 items-center gap-0.5">
-          {hasRenderedView ? (
-            <Tip label={t("preview.rendered")}>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label={t("preview.rendered")}
-                aria-pressed={rendered}
-                className={cn(rendered && "bg-accent text-foreground")}
-                onClick={() => setMode(rendered ? "source" : "preview")}
-              >
-                <EyeIcon />
-              </Button>
+        {canEdit ? (
+          <Tip label={mode === "edit" ? "只读源码" : "编辑"}>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="编辑"
+              aria-pressed={mode === "edit"}
+              className={cn(mode === "edit" && "bg-accent text-foreground")}
+              onClick={() => setMode(mode === "edit" ? "source" : "edit")}
+            >
+              <PencilIcon />
+            </Button>
+          </Tip>
+        ) : null}
+        {dirty ? (
+          <Tip label="保存 (Ctrl/⌘+S)">
+            <Button size="icon-sm" variant="ghost" aria-label="保存" disabled={saving} onClick={() => void saveFile(false)}>
+              {saving ? <Spinner className="size-3.5" /> : <SaveIcon />}
+            </Button>
+          </Tip>
+        ) : null}
+        {fileActions.map((action) => (
+          <Tip key={action.id} label={action.label}>
+            <Button size="icon-sm" variant="ghost" aria-label={action.label} className={cn(foldable && "@max-[16rem]:hidden")} onClick={action.run}>
+              {action.icon}
+            </Button>
+          </Tip>
+        ))}
+        {foldable ? (
+          <Menu>
+            <Tip label={t("thread.more")}>
+              <MenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label={t("thread.more")} className="hidden @max-[16rem]:inline-flex" />}>
+                <MoreHorizontalIcon />
+              </MenuTrigger>
             </Tip>
-          ) : null}
-          {fileActions.map((action) => (
-            <Tip key={action.id} label={action.label}>
-              <Button size="icon-sm" variant="ghost" aria-label={action.label} className={cn(foldable && "@max-[16rem]:hidden")} onClick={action.run}>
-                {action.icon}
-              </Button>
-            </Tip>
-          ))}
-          {foldable ? (
-            <Menu>
-              <Tip label={t("thread.more")}>
-                <MenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label={t("thread.more")} className="hidden @max-[16rem]:inline-flex" />}>
-                  <MoreHorizontalIcon />
-                </MenuTrigger>
-              </Tip>
-              <MenuPopup align="end" className="w-56">
-                {fileActions.map((action) => (
-                  <MenuItem key={action.id} onClick={action.run}>
-                    {action.icon}
-                    {action.label}
-                  </MenuItem>
-                ))}
-              </MenuPopup>
-            </Menu>
-          ) : null}
+            <MenuPopup align="end" className="w-56">
+              {fileActions.map((action) => (
+                <MenuItem key={action.id} onClick={action.run}>
+                  {action.icon}
+                  {action.label}
+                </MenuItem>
+              ))}
+            </MenuPopup>
+          </Menu>
+        ) : null}
+        {!embedded ? (
           <Tip label={t("common.close")}>
             <Button size="icon-sm" variant="ghost" aria-label={t("common.close")} onClick={actions.closeDrawer}>
               <XIcon />
             </Button>
           </Tip>
+        ) : null}
+      </div>
+    </>
+  );
+
+  return (
+    <>
+      {embedded ? (
+        <div className="flex h-9 shrink-0 items-center gap-2 border-b px-3">{toolbar}</div>
+      ) : (
+        <DrawerHeader>{toolbar}</DrawerHeader>
+      )}
+      {conflict ? (
+        <div className="flex items-center justify-between gap-2 border-b bg-warning/10 px-3 py-1.5 text-xs">
+          <span>磁盘上的文件已更改</span>
+          <div className="flex gap-1.5">
+            <Button size="xs" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
+              重新加载
+            </Button>
+            <Button size="xs" variant="destructive" onClick={() => void saveFile(true)}>
+              覆盖
+            </Button>
+          </div>
         </div>
-      </DrawerHeader>
+      ) : null}
       <div className="min-h-0 flex-1 overflow-auto">
         {state.loading ? (
           <div className="flex justify-center py-10">
@@ -355,20 +461,42 @@ export function PreviewPanel({ cwd, path, line }: { cwd: string; path: string; l
             </Button>
           </div>
         ) : content?.kind === "text" ? (
-          <>
-            {isMarkdown && mode === "preview" ? (
-              <div className="px-5 py-4 text-sm leading-relaxed">
-                <Markdown text={content.text} />
-              </div>
-            ) : isSvg && mode === "preview" ? (
-              <SvgPreview text={content.text} name={name} />
-            ) : (
-              <SourceView text={content.text} language={language} line={line} />
-            )}
-            {content.truncated ? (
-              <p className="sticky bottom-0 border-t bg-background/95 px-4 py-1.5 text-xs text-muted-foreground">{t("preview.truncated")}</p>
-            ) : null}
-          </>
+          mode === "edit" && canEdit ? (
+            <textarea
+              value={draft}
+              spellCheck={false}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                updateCursor(e.target);
+              }}
+              onClick={(e) => updateCursor(e.currentTarget)}
+              onKeyUp={(e) => updateCursor(e.currentTarget)}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+                  e.preventDefault();
+                  void saveFile(false);
+                }
+              }}
+              className="block size-full min-h-full resize-none bg-transparent p-3 font-mono text-xs leading-5 outline-none"
+            />
+          ) : (
+            <>
+              {isMarkdown && mode === "preview" ? (
+                <div className="px-5 py-4 text-sm leading-relaxed">
+                  <Markdown text={content.text} />
+                </div>
+              ) : isSvg && mode === "preview" ? (
+                <SvgPreview text={content.text} name={name} />
+              ) : isHtml && mode === "preview" ? (
+                <iframe srcDoc={content.text} sandbox="allow-scripts" title={name} className="block h-full min-h-[70vh] w-full border-0 bg-white" />
+              ) : (
+                <SourceView text={content.text} language={language} line={line} />
+              )}
+              {content.truncated ? (
+                <p className="sticky bottom-0 border-t bg-background/95 px-4 py-1.5 text-xs text-muted-foreground">{t("preview.truncated")}</p>
+              ) : null}
+            </>
+          )
         ) : content?.kind === "image" ? (
           <div className="flex min-h-full items-center justify-center p-4">
             <button
@@ -402,6 +530,12 @@ export function PreviewPanel({ cwd, path, line }: { cwd: string; path: string; l
           </div>
         ) : null}
       </div>
+      {mode === "edit" && canEdit ? (
+        <div className="flex items-center justify-between border-t px-3 py-1 text-[10px] text-muted-foreground tabular-nums">
+          <span>{dirty ? "未保存的更改" : "已保存"}</span>
+          <span>第 {cursor.line} 行，第 {cursor.col} 列</span>
+        </div>
+      ) : null}
     </>
   );
 }

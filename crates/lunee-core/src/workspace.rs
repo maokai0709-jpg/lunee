@@ -227,6 +227,7 @@ impl Repository {
             branch,
             dirty: !files.is_empty(),
             files,
+            ..Default::default()
         })
     }
 
@@ -670,6 +671,7 @@ pub(crate) fn read_file(
             path,
             resolved_path,
             size_bytes: 0,
+            modified_ms: None,
             content: FilePreviewContent::Directory {},
         });
     }
@@ -756,6 +758,7 @@ pub(crate) fn read_file(
         path,
         resolved_path,
         size_bytes,
+        modified_ms: crate::workspace_files::modified_ms(&metadata),
         content,
     })
 }
@@ -1111,6 +1114,8 @@ fn status_files(data: &[u8]) -> Vec<GitFileChange> {
             status: status.into(),
             additions: None,
             deletions: None,
+            staged: false,
+            unstaged: false,
         });
         if files.len() == 500 {
             break;

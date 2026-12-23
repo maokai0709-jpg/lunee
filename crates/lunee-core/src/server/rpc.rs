@@ -516,10 +516,221 @@ async fn call(
             let cwd = workspace_cwd(state, client, &params.cwd)?;
             output(core.git_status(&cwd, client.remote()).await?)
         }
+        "workspace.gitChanges" => {
+            let params: GitChangesParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(crate::workspace_git::list_changes(&cwd, &params).await?)
+        }
         "workspace.gitDiff" => {
             let params: GitDiffParams = parse(params)?;
             let cwd = workspace_cwd(state, client, &params.cwd)?;
-            output(core.git_diff(&cwd, &params.path, client.remote()).await?)
+            if params.mode.is_none()
+                && params.base_ref.is_none()
+                && params.commit_sha.is_none()
+                && !params.hide_whitespace.unwrap_or(false)
+                && !params.staged_only.unwrap_or(false)
+            {
+                output(core.git_diff(&cwd, &params.path, client.remote()).await?)
+            } else {
+                output(crate::workspace_git::diff_extended(&cwd, &params).await?)
+            }
+        }
+        "workspace.gitCommits" => {
+            let params: GitChangesParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(crate::workspace_git::commits(&cwd, params.base_ref.as_deref()).await?)
+        }
+        "workspace.gitCommitFiles" => {
+            let params: GitCommitDiffParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(crate::workspace_git::commit_files(&cwd, &params.sha).await?)
+        }
+        "workspace.gitStage" => {
+            let params: GitStageParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(crate::workspace_git::stage(&cwd, &params).await?)
+        }
+        "workspace.gitCommit" => {
+            let params: GitCommitParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(crate::workspace_git::commit(&cwd, &params).await?)
+        }
+        "workspace.gitPull" => {
+            let params: WorkspacePathParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(crate::workspace_git::pull(&cwd).await?)
+        }
+        "workspace.gitPush" => {
+            let params: WorkspacePathParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(crate::workspace_git::push(&cwd).await?)
+        }
+        "workspace.gitPullAndPush" => {
+            let params: WorkspacePathParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(crate::workspace_git::pull_and_push(&cwd).await?)
+        }
+        "workspace.gitDiscard" => {
+            let params: GitDiscardParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(crate::workspace_git::discard(&cwd, &params).await?)
+        }
+        "workspace.gitStashList" => {
+            let params: WorkspacePathParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(crate::workspace_git::stash_list(&cwd).await?)
+        }
+        "workspace.gitStashSave" => {
+            let params: GitStashSaveParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(crate::workspace_git::stash_save(&cwd, &params).await?)
+        }
+        "workspace.gitStashPop" => {
+            let params: GitStashPopParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(crate::workspace_git::stash_pop(&cwd, &params).await?)
+        }
+        "workspace.gitRenameBranch" => {
+            let params: GitRenameBranchParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(crate::workspace_git::rename_branch(&cwd, &params).await?)
+        }
+        "workspace.gitMerge" => {
+            let params: GitMergeParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(crate::workspace_git::merge(&cwd, &params).await?)
+        }
+        "workspace.listDir" => {
+            let params: WorkspaceDirParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(
+                tokio::task::spawn_blocking(move || crate::workspace_files::list_dir(&cwd, &params))
+                    .await
+                    .map_err(internal)??,
+            )
+        }
+        "workspace.writeFile" => {
+            let params: WorkspaceWriteParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(
+                tokio::task::spawn_blocking(move || crate::workspace_files::write_file(&cwd, &params))
+                    .await
+                    .map_err(internal)??,
+            )
+        }
+        "workspace.createEntry" => {
+            let params: WorkspaceCreateEntryParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(
+                tokio::task::spawn_blocking(move || crate::workspace_files::create_entry(&cwd, &params))
+                    .await
+                    .map_err(internal)??,
+            )
+        }
+        "workspace.renameEntry" => {
+            let params: WorkspaceRenameEntryParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(
+                tokio::task::spawn_blocking(move || crate::workspace_files::rename_entry(&cwd, &params))
+                    .await
+                    .map_err(internal)??,
+            )
+        }
+        "workspace.duplicateEntry" => {
+            let params: WorkspaceDuplicateEntryParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(
+                tokio::task::spawn_blocking(move || crate::workspace_files::duplicate_entry(&cwd, &params))
+                    .await
+                    .map_err(internal)??,
+            )
+        }
+        "workspace.deleteEntry" => {
+            let params: WorkspaceDeleteEntryParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(
+                tokio::task::spawn_blocking(move || crate::workspace_files::delete_entry(&cwd, &params))
+                    .await
+                    .map_err(internal)??,
+            )
+        }
+        "forge.prStatus" => {
+            let params: WorkspacePathParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(crate::forge::pr_status(&cwd).await?)
+        }
+        "forge.createPr" => {
+            let params: ForgePrCreateParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(crate::forge::create_pr(&cwd, &params).await?)
+        }
+        "forge.mergePr" => {
+            let params: ForgePrMergeParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(crate::forge::merge_pr(&cwd, &params).await?)
+        }
+        "terminal.profiles" => {
+            if !client.manages_host(&core.home) {
+                return Err(AgentError::new(
+                    ErrorCode::Unauthorized,
+                    "Host management permission required",
+                ));
+            }
+            output(crate::terminal::TerminalManager::profiles())
+        }
+        "terminal.list" => {
+            if !client.manages_host(&core.home) {
+                return Err(AgentError::new(
+                    ErrorCode::Unauthorized,
+                    "Host management permission required",
+                ));
+            }
+            output(state.terminals.list()?)
+        }
+        "terminal.create" => {
+            if !client.manages_host(&core.home) {
+                return Err(AgentError::new(
+                    ErrorCode::Unauthorized,
+                    "Host management permission required",
+                ));
+            }
+            let params: TerminalCreateParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let events = core.events.clone();
+            output(state.terminals.create(&cwd, &params, events)?)
+        }
+        "terminal.input" => {
+            if !client.manages_host(&core.home) {
+                return Err(AgentError::new(
+                    ErrorCode::Unauthorized,
+                    "Host management permission required",
+                ));
+            }
+            let params: TerminalInputParams = parse(params)?;
+            state.terminals.write(&params.id, &params.data)?;
+            empty()
+        }
+        "terminal.resize" => {
+            if !client.manages_host(&core.home) {
+                return Err(AgentError::new(
+                    ErrorCode::Unauthorized,
+                    "Host management permission required",
+                ));
+            }
+            let params: TerminalResizeParams = parse(params)?;
+            state.terminals.resize(&params.id, params.cols, params.rows)?;
+            empty()
+        }
+        "terminal.close" => {
+            if !client.manages_host(&core.home) {
+                return Err(AgentError::new(
+                    ErrorCode::Unauthorized,
+                    "Host management permission required",
+                ));
+            }
+            let params: TerminalCloseParams = parse(params)?;
+            state.terminals.close(&params.id, params.kill.unwrap_or(true));
+            empty()
         }
         "workspace.readFile" => output(
             core.read_workspace_file(parse(params)?, client.remote())

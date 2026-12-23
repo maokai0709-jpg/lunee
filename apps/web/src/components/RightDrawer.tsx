@@ -1,7 +1,18 @@
-import { ArrowLeftIcon, CornerDownRightIcon, ExternalLinkIcon, XIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  CornerDownRightIcon,
+  ExternalLinkIcon,
+  FileDiffIcon,
+  FolderTreeIcon,
+  GitPullRequestIcon,
+  Maximize2Icon,
+  Minimize2Icon,
+  TerminalSquareIcon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "~/i18n";
-import { relativeTime } from "~/lib/format";
+import { basename, relativeTime } from "~/lib/format";
 import { cn } from "~/lib/utils";
 import { DRAWER_MIN, clampDrawerWidth, setDrawerWidth, usePrefs } from "~/state/prefs";
 import { actions, useStore } from "~/state/store";
@@ -9,14 +20,17 @@ import { AgentIcon } from "./AgentIcon";
 import { ChildOutcome, callOfChild } from "./chat/ChildOutcome";
 import { Timeline } from "./chat/Timeline";
 import { ChangesPanel } from "./drawer/ChangesPanel";
+import { DrawerHeader } from "./drawer/DrawerHeader";
+import { FilesPanel } from "./drawer/FilesPanel";
 import { PreviewPanel } from "./drawer/PreviewPanel";
+import { PrPanel } from "./drawer/PrPanel";
 import { SidePanel } from "./drawer/SidePanel";
+import { TerminalPanel } from "./drawer/TerminalPanel";
 import { useMediaQuery, useNow } from "./hooks";
 import { RawLogPanel } from "./RawLogPanel";
 import { Button } from "./ui/button";
 import { Tip } from "./ui/overlay";
 import { Spinner } from "./ui/primitives";
-import { DrawerHeader } from "./drawer/DrawerHeader";
 
 const MAX_VIEWPORT_SHARE = 0.72;
 
@@ -24,19 +38,38 @@ function maxWidth() {
   return Math.max(DRAWER_MIN, Math.floor(window.innerWidth * MAX_VIEWPORT_SHARE));
 }
 
-/** The single right-side inspector slot. Each drawer kind renders its own header and body. */
+type DockTab = "changes" | "files" | "pr" | "terminal";
+
+const DOCK_TABS: { id: DockTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: "changes", label: "更改", icon: FileDiffIcon },
+  { id: "files", label: "文件", icon: FolderTreeIcon },
+  { id: "pr", label: "PR", icon: GitPullRequestIcon },
+  { id: "terminal", label: "终端", icon: TerminalSquareIcon },
+];
+
+/** The right-side multi-tab workspace dock. */
 export function RightDrawer({ threadId }: { threadId: string }) {
   const drawer = useStore((s) => s.rightDrawer);
+  const summary = useStore((s) => s.threads[threadId] ?? s.open[threadId]?.summary);
+  const cwd = summary?.cwd ?? null;
   const saved = usePrefs((s) => s.drawerWidth);
   const desktop = useMediaQuery("(min-width: 48rem)");
   const [dragWidth, setDragWidth] = useState<number | null>(null);
+  const [maximized, setMaximized] = useState(false);
   const drag = useRef<{ x: number; width: number } | null>(null);
   const t = useT();
   if (!drawer) return null;
 
-  const width = Math.min(dragWidth ?? saved, maxWidth());
+  const isDockKind =
+    drawer.kind === "changes" ||
+    drawer.kind === "files" ||
+    drawer.kind === "pr" ||
+    drawer.kind === "terminal" ||
+    drawer.kind === "preview";
+
+  const width = maximized ? Math.floor(window.innerWidth * 0.85) : Math.min(dragWidth ?? saved, maxWidth());
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || maximized) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { x: event.clientX, width };
@@ -55,6 +88,13 @@ export function RightDrawer({ threadId }: { threadId: string }) {
     setDragWidth(null);
   };
 
+  const openDockTab = (id: DockTab) => {
+    if (id === "changes") actions.openChangesDrawer();
+    else if (id === "files") actions.openFilesDrawer();
+    else if (id === "pr") actions.openPrDrawer();
+    else actions.openTerminalDrawer();
+  };
+
   return (
     <>
       <div className="fixed inset-0 z-40 bg-black/40 md:hidden" aria-hidden data-no-drag onClick={actions.closeDrawer} />
@@ -67,14 +107,68 @@ export function RightDrawer({ threadId }: { threadId: string }) {
           dragWidth !== null && "select-none",
         )}
       >
-        {drawer.kind === "raw" ? (
+        {isDockKind ? (
+          <>
+            <DrawerHeader className="gap-1 px-2">
+              <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto no-scrollbar">
+                {DOCK_TABS.map(({ id, label, icon: Icon }) => {
+                  const active = drawer.kind === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => openDockTab(id)}
+                      className={cn(
+                        "inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors",
+                        active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                      )}
+                    >
+                      <Icon className="size-3.5 shrink-0" />
+                      <span className="@max-[22rem]:hidden">{label}</span>
+                    </button>
+                  );
+                })}
+                {drawer.kind === "preview" ? (
+                  <span className="inline-flex h-7 max-w-36 shrink-0 items-center gap-1 rounded-md bg-accent px-2 text-xs font-medium text-foreground">
+                    <span className="truncate">{basename(drawer.path) || drawer.path}</span>
+                  </span>
+                ) : null}
+              </div>
+              <div className="flex shrink-0 items-center gap-0.5">
+                <Tip label={maximized ? "还原" : "最大化"}>
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    className="hidden md:inline-flex"
+                    aria-label={maximized ? "还原" : "最大化"}
+                    onClick={() => setMaximized((v) => !v)}
+                  >
+                    {maximized ? <Minimize2Icon className="size-3.5" /> : <Maximize2Icon className="size-3.5" />}
+                  </Button>
+                </Tip>
+                <Tip label={t("common.close")}>
+                  <Button size="icon-sm" variant="ghost" aria-label={t("common.close")} onClick={actions.closeDrawer}>
+                    <XIcon />
+                  </Button>
+                </Tip>
+              </div>
+            </DrawerHeader>
+            {drawer.kind === "changes" ? (
+              <ChangesPanel threadId={threadId} embedded />
+            ) : drawer.kind === "files" ? (
+              <FilesPanel threadId={threadId} cwd={cwd} />
+            ) : drawer.kind === "pr" ? (
+              <PrPanel threadId={threadId} cwd={cwd} />
+            ) : drawer.kind === "terminal" ? (
+              <TerminalPanel cwd={cwd} />
+            ) : (
+              <PreviewPanel key={`${drawer.cwd}\n${drawer.path}`} cwd={drawer.cwd} path={drawer.path} line={drawer.line} embedded />
+            )}
+          </>
+        ) : drawer.kind === "raw" ? (
           <RawLogPanel threadId={threadId} />
-        ) : drawer.kind === "changes" ? (
-          <ChangesPanel threadId={threadId} />
         ) : drawer.kind === "children" ? (
           <ChildSessionsList key={drawer.parentId} parentId={drawer.parentId} />
-        ) : drawer.kind === "preview" ? (
-          <PreviewPanel key={`${drawer.cwd}\n${drawer.path}`} cwd={drawer.cwd} path={drawer.path} line={drawer.line} />
         ) : drawer.kind === "side" ? (
           <SidePanel key={threadId} threadId={threadId} />
         ) : (
@@ -88,7 +182,10 @@ export function RightDrawer({ threadId }: { threadId: string }) {
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
-          onDoubleClick={() => setDrawerWidth(480)}
+          onDoubleClick={() => {
+            setMaximized(false);
+            setDrawerWidth(480);
+          }}
           className={cn(
             "absolute inset-y-0 -left-0.5 z-10 hidden w-1 cursor-col-resize transition-colors hover:bg-ring/40 md:block",
             dragWidth !== null && "bg-ring/50",

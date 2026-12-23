@@ -1,4 +1,4 @@
-import { CheckIcon, ChevronDownIcon, FolderGit2Icon, FolderIcon, FolderXIcon, GitBranchIcon, GitBranchPlusIcon, RefreshCwIcon, SearchIcon, SlidersHorizontalIcon } from "lucide-react";
+import { ArrowUpIcon, CheckIcon, ChevronDownIcon, FolderGit2Icon, FolderIcon, FolderXIcon, GitBranchIcon, GitBranchPlusIcon, MessageSquareIcon, RefreshCwIcon, SearchIcon, SlidersHorizontalIcon, SquareTerminalIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { client } from "~/api/client";
 import type { AgentInfo, ConfigOption, SlashCommand, WorktreeInfo, WorktreesResult } from "~/api/types";
@@ -9,6 +9,7 @@ import { getPrefs, rememberAgentOption, resolveSavedAgentOptions, savePrefs, use
 import { actions, newDraftKey, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { AgentIcon } from "../AgentIcon";
+import { Button } from "../ui/button";
 import { ProjectMonogram } from "../ProjectMonogram";
 import { SignInMethods } from "../SignIn";
 import { FolderBrowser } from "../FolderBrowser";
@@ -43,6 +44,34 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
   const [baseOptions, setBaseOptions] = useState<ConfigOption[]>([]);
   const [commands, setCommands] = useState<SlashCommand[]>([]);
   const [overrides, setOverrides] = useState<Record<string, string>>({});
+  const [launchKind, setLaunchKind] = useState<"chat" | "terminal">("chat");
+  const [termCommand, setTermCommand] = useState("");
+  const [launchingTerm, setLaunchingTerm] = useState(false);
+
+  const launchTerminal = async () => {
+    if (!effectiveCwd || missingFolder || launchingTerm) return;
+    setLaunchingTerm(true);
+    try {
+      let targetCwd = effectiveCwd;
+      if (worktrees?.isRepo && pendingWorktree) {
+        const created = await client().request("workspace.createWorktree", {
+          cwd: targetCwd,
+          branch: pendingWorktree.branch,
+          baseRef: pendingWorktree.intent === "branchOff" ? pendingWorktree.baseRef : null,
+        });
+        actions.setWorktrees(created.worktree.path, created.worktrees);
+        setPendingWorktree(null);
+        targetCwd = created.worktree.path;
+      }
+      const cmd = termCommand.trim();
+      setTermCommand("");
+      actions.openNewTerminalTab(tabRoot ?? targetCwd, targetCwd, undefined, cmd || undefined);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setLaunchingTerm(false);
+    }
+  };
   const [defaults, setDefaults] = useState<Record<string, string>>({});
   const [needsSession, setNeedsSession] = useState(false);
   const [optionsError, setOptionsError] = useState<string | null>(null);
@@ -413,7 +442,74 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
               }}
             />
           ) : null}
+          <Menu>
+            <MenuTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label="启动类型"
+                  className="ms-auto inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              }
+            >
+              {launchKind === "terminal" ? (
+                <>
+                  <SquareTerminalIcon className="size-3.5 shrink-0" />
+                  <span>终端</span>
+                </>
+              ) : (
+                <>
+                  <MessageSquareIcon className="size-3.5 shrink-0" />
+                  <span>对话</span>
+                </>
+              )}
+              <ChevronDownIcon className="size-3 shrink-0 opacity-70" />
+            </MenuTrigger>
+            <MenuPopup align="end" side="bottom" className="w-36">
+              <MenuRadioGroup value={launchKind} onValueChange={(v) => setLaunchKind(v === "terminal" ? "terminal" : "chat")}>
+                <MenuRadioItem value="chat">
+                  <MessageSquareIcon className="size-3.5" />
+                  对话
+                </MenuRadioItem>
+                <MenuRadioItem value="terminal">
+                  <SquareTerminalIcon className="size-3.5" />
+                  终端
+                </MenuRadioItem>
+              </MenuRadioGroup>
+            </MenuPopup>
+          </Menu>
         </div>
+        {launchKind === "terminal" ? (
+          <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col rounded-(--composer-radius,1rem) border bg-card px-4 pt-3.5 pb-3 shadow-xs transition-colors focus-within:border-ring/50">
+            <textarea
+              autoFocus
+              rows={2}
+              value={termCommand}
+              disabled={!effectiveCwd || missingFolder}
+              placeholder="输入要运行的命令，或留空以打开空白终端"
+              onChange={(e) => setTermCommand(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void launchTerminal();
+                }
+              }}
+              className="field-sizing-content block max-h-48 min-h-14 w-full resize-none bg-transparent text-sm leading-relaxed text-foreground outline-none placeholder:text-placeholder disabled:cursor-not-allowed"
+            />
+            <div className="mt-2 flex items-center justify-end">
+              <Button
+                size="icon-sm"
+                aria-label="启动终端"
+                disabled={launchingTerm || !effectiveCwd || missingFolder}
+                onClick={() => void launchTerminal()}
+                className="rounded-full"
+              >
+                {launchingTerm ? <Spinner className="size-3.5" /> : <ArrowUpIcon className="size-4" />}
+              </Button>
+            </div>
+          </div>
+        ) : (
         <Composer
           key={draftKey}
           draftKey={draftKey}
@@ -517,6 +613,7 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
             </>
           }
         />
+        )}
       </div>
       <FolderBrowser open={browsing} onOpenChange={setBrowsing} onChoose={(path) => void chooseProject(path)} />
     </div>

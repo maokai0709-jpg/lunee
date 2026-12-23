@@ -183,6 +183,14 @@ export function mentionComposerPath(draftKey: string, path: string) {
   focusComposer(draftKey);
 }
 
+export function mentionComposerText(draftKey: string, snippet: string) {
+  actions.updateDraft(draftKey, (current) => {
+    const sep = current.text === "" || current.text.endsWith("\n") ? "" : "\n\n";
+    return { ...current, text: `${current.text}${sep}${snippet}\n` };
+  });
+  focusComposer(draftKey);
+}
+
 export interface ComposerProps {
   draftKey: string;
   threadId?: string | null;

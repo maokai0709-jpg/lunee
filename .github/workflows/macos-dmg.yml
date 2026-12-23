@@ -74,11 +74,30 @@ jobs:
         if: matrix.enabled == true
         run: cargo test -p lunee-core --target ${{ matrix.target }} system_metrics::tests
 
+      - name: Bundle herdr-core sidecar
+        if: matrix.enabled == true
+        shell: bash
+        run: |
+          set -euo pipefail
+          hc_target=$([ "${{ matrix.name }}" = "x64" ] && echo macos-x86_64 || echo macos-aarch64)
+          manifest=$(curl -fsSL https://releases.herdr.dev/core/latest.json)
+          url=$(echo "$manifest" | jq -r --arg t "$hc_target" '.targets[$t].url')
+          sha=$(echo "$manifest" | jq -r --arg t "$hc_target" '.targets[$t].sha256')
+          test -n "$url" && test "$url" != "null"
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsSL "$url" -o "$tmp/hc.tar.gz"
+          echo "$sha  $tmp/hc.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$tmp/hc.tar.gz" -C "$tmp"
+          mkdir -p apps/desktop/src-tauri/binaries
+          cp "$tmp/herdr-core" "apps/desktop/src-tauri/binaries/herdr-core-${{ matrix.target }}"
+          chmod 755 "apps/desktop/src-tauri/binaries/herdr-core-${{ matrix.target }}"
+
       - name: Build macOS DMG
         if: matrix.enabled == true
         working-directory: apps/desktop
         run: |
-          pnpm dlx @tauri-apps/cli@2.12.6 build --target ${{ matrix.target }} --bundles app,dmg
+          pnpm dlx @tauri-apps/cli@2.12.6 build --target ${{ matrix.target }} --bundles app,dmg --config '{"bundle":{"externalBin":["binaries/herdr-core"]}}'
 
       - name: Verify macOS app bundle
         if: matrix.enabled == true

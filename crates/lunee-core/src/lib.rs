@@ -4,6 +4,8 @@ use lunee_agent_api::AgentError;
 use lunee_proto::rpc::ErrorCode;
 
 pub mod files;
+mod forge;
+mod herdr;
 mod history;
 pub mod home;
 mod links;
@@ -18,9 +20,12 @@ pub mod service;
 mod sessions;
 pub mod storage;
 mod system_metrics;
+mod terminal;
 pub mod updater;
 mod voice;
 pub mod workspace;
+mod workspace_files;
+mod workspace_git;
 
 pub use service::{Core, WindowTheme};
 

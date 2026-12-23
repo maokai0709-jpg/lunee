@@ -1192,9 +1192,11 @@ export function SidebarContent() {
   const activeId =
     route.view === "thread"
       ? findGroupRoot(tabGroups, route.threadId)
-      : route.view === "new" && route.tabRoot
+      : route.view === "terminal"
         ? findGroupRoot(tabGroups, route.tabRoot)
-        : null;
+        : route.view === "new" && route.tabRoot
+          ? findGroupRoot(tabGroups, route.tabRoot)
+          : null;
   const openSummary = useStore((s) => (activeId ? s.open[activeId]?.summary : undefined));
   const activityDays = usePrefs((s) => s.sidebarActivityDays);
   const projectsCollapsed = usePrefs((s) => s.sidebarProjectsCollapsed);

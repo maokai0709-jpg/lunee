@@ -203,13 +203,13 @@ impl Core {
     }
 
     pub(crate) async fn git_status(&self, cwd: &Path, remote: bool) -> Result<GitStatusResult> {
-        if !remote {
-            return workspace::git_status(cwd).await;
+        if remote {
+            // Confirm the repository stays within the allowed remote project scope.
+            if self.remote_repository(cwd).await?.is_none() {
+                return Ok(GitStatusResult::default());
+            }
         }
-        match self.remote_repository(cwd).await? {
-            Some(repo) => repo.status().await,
-            None => Ok(GitStatusResult::default()),
-        }
+        crate::workspace_git::status_rich(cwd).await
     }
 
     pub(crate) async fn git_diff(

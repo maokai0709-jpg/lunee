@@ -13,6 +13,7 @@ import { CommandPalette } from "./CommandPalette";
 import { EmptyState } from "./EmptyState";
 import { ImageLightbox } from "./ImageLightbox";
 import { SettingsView } from "./settings/SettingsView";
+import { TerminalTabView } from "./TerminalTabView";
 import { NewThread } from "./chat/NewThread";
 import { quoteActiveSelection } from "./chat/SelectionActions";
 import { ThreadView } from "./chat/ThreadView";
@@ -352,6 +353,8 @@ export function Shell() {
       <main className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         {route.view === "thread" ? (
           <ThreadView key={route.threadId} threadId={route.threadId} />
+        ) : route.view === "terminal" ? (
+          <TerminalTabView tabRoot={route.tabRoot} terminalId={route.terminalId} cwd={route.cwd} />
         ) : route.view === "new" ? (
           <NewThread projectPath={route.projectPath} agentId={route.agentId} tabRoot={route.tabRoot ?? null} />
         ) : route.view === "settings" ? (

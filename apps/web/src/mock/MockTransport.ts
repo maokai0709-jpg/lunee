@@ -917,8 +917,24 @@ export class MockTransport implements Transport {
     "fs.list": (params) => this.list(params),
     "fs.find": (params) => this.find(params),
     "workspace.gitStatus": (params) => {
-      if (!/[\\/]lunee$/i.test(params.cwd)) return { isRepo: false, root: null, branch: null, dirty: false, files: [] };
-      return { isRepo: true, root: params.cwd, branch: "main", dirty: true, files: MOCK_GIT_FILES };
+      if (!/[\\/]lunee$/i.test(params.cwd)) {
+        return { isRepo: false, root: null, branch: null, dirty: false, files: [], upstream: null, ahead: 0, behind: 0, baseRef: null, aheadOfBase: 0, remoteUrl: null, stagedCount: 0, isWorktree: false };
+      }
+      return {
+        isRepo: true,
+        root: params.cwd,
+        branch: "main",
+        dirty: true,
+        files: MOCK_GIT_FILES.map((f) => ({ ...f, staged: false, unstaged: true })),
+        upstream: "origin/main",
+        ahead: 0,
+        behind: 0,
+        baseRef: "origin/main",
+        aheadOfBase: 0,
+        remoteUrl: null,
+        stagedCount: 0,
+        isWorktree: false,
+      };
     },
     "workspace.gitDiff": (params) => {
       const file = MOCK_GIT_FILES.find((f) => f.path === params.path);
@@ -927,29 +943,92 @@ export class MockTransport implements Transport {
       if (file.status === "untracked") return { path: file.path, oldText: null, newText: MOCK_NEW_FILE, diff: null, binary: false, truncated: false };
       return { path: file.path, oldText: null, newText: null, diff: MOCK_DIFF, binary: false, truncated: false };
     },
+    "workspace.gitChanges": (params) => ({
+      mode: params.mode ?? "uncommitted",
+      baseRef: params.baseRef ?? "origin/main",
+      files: MOCK_GIT_FILES.map((f) => ({ ...f, staged: false, unstaged: true })),
+    }),
+    "workspace.gitCommits": () => ({ baseRef: "origin/main", commits: [] }),
+    "workspace.gitCommitFiles": (params) => ({ sha: params.sha, subject: "Mock commit", files: [] }),
+    "workspace.gitStage": (params) => ({
+      message: params.unstage ? "Unstaged" : "Staged",
+      status: { isRepo: true, root: params.cwd, branch: "main", dirty: true, files: MOCK_GIT_FILES.map((f) => ({ ...f, staged: !params.unstage, unstaged: !!params.unstage })), upstream: "origin/main", ahead: 0, behind: 0, baseRef: "origin/main", aheadOfBase: 0, remoteUrl: null, stagedCount: params.unstage ? 0 : MOCK_GIT_FILES.length, isWorktree: false },
+    }),
+    "workspace.gitCommit": (params) => ({
+      message: `Committed: ${params.message}`,
+      status: { isRepo: true, root: params.cwd, branch: "main", dirty: false, files: [], upstream: "origin/main", ahead: 1, behind: 0, baseRef: "origin/main", aheadOfBase: 1, remoteUrl: null, stagedCount: 0, isWorktree: false },
+    }),
+    "workspace.gitPull": (params) => ({
+      message: "Already up to date.",
+      status: { isRepo: true, root: params.cwd, branch: "main", dirty: false, files: [], upstream: "origin/main", ahead: 0, behind: 0, baseRef: "origin/main", aheadOfBase: 0, remoteUrl: null, stagedCount: 0, isWorktree: false },
+    }),
+    "workspace.gitPush": (params) => ({
+      message: "Pushed",
+      status: { isRepo: true, root: params.cwd, branch: "main", dirty: false, files: [], upstream: "origin/main", ahead: 0, behind: 0, baseRef: "origin/main", aheadOfBase: 0, remoteUrl: null, stagedCount: 0, isWorktree: false },
+    }),
+    "workspace.gitPullAndPush": (params) => ({
+      message: "Up to date",
+      status: { isRepo: true, root: params.cwd, branch: "main", dirty: false, files: [], upstream: "origin/main", ahead: 0, behind: 0, baseRef: "origin/main", aheadOfBase: 0, remoteUrl: null, stagedCount: 0, isWorktree: false },
+    }),
+    "workspace.gitDiscard": (params) => ({
+      message: "Changes discarded",
+      status: { isRepo: true, root: params.cwd, branch: "main", dirty: false, files: [], upstream: "origin/main", ahead: 0, behind: 0, baseRef: "origin/main", aheadOfBase: 0, remoteUrl: null, stagedCount: 0, isWorktree: false },
+    }),
+    "workspace.gitStashList": () => ({ stashes: [] }),
+    "workspace.gitStashSave": (params) => ({
+      message: "Stashed",
+      status: { isRepo: true, root: params.cwd, branch: "main", dirty: false, files: [], upstream: "origin/main", ahead: 0, behind: 0, baseRef: "origin/main", aheadOfBase: 0, remoteUrl: null, stagedCount: 0, isWorktree: false },
+    }),
+    "workspace.gitStashPop": (params) => ({
+      message: "Stash restored",
+      status: { isRepo: true, root: params.cwd, branch: "main", dirty: true, files: MOCK_GIT_FILES.map((f) => ({ ...f, staged: false, unstaged: true })), upstream: "origin/main", ahead: 0, behind: 0, baseRef: "origin/main", aheadOfBase: 0, remoteUrl: null, stagedCount: 0, isWorktree: false },
+    }),
+    "workspace.gitRenameBranch": (params) => ({
+      message: `Renamed branch to ${params.branch}`,
+      status: { isRepo: true, root: params.cwd, branch: params.branch, dirty: false, files: [], upstream: null, ahead: 0, behind: 0, baseRef: "origin/main", aheadOfBase: 0, remoteUrl: null, stagedCount: 0, isWorktree: false },
+    }),
+    "workspace.gitMerge": (params) => ({
+      message: `Merged ${params.target}`,
+      status: { isRepo: true, root: params.cwd, branch: "main", dirty: false, files: [], upstream: "origin/main", ahead: 0, behind: 0, baseRef: "origin/main", aheadOfBase: 0, remoteUrl: null, stagedCount: 0, isWorktree: false },
+    }),
+    "workspace.listDir": (params) => ({ path: params.path ?? "", entries: [] }),
+    "workspace.writeFile": (params) => ({ path: params.path, sizeBytes: params.content.length, modifiedMs: Date.now(), conflict: false }),
+    "workspace.createEntry": (params) => ({ path: params.path }),
+    "workspace.renameEntry": (params) => ({ path: params.to }),
+    "workspace.duplicateEntry": (params) => ({ path: `${params.path} copy` }),
+    "workspace.deleteEntry": (params) => ({ path: params.path }),
+    "forge.prStatus": () => ({ forge: null, cliAvailable: false, authenticated: false, remoteUrl: null, error: null, pr: null }),
+    "forge.createPr": () => ({ message: "Created", status: { forge: null, cliAvailable: false, authenticated: false, remoteUrl: null, error: null, pr: null } }),
+    "forge.mergePr": () => ({ message: "Merged", status: { forge: null, cliAvailable: false, authenticated: false, remoteUrl: null, error: null, pr: null } }),
+    "terminal.profiles": () => ({ shells: ["/bin/bash"], herdrAvailable: false }),
+    "terminal.list": () => ({ herdrAvailable: false, terminals: [] }),
+    "terminal.create": () => ({ id: "mock-term", shell: "/bin/bash", backend: "pty", persistent: false }),
+    "terminal.input": () => ({}),
+    "terminal.resize": () => ({}),
+    "terminal.close": () => ({}),
     "workspace.readFile": (params) => {
       const path = params.path.replace(/\\/g, "/");
       const resolvedPath = /^(?:[a-z]:|\/)/i.test(path) || !params.cwd ? path : `${params.cwd}\\${path.replace(/\//g, "\\")}`;
       if (/\.(?:png|jpe?g|gif|webp)$/i.test(path)) {
         const base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
-        return { path, resolvedPath, sizeBytes: 68, content: { kind: "image", mimeType: "image/png", base64 } };
+        return { path, resolvedPath, sizeBytes: 68, modifiedMs: null, content: { kind: "image", mimeType: "image/png", base64 } };
       }
       if (/\.pdf$/i.test(path)) {
-        return { path, resolvedPath, sizeBytes: 4096, content: { kind: "pdf" } };
+        return { path, resolvedPath, sizeBytes: 4096, modifiedMs: null, content: { kind: "pdf" } };
       }
       if (/\.svg$/i.test(path)) {
         const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="80" viewBox="0 0 160 80"><rect width="160" height="80" rx="12" fill="#2563eb"/><text x="80" y="46" text-anchor="middle" fill="#fff" font-family="sans-serif" font-size="18">Lunee SVG</text></svg>';
-        return { path, resolvedPath, sizeBytes: svg.length, content: { kind: "text", text: svg, language: "xml", truncated: false } };
+        return { path, resolvedPath, sizeBytes: svg.length, modifiedMs: null, content: { kind: "text", text: svg, language: "xml", truncated: false } };
       }
       if (/\.(?:bin|woff2?)$/i.test(path)) {
-        return { path, resolvedPath, sizeBytes: 4096, content: { kind: "unsupported", reason: "Binary file" } };
+        return { path, resolvedPath, sizeBytes: 4096, modifiedMs: null, content: { kind: "unsupported", reason: "Binary file" } };
       }
       const markdown = /\.(?:md|markdown)$/i.test(path);
       const text = markdown
         ? "# Lunee\n\nA thin client for the coding agents already on your machine.\n\n- Zero injection\n- Zero footprint\n\n```ts\nconst answer = 42;\n```\n"
         : MOCK_NEW_FILE + MOCK_DIFF.replace(/^[+-]/gm, "");
       const language = markdown ? "markdown" : (path.split(".").at(-1) ?? null);
-      return { path, resolvedPath, sizeBytes: new TextEncoder().encode(text).length, content: { kind: "text", text, language, truncated: false } };
+      return { path, resolvedPath, sizeBytes: new TextEncoder().encode(text).length, modifiedMs: null, content: { kind: "text", text, language, truncated: false } };
     },
     "workspace.worktrees": (params) => {
       if (!/[\\/]lunee(?:-preview-drawer)?$/i.test(params.cwd)) return { isRepo: false, mainRoot: null, worktrees: [] };

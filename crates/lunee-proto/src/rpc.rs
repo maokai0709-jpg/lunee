@@ -137,6 +137,12 @@ pub enum ServerEvent {
         done: bool,
         error: Option<String>,
     },
+    /// Output chunk from an embedded PTY terminal session.
+    #[serde(rename = "terminal.output")]
+    TerminalOutput { id: String, data: String },
+    /// Exit notification for an embedded PTY terminal session.
+    #[serde(rename = "terminal.exit")]
+    TerminalExit { id: String, code: Option<i32> },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
@@ -835,6 +841,9 @@ pub struct WorkspaceFileResult {
     pub resolved_path: String,
     #[ts(type = "number")]
     pub size_bytes: u64,
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub modified_ms: Option<i64>,
     pub content: FilePreviewContent,
 }
 
@@ -904,6 +913,16 @@ pub struct SwitchBranchResult {
     pub worktrees: WorktreesResult,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum GitDiffMode {
+    #[default]
+    Uncommitted,
+    All,
+    Committed,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -914,6 +933,10 @@ pub struct GitFileChange {
     pub status: String,
     pub additions: Option<u32>,
     pub deletions: Option<u32>,
+    #[serde(default)]
+    pub staged: bool,
+    #[serde(default)]
+    pub unstaged: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -925,6 +948,22 @@ pub struct GitStatusResult {
     pub branch: Option<String>,
     pub dirty: bool,
     pub files: Vec<GitFileChange>,
+    #[serde(default)]
+    pub upstream: Option<String>,
+    #[serde(default)]
+    pub ahead: u32,
+    #[serde(default)]
+    pub behind: u32,
+    #[serde(default)]
+    pub base_ref: Option<String>,
+    #[serde(default)]
+    pub ahead_of_base: u32,
+    #[serde(default)]
+    pub remote_url: Option<String>,
+    #[serde(default)]
+    pub staged_count: u32,
+    #[serde(default)]
+    pub is_worktree: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -934,6 +973,21 @@ pub struct GitDiffParams {
     pub cwd: String,
     /// File path relative to the repository root (or `cwd`).
     pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mode: Option<GitDiffMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub base_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub commit_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hide_whitespace: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub staged_only: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -947,6 +1001,441 @@ pub struct GitDiffResult {
     pub diff: Option<String>,
     pub binary: bool,
     pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GitChangesParams {
+    pub cwd: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mode: Option<GitDiffMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub base_ref: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GitChangesResult {
+    pub mode: GitDiffMode,
+    pub base_ref: Option<String>,
+    pub files: Vec<GitFileChange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GitCommitInfo {
+    pub sha: String,
+    pub short_sha: String,
+    pub subject: String,
+    pub author: String,
+    #[ts(type = "number")]
+    pub ts: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GitCommitsResult {
+    pub base_ref: Option<String>,
+    pub commits: Vec<GitCommitInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GitCommitDiffParams {
+    pub cwd: String,
+    pub sha: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GitCommitFilesResult {
+    pub sha: String,
+    pub subject: String,
+    pub files: Vec<GitFileChange>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GitStageParams {
+    pub cwd: String,
+    #[serde(default)]
+    pub paths: Option<Vec<String>>,
+    #[serde(default)]
+    pub all: Option<bool>,
+    #[serde(default)]
+    pub unstage: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GitCommitParams {
+    pub cwd: String,
+    pub message: String,
+    #[serde(default)]
+    pub stage_all: Option<bool>,
+    #[serde(default)]
+    pub amend: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GitDiscardParams {
+    pub cwd: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub all: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GitStashEntry {
+    pub index: u32,
+    pub message: String,
+    pub branch: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GitStashListResult {
+    pub stashes: Vec<GitStashEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GitStashSaveParams {
+    pub cwd: String,
+    #[serde(default)]
+    pub message: Option<String>,
+    #[serde(default)]
+    pub include_untracked: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GitStashPopParams {
+    pub cwd: String,
+    #[serde(default)]
+    pub index: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GitRenameBranchParams {
+    pub cwd: String,
+    pub branch: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GitMergeParams {
+    pub cwd: String,
+    pub target: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GitOpResult {
+    pub message: String,
+    pub status: GitStatusResult,
+}
+
+// --- workspace file explorer & editor ---------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkspaceDirParams {
+    pub cwd: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub show_hidden: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkspaceDirEntry {
+    pub name: String,
+    /// Relative to `cwd` using forward slashes.
+    pub path: String,
+    pub is_dir: bool,
+    #[ts(type = "number")]
+    pub size_bytes: u64,
+    #[ts(type = "number | null")]
+    pub modified_ms: Option<i64>,
+    pub is_symlink: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkspaceDirResult {
+    /// Relative directory path (`""` for workspace root).
+    pub path: String,
+    pub entries: Vec<WorkspaceDirEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkspaceWriteParams {
+    pub cwd: String,
+    pub path: String,
+    pub content: String,
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub expected_modified_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkspaceWriteResult {
+    pub path: String,
+    #[ts(type = "number")]
+    pub size_bytes: u64,
+    #[ts(type = "number | null")]
+    pub modified_ms: Option<i64>,
+    pub conflict: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkspaceCreateEntryParams {
+    pub cwd: String,
+    pub path: String,
+    pub is_dir: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkspaceRenameEntryParams {
+    pub cwd: String,
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkspaceDuplicateEntryParams {
+    pub cwd: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkspaceDeleteEntryParams {
+    pub cwd: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkspaceEntryResult {
+    pub path: String,
+}
+
+// --- forge (PR / MR via native gh / glab CLIs) ------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ForgeCheck {
+    pub name: String,
+    pub status: String,
+    pub conclusion: Option<String>,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ForgeComment {
+    pub id: String,
+    pub author: String,
+    pub body: String,
+    pub path: Option<String>,
+    pub line: Option<u32>,
+    pub created_at: String,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ForgePrInfo {
+    pub number: u32,
+    pub title: String,
+    pub url: String,
+    pub state: String,
+    pub is_draft: bool,
+    pub base_ref: String,
+    pub head_ref: String,
+    pub author: Option<String>,
+    pub body: Option<String>,
+    pub mergeable: Option<String>,
+    pub review_decision: Option<String>,
+    pub auto_merge: bool,
+    pub checks: Vec<ForgeCheck>,
+    pub comments: Vec<ForgeComment>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ForgePrStatusResult {
+    /// `"github"`, `"gitlab"`, or `None`.
+    pub forge: Option<String>,
+    pub cli_available: bool,
+    pub authenticated: bool,
+    pub remote_url: Option<String>,
+    pub error: Option<String>,
+    pub pr: Option<ForgePrInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ForgePrCreateParams {
+    pub cwd: String,
+    pub title: String,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub base_ref: Option<String>,
+    #[serde(default)]
+    pub draft: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ForgePrMergeParams {
+    pub cwd: String,
+    /// `"squash"`, `"merge"`, or `"rebase"`.
+    pub method: String,
+    #[serde(default)]
+    pub auto: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ForgeActionResult {
+    pub message: String,
+    pub status: ForgePrStatusResult,
+}
+
+// --- embedded terminal (PTY) ------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TerminalCreateParams {
+    pub cwd: String,
+    pub cols: u16,
+    pub rows: u16,
+    #[serde(default)]
+    pub shell: Option<String>,
+    /// Optional human name / label (used when backed by herdr-core).
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Reattach to an existing herdr-core terminal address if provided and still live.
+    #[serde(default)]
+    pub attach_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TerminalCreateResult {
+    pub id: String,
+    pub shell: String,
+    /// `"herdr"` when backed by persistent herdr-core, or `"pty"` for built-in fallback PTY.
+    #[serde(default)]
+    pub backend: String,
+    #[serde(default)]
+    pub persistent: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TerminalSessionInfo {
+    pub id: String,
+    pub cwd: String,
+    pub agent: String,
+    pub alive: bool,
+    pub backend: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TerminalListResult {
+    pub herdr_available: bool,
+    pub terminals: Vec<TerminalSessionInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TerminalInputParams {
+    pub id: String,
+    pub data: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TerminalResizeParams {
+    pub id: String,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TerminalCloseParams {
+    pub id: String,
+    /// When `false` on a persistent herdr-core terminal, only detach the view without killing the terminal.
+    #[serde(default)]
+    pub kill: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TerminalProfilesResult {
+    pub shells: Vec<String>,
+    #[serde(default)]
+    pub herdr_available: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
