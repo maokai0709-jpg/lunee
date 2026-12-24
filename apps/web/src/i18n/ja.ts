@@ -184,6 +184,7 @@ export const ja: Record<MessageKey, string> = {
   "group.completedOne": "1 ステップ完了",
   "item.turnEnd": "{duration}",
   "item.turnTokens": "入力 {input} · 出力 {output}",
+  "item.turnCredits": "{credits} クレジット",
   "item.turnDetails": "このターンの詳細",
   "item.turnStarted": "{time} 開始",
   "item.turnTook": "所要 {duration}",

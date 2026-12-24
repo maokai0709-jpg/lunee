@@ -406,17 +406,15 @@ impl Config {
 
     pub fn request(&self, id: &str, value: &str) -> Result<(&'static str, Value)> {
         if self.modern.iter().any(|option| option.id == id) {
-            let value = if self.boolean.iter().any(|option| option == id) {
-                json!(value
+            let params = if self.boolean.iter().any(|option| option == id) {
+                let parsed = value
                     .parse::<bool>()
-                    .map_err(|_| bad_content("Invalid ACP boolean value"))?)
+                    .map_err(|_| bad_content("Invalid ACP boolean value"))?;
+                json!({ "configId": id, "type": "boolean", "value": parsed })
             } else {
-                json!(value)
+                json!({ "configId": id, "value": value })
             };
-            return Ok((
-                "session/set_config_option",
-                json!({ "configId": id, "value": value }),
-            ));
+            return Ok(("session/set_config_option", params));
         }
         match self.legacy.get(id).map(|option| option.category) {
             Some(ConfigCategory::Mode) => Ok(("session/set_mode", json!({ "modeId": value }))),
@@ -531,10 +529,25 @@ fn config_choice(
 ) -> Option<ConfigChoice> {
     let id = string(value, key).or_else(|| string(value, "id"))?;
     let danger = is_danger_choice(option_id, category, &id);
+    let description = string(value, "description").or_else(|| {
+        value["credits"]
+            .as_str()
+            .or_else(|| value["_meta"]["credits"].as_str())
+            .or_else(|| value["_meta"]["multiplier"].as_str())
+            .map(str::to_owned)
+            .or_else(|| {
+                value["multiplier"]
+                    .as_f64()
+                    .or_else(|| value["creditRatio"].as_f64())
+                    .or_else(|| value["_meta"]["multiplier"].as_f64())
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .map(|v| format!("{v}x"))
+            })
+    });
     Some(ConfigChoice {
         name: string(value, "name").unwrap_or_else(|| id.clone()),
         value: id,
-        description: string(value, "description"),
+        description,
         group: group.map(str::to_owned),
         danger,
     })
@@ -836,7 +849,10 @@ mod tests {
         // Boolean encoding stays tracked for merged boolean options.
         let (method, params) = config.request("auto_commit", "false").unwrap();
         assert_eq!(method, "session/set_config_option");
-        assert_eq!(params, json!({ "configId": "auto_commit", "value": false }));
+        assert_eq!(
+            params,
+            json!({ "configId": "auto_commit", "type": "boolean", "value": false })
+        );
     }
 
     #[test]

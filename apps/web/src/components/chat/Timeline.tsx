@@ -1896,7 +1896,7 @@ function ScrollingTimeline({
         }}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none [overflow-anchor:none] [scrollbar-gutter:stable]"
       >
-        <div ref={attachContent} className="mx-auto w-full max-w-(--chat-content-max-width) px-(--workspace-gutter) pt-4 pb-8">
+        <div ref={attachContent} className="mx-auto w-full max-w-(--chat-content-max-width) px-(--workspace-gutter) pt-4 pb-8 sm:px-14">
           {canLoadMore ? (
             <div className="mb-4 flex justify-center">
               <Button

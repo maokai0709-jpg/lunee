@@ -992,7 +992,7 @@ fn rollout_usage(info: &Value) -> Option<ThreadUsage> {
                 None
             },
             context_window: None,
-            context_percent: None,
+            ..TokenUsage::default()
         };
         (usage != TokenUsage::default()).then(|| {
             usage.context_window = window;
@@ -1621,7 +1621,7 @@ mod tests {
                     reasoning: Some(3),
                     context_used: Some(50),
                     context_window: Some(828_400),
-                    context_percent: None,
+                    ..TokenUsage::default()
                 }),
                 total: Some(TokenUsage {
                     input: Some(100),
@@ -1630,7 +1630,7 @@ mod tests {
                     reasoning: Some(6),
                     context_used: None,
                     context_window: Some(828_400),
-                    context_percent: None,
+                    ..TokenUsage::default()
                 }),
                 rate_limits: Vec::new(),
             }

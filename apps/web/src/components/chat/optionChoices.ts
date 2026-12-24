@@ -2,7 +2,23 @@ import type { ConfigOption } from "~/api/types";
 import type { Translate } from "~/i18n";
 import { en, type MessageKey } from "~/i18n/en";
 
-export type Choice = ConfigOption["choices"][number] & { label: string; section: string };
+export type Choice = ConfigOption["choices"][number] & { label: string; section: string; multiplier?: string | null };
+
+const MULTIPLIER_RE = /(?:^|[\s(·])(?:x\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*x)(?:$|[\s)·,]|credits?\b)/i;
+
+/** Extracts a credit multiplier such as `0.29x`, `x0.53`, `1x`, or `x0.00 credits` from agent text. */
+export function extractMultiplier(...texts: (string | null | undefined)[]): string | null {
+  for (const text of texts) {
+    if (!text) continue;
+    const match = MULTIPLIER_RE.exec(text);
+    const raw = match?.[1] ?? match?.[2];
+    if (!raw) continue;
+    const num = Number.parseFloat(raw);
+    if (!Number.isFinite(num) || num < 0) continue;
+    return num === 0 ? "0x" : `${Number(num.toFixed(4))}x`;
+  }
+  return null;
+}
 
 const DANGER_TERMS = [
   "bypass",
@@ -61,7 +77,8 @@ export function prepare(option: ConfigOption, t: Translate): Choice[] {
   const suffixed = option.choices.length > 1 && option.choices.every((choice) => / · [^·]+$/.test(choice.name));
   const text = (value: string) => (option.category === "model" ? value : optionText(t, value));
   return option.choices.map((choice) => {
-    const known = { ...choice, danger: isDangerChoice(option, choice), description: choice.description && text(choice.description) };
+    const multiplier = option.category === "model" ? extractMultiplier(choice.description, choice.name) : null;
+    const known = { ...choice, danger: isDangerChoice(option, choice), description: choice.description && text(choice.description), multiplier };
     if (choice.group || !suffixed) return { ...known, label: text(readable(choice)), section: choice.group ?? "" };
     const index = choice.name.lastIndexOf(" · ");
     return { ...known, label: text(choice.name.slice(0, index)), section: choice.name.slice(index + 3) };
@@ -75,4 +92,14 @@ export function recordedLabel(option: ConfigOption | undefined, value: string, t
   const id = /^claude-(.+?)(?:-\d{8})?$/.exec(value)?.[1];
   if (!id) return /^[a-z]+$/i.test(value) ? optionText(t, readable({ name: value, value })) : value;
   return id.replace(/(\d)-(?=\d)/g, "$1.").split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+}
+
+/** Finds an agent's own selectable context-window option (for example CodeBuddy's `context_window`). */
+export function findNativeContextOption(options: ConfigOption[]): ConfigOption | undefined {
+  return options.find(
+    (o) =>
+      o.category !== "model" &&
+      o.choices.length > 0 &&
+      (o.id.toLowerCase().includes("context") || o.name.toLowerCase().includes("context")),
+  );
 }

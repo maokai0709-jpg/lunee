@@ -184,6 +184,7 @@ export const ko: Record<MessageKey, string> = {
   "group.completedOne": "1단계 완료",
   "item.turnEnd": "{duration}",
   "item.turnTokens": "입력 {input} · 출력 {output}",
+  "item.turnCredits": "{credits} 크레딧",
   "item.turnDetails": "이 턴의 세부 정보",
   "item.turnStarted": "{time} 시작",
   "item.turnTook": "{duration} 소요",

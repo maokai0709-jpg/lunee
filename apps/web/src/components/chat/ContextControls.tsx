@@ -4,6 +4,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger, Popover, PopoverPopup, PopoverT
 import { formatTokens } from "~/lib/format";
 import { cn } from "~/lib/utils";
 import { savePrefs, usePrefs } from "~/state/prefs";
+import { findNativeContextOption } from "./optionChoices";
 import { composerControlClass } from "./OptionPicker";
 
 export const CONTEXT_WINDOW_PRESETS = [
@@ -99,6 +100,8 @@ export function ContextWindowPicker({
     usage,
   });
 
+  if (findNativeContextOption(options)) return null;
+
   const applyChoice = (value: number) => {
     const nextThread = { ...byThread };
     const nextAgent = { ...byAgent };
@@ -111,25 +114,6 @@ export function ContextWindowPicker({
       else delete nextAgent[agentId];
     }
     savePrefs({ contextWindowByThread: nextThread, contextWindowByAgent: nextAgent }, true);
-
-    // Wire to native agent context option if present
-    const ctxOpt = options.find(
-      (o) =>
-        o.category !== "model" &&
-        (o.id.toLowerCase().includes("context") || o.name.toLowerCase().includes("context")),
-    );
-    if (ctxOpt && value > 0) {
-      const compact = formatContextCompact(value).toLowerCase();
-      const matched = ctxOpt.choices.find(
-        (c) =>
-          c.value.toLowerCase().includes(compact) ||
-          c.name.toLowerCase().includes(compact) ||
-          c.value === String(value),
-      );
-      if (matched && matched.value !== ctxOpt.currentValue) {
-        onOptionChange(ctxOpt.id, matched.value);
-      }
-    }
 
     // If Claude model has a [1m] variant vs standard 200K variant, switch cleanly
     if (modelOption && (value === 1_000_000 || value === 200_000)) {
@@ -222,7 +206,7 @@ export function ContextRingButton({
         <PopoverTrigger
           data-testid="context-ring-indicator"
           aria-label={label}
-          className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0 -rotate-90">
             <circle

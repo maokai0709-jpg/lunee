@@ -184,6 +184,7 @@ export const fr: Record<MessageKey, string> = {
   "group.completedOne": "1 étape terminée",
   "item.turnEnd": "{duration}",
   "item.turnTokens": "{input} ent · {output} sort",
+  "item.turnCredits": "{credits} crédits",
   "item.turnDetails": "Détails de ce tour",
   "item.turnStarted": "Début {time}",
   "item.turnTook": "durée {duration}",

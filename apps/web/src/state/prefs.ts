@@ -270,7 +270,7 @@ const CHAT_WIDTHS = ["standard", "wide", "full"] as const;
 
 export const FONT_SCALE_PX: Record<FontScale, number> = {
   compact: 13,
-  default: 14,
+  default: 15,
   large: 15.5,
   xlarge: 17,
 };

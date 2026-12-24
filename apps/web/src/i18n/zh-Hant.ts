@@ -184,6 +184,7 @@ export const zhHant: Record<MessageKey, string> = {
   "group.completedOne": "已完成 1 個步驟",
   "item.turnEnd": "{duration}",
   "item.turnTokens": "輸入 {input} · 輸出 {output}",
+  "item.turnCredits": "{credits} 積分",
   "item.turnDetails": "本輪詳情",
   "item.turnStarted": "{time} 開始",
   "item.turnTook": "用時 {duration}",

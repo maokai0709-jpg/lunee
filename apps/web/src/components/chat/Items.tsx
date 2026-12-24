@@ -6,6 +6,7 @@ import {
   CircleCheckIcon,
   CircleDashedIcon,
   CircleDotIcon,
+  ClockIcon,
   CopyIcon,
   FileIcon,
   FilePenIcon,
@@ -29,7 +30,7 @@ import {
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ConfigOption, Item, ItemOf, ToolKind } from "~/api/types";
 import { htmlLangTag, type Translate, useLang, useT } from "~/i18n";
-import { clockTime, formatCountdown, formatDuration, formatTokens, startTime } from "~/lib/format";
+import { clockTime, formatCostUsd, formatCountdown, formatCredits, formatDuration, formatTokens, fullDateTime } from "~/lib/format";
 import { cn, copyText } from "~/lib/utils";
 import { actions, useStore } from "~/state/store";
 import { AgentIcon } from "../AgentIcon";
@@ -718,7 +719,6 @@ export const TurnEnd = memo(function TurnEnd({
   forkLabel?: string;
 }) {
   const t = useT();
-  const lang = useLang();
   const forkText = forkLabel ?? t("item.forkFromHere");
   const stopLabel = item.stopReason !== "end_turn" ? t(`item.stop.${item.stopReason}`) : null;
   const duration = item.durationMs != null ? t("item.turnEnd", { duration: formatDuration(item.durationMs) }) : null;
@@ -726,21 +726,28 @@ export const TurnEnd = memo(function TurnEnd({
     item.usage && (item.usage.input != null || item.usage.output != null)
       ? t("item.turnTokens", { input: formatTokens(item.usage.input), output: formatTokens(item.usage.output) })
       : null;
+  const charge =
+    item.usage?.credits != null && item.usage.credits > 0
+      ? t("item.turnCredits", { credits: formatCredits(item.usage.credits) })
+      : item.usage?.costUsd != null && item.usage.costUsd > 0
+        ? formatCostUsd(item.usage.costUsd)
+        : null;
   const { model, effort, thinkingMs } = item.run ?? {};
   const setup = [
     model && recordedLabel(options?.find((option) => option.category === "model"), model, t),
     effort && recordedLabel(options?.find((option) => option.category === "thought_level"), effort, t),
   ].filter(Boolean).join(" · ");
-  const started = turn?.startedAt != null ? t("item.turnStarted", { time: startTime(turn.startedAt, htmlLangTag(lang)) }) : null;
+  const startedText = turn?.startedAt != null ? fullDateTime(turn.startedAt) : null;
+  const started = startedText ? t("item.turnStarted", { time: startedText }) : null;
   const details = [
     [started, duration && t("item.turnTook", { duration })].filter(Boolean).join(" · "),
     thinkingMs ? t("item.turnThinking", { duration: formatDuration(Math.max(1000, thinkingMs)) }) : "",
-    tokens ?? "",
+    [tokens, charge].filter(Boolean).join(" · "),
   ].filter(Boolean);
   const hasCopy = !!answerText?.trim();
-  if (!stopLabel && !setup && !duration && !tokens && !hasCopy && !onFork) return null;
+  if (!stopLabel && !setup && !duration && !tokens && !charge && !hasCopy && !onFork && !startedText) return null;
 
-  const meta = [turn?.changed ? setup : "", duration ?? tokens ?? ""].filter(Boolean).join(" · ") || setup;
+  const meta = [turn?.changed ? setup : "", duration ?? tokens ?? "", charge ?? ""].filter(Boolean).join(" · ") || setup;
   return (
     <div className="group/turn-footer flex items-center gap-2 px-0.5 pt-0.5 text-[11px] tabular-nums text-muted-foreground/75">
       {stopLabel ? (
@@ -780,6 +787,12 @@ export const TurnEnd = memo(function TurnEnd({
             {details.map((line) => <span key={line}>{line}</span>)}
           </PopoverPopup>
         </Popover>
+      ) : null}
+      {startedText ? (
+        <span className="ml-auto inline-flex shrink-0 select-none items-center gap-1">
+          <ClockIcon className="size-3 shrink-0" />
+          <span>{startedText}</span>
+        </span>
       ) : null}
     </div>
   );

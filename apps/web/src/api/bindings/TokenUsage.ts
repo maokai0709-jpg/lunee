@@ -8,4 +8,12 @@ contextUsed: number | null, contextWindow: number | null,
 /**
  * How full the context is, from an agent that reports only that and no token counts.
  */
-contextPercent?: number, };
+contextPercent?: number, 
+/**
+ * Cost of this turn in US dollars, when reported by the agent.
+ */
+costUsd?: number, 
+/**
+ * Credits consumed by this turn, when reported by the agent.
+ */
+credits?: number, };

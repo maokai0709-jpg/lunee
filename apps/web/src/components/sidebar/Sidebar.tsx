@@ -27,6 +27,7 @@ import {
   ArrowUpIcon,
   PinIcon,
   PinOffIcon,
+  PlusIcon,
   ScrollTextIcon,
   SearchIcon,
   SettingsIcon,
@@ -1560,22 +1561,18 @@ export function SidebarContent() {
               <PanelLeftCloseIcon />
             </Button>
           </Tip>
-        </div>
-        <div className="flex shrink-0 flex-col gap-1 px-2 pb-2">
-          <div className="flex items-center gap-1 pointer-coarse:gap-1.5">
+          <div className="ms-auto flex items-center gap-0.5">
             <Tip label={paletteKey ? `${t("sidebar.search")} · ${formatShortcut(paletteKey)}` : t("sidebar.search")} side="bottom">
-              <button
-                type="button"
+              <Button
+                size="icon-sm"
+                variant="ghost-muted"
+                aria-label={t("sidebar.search")}
                 aria-keyshortcuts={ariaShortcut(paletteKey)}
                 onClick={() => useStore.setState({ paletteOpen: true })}
-                className={cn(
-                  rowBase,
-                  "h-8 min-w-0 flex-1 gap-2 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground active:bg-sidebar-row-active",
-                )}
+                className="text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground active:bg-sidebar-row-active"
               >
-                <SearchIcon className="size-4 shrink-0 text-sidebar-muted-foreground transition-colors group-hover/sidebar-row:text-sidebar-foreground" />
-                <span className="min-w-0 flex-1 truncate font-medium">{t("sidebar.search")}</span>
-              </button>
+                <SearchIcon />
+              </Button>
             </Tip>
             <Tip label={t("sidebar.newThread")} side="bottom">
               <Button
@@ -1584,25 +1581,25 @@ export function SidebarContent() {
                 aria-label={t("sidebar.newThread")}
                 aria-current={route.view === "new" && !route.projectPath ? "page" : undefined}
                 onClick={() => actions.navigate({ view: "new", projectPath: null, agentId: null })}
-                className="size-7 shrink-0 text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground active:bg-sidebar-row-active pointer-coarse:after:min-w-9"
+                className="text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground active:bg-sidebar-row-active"
               >
-                <SquarePenIcon />
+                <PlusIcon />
               </Button>
             </Tip>
           </div>
-          {scope === "lunee" ? (
-            <div className="mt-1 flex items-center px-1">
-              <button
-                type="button"
-                onClick={() => setSidebarScope("all")}
-                className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-sidebar-border/80 bg-sidebar-row-hover/70 px-2 text-xs text-sidebar-foreground/85 transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-              >
-                <span>{t("sidebar.scopeLuneeFull")}</span>
-                <XIcon className="size-3 text-sidebar-muted-foreground" />
-              </button>
-            </div>
-          ) : null}
         </div>
+        {scope === "lunee" ? (
+          <div className="flex shrink-0 items-center px-3 pb-2">
+            <button
+              type="button"
+              onClick={() => setSidebarScope("all")}
+              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-sidebar-border/80 bg-sidebar-row-hover/70 px-2 text-xs text-sidebar-foreground/85 transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+            >
+              <span>{t("sidebar.scopeLuneeFull")}</span>
+              <XIcon className="size-3 text-sidebar-muted-foreground" />
+            </button>
+          </div>
+        ) : null}
         <VirtualRows
           rows={rows}
           activeId={activeId}

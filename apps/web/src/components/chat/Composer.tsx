@@ -898,10 +898,10 @@ export function Composer(props: ComposerProps) {
               submit();
             }
           }}
-          className="block max-h-[calc(var(--lunee-viewport-height,100dvh)*0.4)] min-h-[46px] w-full resize-none bg-transparent px-4 pt-4 pb-1 text-base leading-[1.4] text-foreground outline-none placeholder:text-placeholder disabled:cursor-not-allowed sm:text-sm"
+          className="block max-h-[calc(var(--lunee-viewport-height,100dvh)*0.4)] min-h-[66px] w-full resize-none bg-transparent px-4 pt-4 pb-1 text-base leading-[1.4] text-foreground outline-none placeholder:text-placeholder disabled:cursor-not-allowed sm:text-[15px]"
         />
-        <div className="flex items-end gap-1.5 px-4 pt-2 pb-3">
-          <div className="flex min-w-0 flex-1 items-center gap-x-0.5">
+        <div className="flex min-h-[52px] items-end gap-1.5 px-4 pt-2 pb-3">
+          <div className="flex min-h-9 min-w-0 flex-1 items-center gap-x-0.5 sm:min-h-8">
             <Menu>
               <Tip label={t("composer.add")}>
                 <MenuTrigger disabled={props.readOnly} className={cn(composerControlClass, "px-1.5")} aria-label={t("composer.add")}>
@@ -985,14 +985,6 @@ export function Composer(props: ComposerProps) {
                   </PopoverPopup>
                 </Popover>
               ) : null}
-              <ContextWindowPicker
-                threadId={props.threadId}
-                agentId={props.agent?.id ?? null}
-                options={props.options}
-                usage={props.usage}
-                disabled={props.readOnly}
-                onOptionChange={props.onOptionChange}
-              />
             </div>
             <div ref={probeRef} aria-hidden inert className="pointer-events-none invisible absolute top-0 left-0 flex w-max items-center">
               {primary.map((option) => (
@@ -1021,44 +1013,54 @@ export function Composer(props: ComposerProps) {
               event.target.value = "";
             }}
           />
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-0.5">
+            <ContextWindowPicker
+              threadId={props.threadId}
+              agentId={props.agent?.id ?? null}
+              options={props.options}
+              usage={props.usage}
+              disabled={props.readOnly}
+              onOptionChange={props.onOptionChange}
+            />
             {showContext ? (
               <ContextRingButton used={context?.tokens?.used ?? 0} window={context?.tokens?.window ?? 0} usage={props.usage} />
             ) : null}
             {!props.readOnly && window.isSecureContext ? (
               <VoiceButton contextTerms={voiceContextTerms} onTranscript={insertTranscript} />
             ) : null}
-            {stop ? (
-              <Tip label={stop.label}>
-                <button
-                  type="button"
-                  aria-label={stop.label}
-                  onClick={stop.run}
-                  className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-[0_1px_rgb(255_255_255/16%)] transition-colors hover:bg-destructive sm:size-8"
-                >
-                  {stopIcon}
-                </button>
-              </Tip>
-            ) : null}
-            {!stop || hasContent ? (
-              <Tip label={props.sendBlocked ?? (props.running ? (props.midTurnInput ? t("composer.steer") : t("composer.queue")) : t("composer.send"))}>
-                <button
-                  type="button"
-                  aria-label={t("composer.send")}
-                  disabled={!canSend}
-                  onClick={() => submit()}
-                  className="relative flex size-9 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs shadow-message-action/24 transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] enabled:hover:scale-105 enabled:hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none sm:size-8"
-                >
-                  {sending ? (
-                    <Spinner className="size-3.5" />
-                  ) : (
-                    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-                      <path d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  )}
-                </button>
-              </Tip>
-            ) : null}
+            <div className="ms-1.5 flex shrink-0 items-center gap-1.5">
+              {stop ? (
+                <Tip label={stop.label}>
+                  <button
+                    type="button"
+                    aria-label={stop.label}
+                    onClick={stop.run}
+                    className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-[0_1px_rgb(255_255_255/16%)] transition-colors hover:bg-destructive sm:size-8"
+                  >
+                    {stopIcon}
+                  </button>
+                </Tip>
+              ) : null}
+              {!stop || hasContent ? (
+                <Tip label={props.sendBlocked ?? (props.running ? (props.midTurnInput ? t("composer.steer") : t("composer.queue")) : t("composer.send"))}>
+                  <button
+                    type="button"
+                    aria-label={t("composer.send")}
+                    disabled={!canSend}
+                    onClick={() => submit()}
+                    className="relative flex size-9 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs shadow-message-action/24 transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] enabled:hover:scale-105 enabled:hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none sm:size-8"
+                  >
+                    {sending ? (
+                      <Spinner className="size-3.5" />
+                    ) : (
+                      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                        <path d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    )}
+                  </button>
+                </Tip>
+              ) : null}
+            </div>
           </div>
         </div>
       </div>

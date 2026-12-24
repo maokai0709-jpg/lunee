@@ -44,6 +44,13 @@ export function startTime(ts: number, locale?: string, now = new Date()) {
   return date.toLocaleString(activeLocale(locale), { month: "short", day: "numeric", ...year, ...time });
 }
 
+/** Local timestamp in `YYYY-MM-DD HH:mm:ss`. */
+export function fullDateTime(ts: number) {
+  const date = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
 export function formatDuration(ms: number | null | undefined) {
   if (ms == null) return "";
   const seconds = Math.round(ms / 1000);
@@ -65,6 +72,15 @@ export function formatTokens(n: number | null | undefined) {
   if (n < 1000) return String(n);
   if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace(/\.0$/, "")}k`;
   return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+}
+
+export function formatCredits(n: number) {
+  return n.toFixed(n < 1 ? 3 : n < 10 ? 2 : 1).replace(/\.?0+$/, "");
+}
+
+export function formatCostUsd(n: number) {
+  if (n < 0.01) return `$${n.toFixed(4).replace(/0+$/, "").replace(/\.$/, "")}`;
+  return `$${n.toFixed(2)}`;
 }
 
 export function formatBytes(n: number) {

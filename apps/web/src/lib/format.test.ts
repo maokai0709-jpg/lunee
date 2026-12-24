@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { basename, contextLevel, formatBytes, formatCountdown, normalizePathKey, relativeToCwd, samePath, shortVersion, tildePath } from "./format";
+import { basename, contextLevel, formatBytes, formatCostUsd, formatCountdown, formatCredits, fullDateTime, normalizePathKey, relativeToCwd, samePath, shortVersion, tildePath } from "./format";
 
 describe("contextLevel", () => {
   const usage = { input: 9, cachedInput: null, output: null, reasoning: null, contextUsed: null, contextWindow: null };
@@ -81,5 +81,18 @@ describe("small formatters", () => {
     expect(shortVersion("devin 3000.16.11 (75828d707425)")).toBe("3000.16.11");
     expect(shortVersion("2.1.346 (Claude Code)")).toBe("2.1.346");
     expect(shortVersion("0.174.0-alpha.17")).toBe("0.174.0-alpha.17");
+  });
+
+  it("formats full local timestamps", () => {
+    expect(fullDateTime(new Date(2026, 11, 24, 22, 31, 11).getTime())).toBe("2026-12-24 22:31:11");
+    expect(fullDateTime(new Date(2026, 0, 2, 3, 4, 5).getTime())).toBe("2026-01-02 03:04:05");
+  });
+
+  it("formats credits and USD cost", () => {
+    expect(formatCredits(12)).toBe("12");
+    expect(formatCredits(1.5)).toBe("1.5");
+    expect(formatCredits(0.25)).toBe("0.25");
+    expect(formatCostUsd(0.0032)).toBe("$0.0032");
+    expect(formatCostUsd(0.12)).toBe("$0.12");
   });
 });

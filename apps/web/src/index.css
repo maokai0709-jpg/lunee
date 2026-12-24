@@ -24,7 +24,7 @@
   --workspace-topbar-height: 48px;
   --sidebar-width: 256px;
   --chat-content-max-width: 51.25rem;
-  --chat-code-size: 0.9em;
+  --chat-code-size: 0.8em;
   --workspace-gutter: 0.75rem;
   --composer-outline: color-mix(in srgb, var(--foreground) 8%, transparent);
   --composer-highlight: transparent;
@@ -77,8 +77,8 @@
 }
 
 @theme {
-  --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "Microsoft YaHei UI", "PingFang SC", sans-serif;
-  --font-mono: "SF Mono", "SFMono-Regular", Menlo, Consolas, "Cascadia Mono", "Liberation Mono", "Microsoft YaHei UI", "PingFang SC", monospace;
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --font-mono: "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", "PingFang SC", "Microsoft YaHei UI", monospace;
   --font-serif: "Iowan Old Style", "Georgia", "Noto Serif SC", "Songti SC", "STSong", serif;
 }
 
@@ -446,6 +446,7 @@ html.dark[data-paper-grain="true"]::after {
 .chat-prose {
   font-family: var(--chat-font-family, var(--font-sans));
   font-size: var(--chat-font-size, inherit);
+  line-height: 1.5;
 }
 .chat-markdown {
   overflow-wrap: anywhere;
@@ -657,7 +658,7 @@ html.dark[data-paper-grain="true"]::after {
   -webkit-box-decoration-break: clone;
   background: color-mix(in srgb, var(--foreground) 9%, transparent);
   padding: 0.1em 0.35em;
-  font-size: 0.85em;
+  font-size: 0.8em;
 }
 .chat-markdown strong {
   font-weight: 650;

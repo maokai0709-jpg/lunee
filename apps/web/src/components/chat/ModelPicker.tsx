@@ -6,6 +6,7 @@ import { cn } from "~/lib/utils";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/overlay";
 import { composerControlClass } from "./OptionPicker";
 import { groupModels, matchesQuery, type ModelChoice } from "./modelGroups";
+import { extractMultiplier } from "./optionChoices";
 
 /**
  * Paseo-style model browser for catalogs that span several providers / routing groups: a search box
@@ -54,7 +55,7 @@ export function ModelPicker({
 
   const triggerClass = cn(
     composerControlClass,
-    iconOnly ? "px-1.5" : "min-w-0 shrink min-w-[5.5rem] max-w-[13rem]",
+    iconOnly ? "px-1.5" : "min-w-0 shrink min-w-[5.5rem] max-w-full",
   );
   return (
     <Popover
@@ -73,7 +74,7 @@ export function ModelPicker({
     >
       <PopoverTrigger disabled={disabled} className={triggerClass} aria-label={option.name} title={tooltip} data-model-picker>
         {iconOnly ? null : (
-          <span className={cn("min-w-0 max-w-44 truncate", !current && !option.currentValue && "text-muted-foreground")}>{label}</span>
+          <span className={cn("min-w-0 truncate", !current && !option.currentValue && "text-muted-foreground")}>{label}</span>
         )}
         <ChevronDownIcon className="-me-1 size-3 shrink-0 opacity-70" />
       </PopoverTrigger>
@@ -154,6 +155,12 @@ export function ModelPicker({
                     {choice.label}
                     {choice.hint ? <span className="ms-1.5 font-mono text-2xs text-muted-foreground">{choice.hint}</span> : null}
                   </span>
+                  {(() => {
+                    const multiplier = extractMultiplier(choice.description, choice.label);
+                    return multiplier ? (
+                      <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">{multiplier}</span>
+                    ) : null;
+                  })()}
                   {searching && choice.section ? (
                     <span className="max-w-28 shrink-0 truncate text-xs text-muted-foreground">{choice.section}</span>
                   ) : null}

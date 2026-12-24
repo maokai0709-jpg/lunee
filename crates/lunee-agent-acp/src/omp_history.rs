@@ -12,8 +12,8 @@ use std::{
 };
 
 use serde_json::Value;
-use lunee_agent_api::{SessionRecord, Transcript};
-use lunee_proto::{ItemKind, TokenUsage};
+use lunee_agent_api::{ItemDraft, SessionRecord, Transcript};
+use lunee_proto::{ItemKind, StopReason, TokenUsage, TurnRun};
 
 use crate::{mapping, SpawnSpec};
 
@@ -208,21 +208,22 @@ fn parse_usage(value: &Value) -> Option<TokenUsage> {
     let input = value["input"].as_u64();
     let output = value["output"].as_u64();
     let cached_input = value["cacheRead"].as_u64();
-    if input.is_none() && output.is_none() && cached_input.is_none() {
+    let cost_usd = value["cost"]["total"]
+        .as_f64()
+        .filter(|&v| v.is_finite() && v > 0.0);
+    if input.is_none() && output.is_none() && cached_input.is_none() && cost_usd.is_none() {
         return None;
     }
     Some(TokenUsage {
         input,
         output,
         cached_input,
-        reasoning: None,
-        context_used: None,
-        context_window: None,
-        context_percent: None,
+        cost_usd,
+        ..TokenUsage::default()
     })
 }
 
-fn read_turns(path: &Path) -> Vec<TurnFacts> {
+fn read_all_turns(path: &Path) -> Vec<TurnFacts> {
     let Ok(data) = fs::read_to_string(path) else {
         return Vec::new();
     };
@@ -240,9 +241,7 @@ fn read_turns(path: &Path) -> Vec<TurnFacts> {
         match message["role"].as_str() {
             Some("user") => {
                 if let Some(prev) = current.take() {
-                    if prev.completed {
-                        turns.push(prev);
-                    }
+                    turns.push(prev);
                 }
                 current = Some(TurnFacts {
                     user_ts: ts,
@@ -273,11 +272,144 @@ fn read_turns(path: &Path) -> Vec<TurnFacts> {
         }
     }
     if let Some(last) = current {
-        if last.completed {
-            turns.push(last);
-        }
+        turns.push(last);
     }
     turns
+}
+
+#[cfg(test)]
+fn read_turns(path: &Path) -> Vec<TurnFacts> {
+    read_all_turns(path)
+        .into_iter()
+        .filter(|turn| turn.completed)
+        .collect()
+}
+
+fn turn_duration(turn: &TurnFacts) -> Option<u64> {
+    let (Some(start), Some(end)) = (turn.user_ts, turn.end_ts) else {
+        return None;
+    };
+    u64::try_from(end.checked_sub(start)?).ok()
+}
+
+fn fill_turn_end(
+    ts: &mut Option<i64>,
+    duration_ms: &mut Option<u64>,
+    usage: &mut Option<TokenUsage>,
+    run: &mut TurnRun,
+    turn: &TurnFacts,
+) {
+    *ts = ts.or(turn.end_ts);
+    if duration_ms.is_none() {
+        *duration_ms = turn_duration(turn);
+    }
+    if usage.is_none() {
+        *usage = turn.usage.clone();
+    }
+    if run.model.is_none() {
+        run.model.clone_from(&turn.model);
+    }
+}
+
+fn synthetic_turn_end(turn_id: &str, turn: &TurnFacts) -> ItemDraft {
+    ItemDraft::turn_end(
+        turn_id,
+        StopReason::EndTurn,
+        turn.end_ts,
+        turn_duration(turn),
+        turn.usage.clone(),
+    )
+    .with_run(TurnRun {
+        model: turn.model.clone(),
+        ..TurnRun::default()
+    })
+}
+
+fn apply_turns(transcript: &mut Transcript, all_turns: &[TurnFacts]) {
+    if all_turns.is_empty() {
+        return;
+    }
+    let replay_user_count = transcript
+        .items
+        .iter()
+        .filter(|item| matches!(item.kind, ItemKind::UserMessage { .. }))
+        .count();
+    let matched: Vec<&TurnFacts> = if all_turns.len() == replay_user_count {
+        all_turns.iter().collect()
+    } else {
+        let completed: Vec<&TurnFacts> = all_turns.iter().filter(|t| t.completed).collect();
+        if completed.len() == replay_user_count {
+            completed
+        } else {
+            if transcript.usage.last_turn.is_none() {
+                if let Some(last_usage) = all_turns.iter().rev().find_map(|t| t.usage.clone()) {
+                    transcript.usage.last_turn = Some(last_usage);
+                }
+            }
+            return;
+        }
+    };
+
+    let old_items = std::mem::take(&mut transcript.items);
+    let mut new_items = Vec::with_capacity(old_items.len() + 1);
+    let mut current: Option<(usize, String, bool)> = None;
+    let mut next_idx = 0usize;
+
+    for mut item in old_items {
+        match &mut item.kind {
+            ItemKind::UserMessage { .. } => {
+                if let Some((idx, turn_id, saw_end)) = current.take() {
+                    if !saw_end {
+                        if let Some(turn) = matched.get(idx).filter(|t| t.completed) {
+                            new_items.push(synthetic_turn_end(&turn_id, turn));
+                        }
+                    }
+                }
+                let idx = next_idx;
+                next_idx += 1;
+                if let Some(turn) = matched.get(idx) {
+                    item.ts = item.ts.or(turn.user_ts);
+                }
+                let turn_id = item
+                    .turn_id
+                    .clone()
+                    .unwrap_or_else(|| format!("replay:{}", item.id));
+                current = Some((idx, turn_id, false));
+                new_items.push(item);
+            }
+            ItemKind::TurnEnd {
+                usage,
+                duration_ms,
+                run,
+                ..
+            } => {
+                if let Some((idx, _, saw_end)) = current.as_mut() {
+                    *saw_end = true;
+                    if let Some(turn) = matched.get(*idx) {
+                        fill_turn_end(&mut item.ts, duration_ms, usage, run, turn);
+                    }
+                }
+                new_items.push(item);
+            }
+            _ => {
+                new_items.push(item);
+            }
+        }
+    }
+    if let Some((idx, turn_id, saw_end)) = current {
+        if !saw_end {
+            if let Some(turn) = matched.get(idx).filter(|t| t.completed) {
+                new_items.push(synthetic_turn_end(&turn_id, turn));
+            }
+        }
+    }
+    transcript.items = new_items;
+
+    if transcript.usage.last_turn.is_none() {
+        if let Some(last_usage) = all_turns.iter().rev().find_map(|t| t.usage.clone()) {
+            transcript.usage.last_turn = Some(last_usage);
+        }
+    }
 }
 
 pub(crate) async fn enrich_replay(spec: &SpawnSpec, native_id: &str, transcript: &mut Transcript) {
@@ -291,76 +423,13 @@ pub(crate) async fn enrich_replay(spec: &SpawnSpec, native_id: &str, transcript:
     let turns = tokio::task::spawn_blocking(move || {
         let files = session_files(&root);
         let file = files.get(&id)?;
-        Some(read_turns(&file.path))
+        Some(read_all_turns(&file.path))
     })
     .await
     .ok()
     .flatten()
     .unwrap_or_default();
-    if turns.is_empty() {
-        return;
-    }
-
-    let replay_turn_count = transcript
-        .items
-        .iter()
-        .filter(|item| matches!(item.kind, ItemKind::TurnEnd { .. }))
-        .count();
-    if turns.len() != replay_turn_count {
-        if transcript.usage.last_turn.is_none() {
-            if let Some(last_usage) = turns.iter().rev().find_map(|t| t.usage.clone()) {
-                transcript.usage.last_turn = Some(last_usage);
-            }
-        }
-        return;
-    }
-
-    let mut turn_idx = 0usize;
-    let mut saw_user_in_turn = false;
-    for item in &mut transcript.items {
-        match &mut item.kind {
-            ItemKind::UserMessage { .. } => {
-                if saw_user_in_turn {
-                    turn_idx += 1;
-                }
-                saw_user_in_turn = true;
-                if let Some(turn) = turns.get(turn_idx) {
-                    item.ts = item.ts.or(turn.user_ts);
-                }
-            }
-            ItemKind::TurnEnd {
-                usage,
-                duration_ms,
-                run,
-                ..
-            } => {
-                if let Some(turn) = turns.get(turn_idx) {
-                    item.ts = item.ts.or(turn.end_ts);
-                    if duration_ms.is_none() {
-                        if let (Some(start), Some(end)) = (turn.user_ts, turn.end_ts) {
-                            if end >= start {
-                                *duration_ms = Some((end - start) as u64);
-                            }
-                        }
-                    }
-                    if usage.is_none() {
-                        *usage = turn.usage.clone();
-                    }
-                    if run.model.is_none() {
-                        run.model.clone_from(&turn.model);
-                    }
-                }
-                turn_idx += 1;
-                saw_user_in_turn = false;
-            }
-            _ => {}
-        }
-    }
-    if transcript.usage.last_turn.is_none() {
-        if let Some(last_usage) = turns.iter().rev().find_map(|t| t.usage.clone()) {
-            transcript.usage.last_turn = Some(last_usage);
-        }
-    }
+    apply_turns(transcript, &turns);
 }
 
 #[cfg(test)]
@@ -449,6 +518,107 @@ mod tests {
         assert_eq!(
             turns[2].user_ts,
             mapping::timestamp(&serde_json::json!("2026-12-24T14:18:28.708Z"))
+        );
+    }
+
+    #[test]
+    fn apply_turns_synthesizes_final_turn_end_and_matches_completed_or_all_turns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("omp.jsonl");
+        let lines = [
+            r#"{"type":"message","timestamp":"2026-12-24T14:28:32.564Z","message":{"role":"user","content":[{"type":"text","text":"测试"}]}}"#,
+            r#"{"type":"message","timestamp":"2026-12-24T14:28:37.016Z","message":{"role":"assistant","stopReason":"stop","provider":"magpie","model":"m1"}}"#,
+            r#"{"type":"message","timestamp":"2026-12-24T14:30:00.000Z","message":{"role":"user","content":[{"type":"text","text":"测试"}]}}"#,
+            r#"{"type":"message","timestamp":"2026-12-24T14:30:05.000Z","message":{"role":"assistant","stopReason":"aborted"}}"#,
+            r#"{"type":"message","timestamp":"2026-12-24T16:59:25.238Z","message":{"role":"user","content":[{"type":"text","text":"测试"}]}}"#,
+            r#"{"type":"message","timestamp":"2026-12-24T16:59:29.606Z","message":{"role":"assistant","stopReason":"stop","provider":"magpie","model":"m2"}}"#,
+        ];
+        fs::write(&path, lines.join("\n")).unwrap();
+        let all_turns = read_all_turns(&path);
+
+        let user = |id: &str, tid: &str| ItemDraft {
+            id: id.into(),
+            ts: None,
+            turn_id: Some(tid.into()),
+            kind: ItemKind::UserMessage {
+                content: vec![ContentBlock::Text {
+                    text: "测试".into(),
+                }],
+            },
+        };
+        let agent = |id: &str, tid: &str| ItemDraft {
+            id: id.into(),
+            ts: None,
+            turn_id: Some(tid.into()),
+            kind: ItemKind::AgentMessage {
+                text: "ok".into(),
+                streaming: false,
+            },
+        };
+
+        // Case A: all 3 user turns replayed, no trailing TurnEnd.
+        let mut t_all = Transcript {
+            items: vec![
+                user("u1", "replay:u1"),
+                agent("a1", "replay:u1"),
+                ItemDraft::turn_end("replay:u1", StopReason::EndTurn, None, None, None),
+                user("u2", "replay:u2"),
+                user("u3", "replay:u3"),
+                agent("a3", "replay:u3"),
+            ],
+            ..Transcript::default()
+        };
+        apply_turns(&mut t_all, &all_turns);
+        let ends: Vec<_> = t_all
+            .items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                ItemKind::TurnEnd {
+                    duration_ms, run, ..
+                } => Some((item.turn_id.as_deref(), *duration_ms, run.model.as_deref())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ends,
+            vec![
+                (Some("replay:u1"), Some(4452), Some("magpie/m1")),
+                (Some("replay:u3"), Some(4368), Some("magpie/m2")),
+            ]
+        );
+        assert_eq!(
+            t_all.items.iter().find(|i| i.id == "u3").unwrap().ts,
+            mapping::timestamp(&serde_json::json!("2026-12-24T16:59:25.238Z"))
+        );
+
+        // Case B: only 2 completed user turns replayed, no trailing TurnEnd.
+        let mut t_completed = Transcript {
+            items: vec![
+                user("u1", "replay:u1"),
+                agent("a1", "replay:u1"),
+                ItemDraft::turn_end("replay:u1", StopReason::EndTurn, None, None, None),
+                user("u3", "replay:u3"),
+                agent("a3", "replay:u3"),
+            ],
+            ..Transcript::default()
+        };
+        apply_turns(&mut t_completed, &all_turns);
+        let ends: Vec<_> = t_completed
+            .items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                ItemKind::TurnEnd {
+                    duration_ms, run, ..
+                } => Some((item.turn_id.as_deref(), *duration_ms, run.model.as_deref())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ends,
+            vec![
+                (Some("replay:u1"), Some(4452), Some("magpie/m1")),
+                (Some("replay:u3"), Some(4368), Some("magpie/m2")),
+            ]
         );
     }
 }

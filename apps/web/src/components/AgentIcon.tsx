@@ -2,6 +2,7 @@
 import { BotIcon } from "lucide-react";
 import type { SVGProps } from "react";
 import antigravityPng from "~/assets/antigravity.png";
+import codebuddyPng from "~/assets/codebuddy.png";
 import { cn } from "~/lib/utils";
 
 type IconProps = SVGProps<SVGSVGElement>;
@@ -181,11 +182,10 @@ function DeepSeekMark({ className, ...props }: IconProps) {
   );
 }
 
-function CodeBuddyMark({ className, ...props }: IconProps) {
+function CodeBuddyMark(props: IconProps) {
   return (
-    <svg {...props} viewBox="0 0 24 24" className={cn("fill-none stroke-[#10b981] dark:stroke-[#34d399]", className)} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="4" y="4.5" width="16" height="15" rx="4.5" />
-      <path d="M9.5 9.5 7.5 12l2 2.5M14.5 9.5l2 2.5-2 2.5M12.6 9l-1.2 6" />
+    <svg {...props} viewBox="0 0 128 128" fill="none">
+      <image href={codebuddyPng} width="128" height="128" />
     </svg>
   );
 }

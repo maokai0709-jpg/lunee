@@ -966,6 +966,100 @@ fn model_state_option(state: &Value) -> Option<ConfigOption> {
     })
 }
 
+fn normalize_credit_multiplier(raw: &str) -> Option<String> {
+    let lower = raw.trim().to_ascii_lowercase();
+    let token = lower
+        .strip_prefix('x')
+        .unwrap_or(&lower)
+        .trim_start()
+        .split_whitespace()
+        .next()?
+        .trim_end_matches('x');
+    let parsed: f64 = token.parse().ok()?;
+    if !parsed.is_finite() || parsed < 0.0 {
+        return None;
+    }
+    if parsed == 0.0 {
+        return Some("0x".into());
+    }
+    let formatted = format!("{parsed:.4}")
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_owned();
+    Some(format!("{formatted}x"))
+}
+
+fn codebuddy_model_credits_in(dir: &Path) -> HashMap<String, String> {
+    let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let name = path.file_name()?.to_str()?;
+            if !name.starts_with("entry_") || !name.ends_with(".info") {
+                return None;
+            }
+            let meta = entry.metadata().ok()?;
+            if !meta.is_file() || meta.len() > 1_048_576 {
+                return None;
+            }
+            Some((meta.modified().ok()?, path))
+        })
+        .collect();
+    entries.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, path) in entries {
+        let Ok(data) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if !data.contains("\"credits\"") || !data.contains("\"models\"") {
+            continue;
+        }
+        let Ok(json) = serde_json::from_str::<Value>(&data) else {
+            continue;
+        };
+        let Some(items) = json.as_array() else {
+            continue;
+        };
+        let mut map = HashMap::new();
+        for item in items {
+            let Some(models) = item["data"]["models"].as_array() else {
+                continue;
+            };
+            for model in models {
+                let Some(id) = model["id"].as_str().filter(|s| !s.is_empty()) else {
+                    continue;
+                };
+                let Some(credits) = model["credits"].as_str() else {
+                    continue;
+                };
+                if let Some(badge) = normalize_credit_multiplier(credits) {
+                    map.insert(id.to_owned(), badge);
+                }
+            }
+        }
+        if !map.is_empty() {
+            return map;
+        }
+    }
+    HashMap::new()
+}
+
+fn codebuddy_model_credits(spec: &SpawnSpec) -> HashMap<String, String> {
+    let home_key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let Some(home) = spec
+        .env
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(home_key))
+        .map(|(_, value)| PathBuf::from(value))
+        .or_else(std::env::home_dir)
+        .filter(|path| path.is_absolute())
+    else {
+        return HashMap::new();
+    };
+    codebuddy_model_credits_in(&home.join(".codebuddy/local_storage"))
+}
+
 /// CodeBuddy names every model it accepts in `codebuddy --help`
 /// (`--model <model> ... Currently supported: (a, b, c)`), so its list can be read without
 /// opening a session, which CodeBuddy would keep on disk as an empty transcript.
@@ -991,6 +1085,7 @@ async fn codebuddy_help_models(spec: &SpawnSpec) -> Option<ConfigOption> {
     let list = line.split("Currently supported:").nth(1)?;
     let list = list.trim().strip_prefix('(')?;
     let list = list.split(')').next()?;
+    let credits = codebuddy_model_credits(spec);
     let choices: Vec<ConfigChoice> = list
         .split(',')
         .map(str::trim)
@@ -998,7 +1093,7 @@ async fn codebuddy_help_models(spec: &SpawnSpec) -> Option<ConfigOption> {
         .map(|id| ConfigChoice {
             value: id.to_owned(),
             name: id.to_owned(),
-            description: None,
+            description: credits.get(id).cloned(),
             group: None,
             danger: false,
         })
@@ -2276,5 +2371,41 @@ mod tests {
         assert_eq!(option.choices[1].name, "model-no-selector");
         assert!(parse_omp_models_json(b"{}").is_none());
         assert!(parse_omp_models_json(b"not json").is_none());
+    }
+
+    #[test]
+    fn codebuddy_model_credits_parses_local_storage_multipliers() {
+        assert_eq!(
+            normalize_credit_multiplier("x0.29 credits").as_deref(),
+            Some("0.29x")
+        );
+        assert_eq!(
+            normalize_credit_multiplier("x0.00 credits").as_deref(),
+            Some("0x")
+        );
+        assert_eq!(normalize_credit_multiplier("x0.53").as_deref(), Some("0.53x"));
+        assert_eq!(
+            normalize_credit_multiplier("x0.7 credits").as_deref(),
+            Some("0.7x")
+        );
+        assert_eq!(normalize_credit_multiplier("free"), None);
+
+        let dir = tempfile::tempdir().unwrap();
+        let entry = serde_json::json!([
+            {
+                "data": {
+                    "models": [
+                        { "id": "hy4std", "name": "Hy4", "credits": "x0.29 credits" },
+                        { "id": "hy4.1-flash", "name": "Hy4.1 flash", "credits": "x0.00 credits" },
+                        { "id": "qwen4-max", "name": "Qwen4-Max", "credits": "x0.53" }
+                    ]
+                }
+            }
+        ]);
+        std::fs::write(dir.path().join("entry_test.info"), entry.to_string()).unwrap();
+        let credits = codebuddy_model_credits_in(dir.path());
+        assert_eq!(credits.get("hy4std").map(String::as_str), Some("0.29x"));
+        assert_eq!(credits.get("hy4.1-flash").map(String::as_str), Some("0x"));
+        assert_eq!(credits.get("qwen4-max").map(String::as_str), Some("0.53x"));
     }
 }

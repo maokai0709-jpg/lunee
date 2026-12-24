@@ -182,6 +182,7 @@ export const en = {
   "group.completedOne": "Completed 1 step",
   "item.turnEnd": "{duration}",
   "item.turnTokens": "{input} in · {output} out",
+  "item.turnCredits": "{credits} credits",
   "item.turnDetails": "Turn details",
   "item.turnStarted": "Started {time}",
   "item.turnTook": "took {duration}",

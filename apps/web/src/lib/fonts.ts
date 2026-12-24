@@ -1,8 +1,8 @@
 export const DEFAULT_SANS_FONT_STACK =
-  '"Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "Microsoft YaHei UI", "PingFang SC", sans-serif';
+  'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, "PingFang SC", "Microsoft YaHei UI", sans-serif';
 
 export const DEFAULT_MONO_FONT_STACK =
-  '"SF Mono", "SFMono-Regular", Menlo, Consolas, "Cascadia Mono", "Liberation Mono", "Microsoft YaHei UI", "PingFang SC", monospace';
+  '"SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", "PingFang SC", "Microsoft YaHei UI", monospace';
 
 export const DEFAULT_SERIF_FONT_STACK =
   '"Iowan Old Style", "Georgia", "Noto Serif SC", "Songti SC", "STSong", serif';

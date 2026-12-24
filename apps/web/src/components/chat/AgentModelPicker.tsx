@@ -14,6 +14,7 @@ import { useStore } from "~/state/store";
 import { AgentIcon } from "../AgentIcon";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
+import { extractMultiplier } from "./optionChoices";
 import { composerControlClass } from "./OptionPicker";
 
 export interface AgentModelSelection {
@@ -30,6 +31,7 @@ interface SearchRow {
   choice: ConfigChoice | null;
   displayName: string;
   subtitle: string | null;
+  multiplier: string | null;
 }
 
 function cleanModelName(choice: ConfigChoice): string {
@@ -131,13 +133,16 @@ export function AgentModelPicker({
             const label = cleanModelName(choice);
             const hay = (agent.name + " " + agent.id + " " + label + " " + choice.value + " " + (choice.description ?? "")).toLowerCase();
             if (hay.includes(trimmedQuery)) {
+              const multiplier = extractMultiplier(choice.description, choice.name);
+              const desc = choice.description && choice.description !== multiplier ? choice.description : null;
               out.push({
                 key: agent.id + "::" + choice.value,
                 agent,
                 modelOptionId: opt.id,
                 choice,
                 displayName: label,
-                subtitle: choice.value !== label ? choice.value : (choice.description ?? null),
+                subtitle: choice.value !== label ? choice.value : desc,
+                multiplier,
               });
             }
           }
@@ -148,6 +153,7 @@ export function AgentModelPicker({
             choice: null,
             displayName: agent.name,
             subtitle: t("agentModelPicker.defaultModel"),
+            multiplier: null,
           });
         }
       }
@@ -159,13 +165,16 @@ export function AgentModelPicker({
     if (opt && opt.choices.length > 0) {
       return opt.choices.map((choice) => {
         const label = cleanModelName(choice);
+        const multiplier = extractMultiplier(choice.description, choice.name);
+        const desc = choice.description && choice.description !== multiplier ? choice.description : null;
         return {
           key: focusedAgent.id + "::" + choice.value,
           agent: focusedAgent,
           modelOptionId: opt.id,
           choice,
           displayName: label,
-          subtitle: choice.value !== label ? choice.value : (choice.description ?? null),
+          subtitle: choice.value !== label ? choice.value : desc,
+          multiplier,
         };
       });
     }
@@ -176,6 +185,7 @@ export function AgentModelPicker({
         choice: null,
         displayName: focusedAgent.name,
         subtitle: t("agentModelPicker.defaultModel"),
+        multiplier: null,
       },
     ];
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -227,11 +237,12 @@ export function AgentModelPicker({
         title={activeAgent ? activeAgent.name + " · " + triggerLabel : triggerLabel}
         className={cn(
           composerControlClass,
+          "min-w-0 max-w-full shrink",
           switchedBadge && "bg-primary/10 text-primary hover:bg-primary/15",
         )}
       >
         {activeAgent ? <AgentIcon agentId={activeAgent.id} className="size-3.5 shrink-0" /> : null}
-        <span className="max-w-48 truncate">{triggerLabel}</span>
+        <span className="min-w-0 truncate">{triggerLabel}</span>
         <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
       </PopoverTrigger>
       <PopoverPopup
@@ -386,6 +397,11 @@ export function AgentModelPicker({
                           </span>
                         ) : null}
                       </span>
+                      {row.multiplier ? (
+                        <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                          {row.multiplier}
+                        </span>
+                      ) : null}
                       {searching ? (
                         <span className="max-w-24 shrink-0 truncate rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
                           {row.agent.name}

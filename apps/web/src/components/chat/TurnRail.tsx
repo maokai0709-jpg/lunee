@@ -12,7 +12,7 @@ import { Tip } from "../ui/overlay";
 
 const PREVIEW = 160;
 const SPACING = 8;
-const STRIP_LEFT = 8;
+const STRIP_LEFT = 12;
 const STRIP_WIDTH = 16;
 /** Free space the rail needs left of the conversation text. */
 export const TURN_RAIL_GUTTER = STRIP_LEFT + STRIP_WIDTH + 4;
@@ -116,9 +116,9 @@ export function useTurnStepper(enabled: boolean, step: (delta: -1 | 1) => void) 
 
 function fisheye(distance: number | null) {
   if (distance === 0) return "scale-x-100";
-  if (distance === 1) return "scale-x-[0.75]";
-  if (distance === 2) return "scale-x-[0.5625]";
-  return "scale-x-[0.375]";
+  if (distance === 1) return "scale-x-[0.8125]";
+  if (distance === 2) return "scale-x-[0.625]";
+  return "scale-x-[0.5]";
 }
 
 /** A short rail in the left gutter with one strip per user turn, modelled on T3 Code's timeline

@@ -1676,6 +1676,18 @@ impl State {
     }
 
     fn update_usage(&mut self, value: &Value) {
+        let cost_usd = value["cost"]["amount"]
+            .as_f64()
+            .filter(|&v| v.is_finite() && v > 0.0)
+            .filter(|_| {
+                matches!(
+                    value["cost"]["currency"].as_str(),
+                    None | Some("USD" | "usd")
+                )
+            });
+        let credits = value["credits"]
+            .as_f64()
+            .filter(|&v| v.is_finite() && v > 0.0);
         let usage = TokenUsage {
             context_used: value["used"].as_u64(),
             context_window: value["size"].as_u64(),
@@ -1683,7 +1695,9 @@ impl State {
             cached_input: value["cachedInputTokens"].as_u64(),
             output: value["outputTokens"].as_u64(),
             reasoning: value["reasoningTokens"].as_u64(),
-            context_percent: None,
+            cost_usd,
+            credits,
+            ..TokenUsage::default()
         };
         if usage != TokenUsage::default() {
             self.record_usage(usage);
