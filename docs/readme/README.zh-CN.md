@@ -1,165 +1,145 @@
 <p align="center">
-  <img src="../../apps/desktop/icon.svg" width="80" height="80" alt="Lunee 图标">
+  <img src="../../apps/desktop/icon.png" width="88" height="88" alt="Lunee 图标">
 </p>
 
 <h1 align="center">Lunee</h1>
 
 <p align="center">
-  用一个轻量、干净的窗口，驱动你电脑上已经装好的编程代理。
+  用一个轻量原生窗口，统一管理本机所有编码 Agent、终端与 Git 工作流。
 </p>
 
 <p align="center">
-  <a href="../remote.md">远程访问</a> ·
-  <a href="../ARCHITECTURE.md">架构说明</a> ·
-  <a href="../../CONTRIBUTING.md">参与贡献</a>
+  <a href="#功能亮点">功能亮点</a> ·
+  <a href="#支持的-agent">Agent</a> ·
+  <a href="#远程访问">远程访问</a> ·
+  <a href="#从源码构建">构建</a> ·
+  <a href="../ARCHITECTURE.md">架构</a>
 </p>
 
 <p align="center">
   <a href="../../README.md">English</a> ·
-  <strong>简体中文</strong> ·
-  <a href="README.zh-Hant.md">繁體中文</a> ·
-  <a href="README.ja.md">日本語</a> ·
-  <a href="README.ko.md">한국어</a> ·
-  <a href="README.es.md">Español</a> ·
-  <a href="README.de.md">Deutsch</a> ·
-  <a href="README.fr.md">Français</a>
+  <strong>简体中文</strong>
 </p>
 
 <p align="center">
-  <img src="../images/zh/hero.webp" width="100%" alt="T3 Chat 深色主题下的 Lunee，展示 Codex 会话与工具日志">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.1.0-7c5cdb">
+  <img alt="Rust" src="https://img.shields.io/badge/core-Rust-000000?logo=rust">
+  <img alt="Tauri 2" src="https://img.shields.io/badge/desktop-Tauri%202-24C8DB?logo=tauri&logoColor=white">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue">
 </p>
 
-**Lunee**（法语“玻璃”，读作 vair）是一个轻量原生界面，默认支持 **24 个内置编程代理**——覆盖 **Claude Code**、**Codex**、**Cursor**、**Antigravity**、**Gemini CLI**、**DeepSeek Harness**、**Grok**、**GitHub Copilot**、**OpenCode**、**Cline**、**CodeBuddy / WorkBuddy**、**Kiro**、**Devin**、**Pi**、**TRAE CLI**、**Rovo CLI** 等主流工具，以及任意 [Agent Client Protocol](https://agentclientprotocol.com)（ACP）代理，界面参照 [T3 Code](https://github.com/pingdotgg/t3code) 打造。
+**Lunee** 是一个轻量、快速的桌面端与无头 Web 客户端，内置 **26 个编码 Agent**——包括 **Claude Code**、**Codex**、**Antigravity**、**omp**、**Cursor**、**Gemini CLI**、**DeepSeek Harness**、**GitHub Copilot**、**OpenCode**、**Cline**、**Kiro**、**Devin**、**Qoder CN** 等——并支持任意自定义 [Agent Client Protocol](https://agentclientprotocol.com)（ACP）命令。
 
-## 为什么叫「玻璃」
+它直接启动本机已安装的官方 Agent 二进制文件，在同一侧边栏以只读方式索引和搜索历史会话，并内置包含 **文件**、**Git**（含错落提交图、分支与 PR）和持久化 **`herdr-core` 终端** 的多标签工作区。
 
-- **像玻璃一样透明直达。** 你的输入原样传给官方原生程序——不注入系统提示词、不包一层工具，也不改动配置。`CLAUDE.md`、`config.toml`、hooks、skills、自定义网关和订阅额度全部照常工作，原始日志面板可随时核对每一帧收发。唯一由 Lunee 自己写的请求是可选的自动标题，默认关闭。
-- **原生轻量体验。** 单 Rust 核心（约 14 MB）搭配系统 WebView（空闲内存约 40 MB，无 Electron 与 Node），内置只读 Git Diff、10 套可定制主题、可选离线语音输入和 8 种界面语言。
-- **零侵入，退出即净。** 自身数据只写在 `~/.lunee`（可用 `LUNEE_HOME` 改目录）和你在**设置 → 存储**里选的文件夹，只读打开各家历史库，绝不往项目里塞隐藏配置，退出时清理整棵子进程树；改名或删除对话走该代理自己的命令，和你在它里面操作一样；Lunee 自己的数据会自动清理，并在**设置 → 存储**分项列出；删掉应用和这些文件夹即彻底卸载；开了**登录时在后台启动**的话先把它关掉。
-- **跨代理同一侧边栏。** 统一浏览 Lunee、官方桌面端和 CLI 的本地会话，支持中英文全文检索，并直接点开代理调用产生的关联子会话（例如 Claude Code 启动的 `codex exec`）。
-- **手机与多设备私密远控。** 支持同一 Wi-Fi 局域网、Tailscale Serve 或自备 HTTPS 反向代理，从手机、平板或另一台电脑随时查看会话、审批权限并中途插话；HTTPS 下支持手机添加到主屏幕与推送提醒（见下方[连接手机或其他设备](#连接手机或其他设备)）。
+## 功能亮点
 
-## 界面一览
+- **统一入口，默认克制。** 直接使用你本机已有的登录态、hooks、skills、自定义网关与 MCP 服务启动原生 Agent。所有 Agent **默认关闭**，按需在 **设置 → Agent** 中手动开启（不影响浏览已有历史会话）。
+- **可选原生系统提示词。** 支持在设置中配置全局系统提示词，并通过各 Agent 的原生参数传入（而非把包装文案拼接到用户消息里）。
+- **对话与终端混排标签页。** 主标签栏支持并排多开 Agent 对话与持久化终端 Tab；新建工作区时可选择 **对话** 或 **终端**（支持填写初始启动命令）。终端内运行 Agent 时，标签标题会自动更新。
+- **`herdr-core` 持久化终端。** 桌面端发布包内置 [`herdr-core`](https://herdr.dev)（`hc`，Apache-2.0），并以 `portable-pty` 作为回退；终端会话在切换标签页和重连后继续保持，显式关闭标签页时清理进程。
+- **右侧多标签工作区（`文件 | Git | 终端`）：**
+  - **文件：** 目录树浏览、内联查看与编辑（原子写入与修改时间冲突检测）、新建/重命名/复制/删除，以及沙盒 HTML 预览。
+  - **Git → 更改：** 支持 `未提交` / `全部` / `已提交` 切换，暂存/取消暂存、提交/追加提交、拉取/推送/同步、Stash、放弃更改、Unified/Split Diff、忽略空白、自动换行，以及可直接发回输入框的行内 Review 评论。
+  - **Git → 提交图：** 紧凑单行错落 SVG 提交图（最多 10 条彩色并行泳道）、合并双环节点、本地/远端/标签彩色胶囊与 `+N` 折叠、关键词筛选，以及右侧 `⋯` 菜单（分离头指针检出、创建分支/标签、拣选、还原、软/混合/硬重置、在终端发起交互式变基、合并、变基、与 `HEAD` 比较、复制哈希/标题）。
+  - **Git → 分支：** 新建、搜索、切换（工作区有改动时可一键自动 Stash 后切换）、合并、删除（会先安全移除干净的关联 worktree）。
+  - **Git → PR：** 集成原生 `gh` / `glab`，查看 PR/MR 状态、创建与合并。
+- **固定项目与跨工具历史。** 添加并固定项目目录，即使暂无会话也不会消失；支持跨工具全文检索（含中文）、查看关联子会话以及任意会话的原始通信日志。
+- **轻量原生与清晰数据边界。** 单一 Rust 核心 + 系统 WebView（无 Electron、无内置 Node/Chromium）。Lunee 自身数据仅写入 `~/.lunee`（可用 `LUNEE_HOME` 覆盖），其他工具的数据只读访问，不污染项目目录，退出时清理受管子进程。
+- **日常体验细节。** 10 套内置与自定义主题、8 种界面语言、底部主机系统资源监控、点阵活动指示器、可选离线语音输入，以及窗口内远程主机切换。
 
-**10 套内置与自定义主题**
+## 支持的 Agent
 
-![外观设置页展示全部 10 套内置主题](../images/zh/themes.webp)
-
-<details>
-<summary>展开更多截图：原始通信日志、权限审批与关联子会话</summary>
-
-#### 原始通信日志与启动命令行
-
-![Codex 会话旁展开的原始通信日志面板](../images/zh/raw-log.webp)
-
-#### 权限审批卡片与暖白纸感主题
-
-![Devin 权限请求与暖白纸感浅色主题](../images/zh/permission.webp)
-
-#### Claude Code 发起的关联子会话
-
-![Claude Code 会话右侧展开的 Codex 子会话](../images/zh/linked-child.webp)
-
-</details>
-
-## 支持的代理
-
-Lunee 直接按各家官方协议拉起代理，并完整保留你本机的配置、登录态与可用功能：
-
-| 代理 | 接入协议 | 完整保留的本机配置 |
+| 分类 | Agent | 接入方式 |
 |---|---|---|
-| **Claude Code** | `claude -p`（双向 `stream-json`） | `CLAUDE.md`、hooks、skills、插件、MCP、登录态 |
-| **Codex** | `codex app-server` | `~/.codex/config.toml`、ChatGPT / API 登录、自定义网关、MCP |
-| **22 个内置 ACP 代理**<br>Cursor、Antigravity、Gemini CLI、GitHub Copilot、DeepSeek Harness、Grok、OpenCode、Cline、CodeBuddy / WorkBuddy、Qwen Code、Kimi Code、Kiro、Devin、Pi、TRAE CLI、Rovo CLI、Goose、Factory Droid、Amp、Auggie、Mistral Vibe、Kilo | 官方 ACP（`acp` / `--acp` / `acp serve` / `--profile acp`）与社区 ACP 桥接器（`amp-acp`、`pi-acp`） | 各代理自身的工具、设置与认证状态 |
-| **自定义 ACP** | 任意 stdio ACP 命令 | 在**设置 → 代理**中自行添加 |
+| **原生**（2） | **Claude Code**、**Codex** | `claude -p`（`stream-json`）、`codex app-server` |
+| **内置 ACP**（24） | **Antigravity**、**Devin**、**Kiro**、**Gemini CLI**、**OpenCode**、**Cursor**、**GitHub Copilot**、**Goose**、**Cline**、**Kimi Code**、**Qwen Code**、**Factory Droid**、**Amp**、**Auggie**、**Mistral Vibe**、**Kilo**、**Grok**、**DeepSeek Harness**、**CodeBuddy (WorkBuddy)**、**Pi**、**TRAE CLI**、**Rovo CLI**、**omp**、**Qoder CN** | 官方 ACP 模式与社区 stdio ACP 适配器 |
+| **自定义 ACP** | 任意 stdio ACP 命令 | 在 **设置 → Agent** 中添加 |
 
-## 安装
+使用前请确保对应 Agent 已在宿主机安装并完成登录。
 
-前往 Releases 下载对应平台的桌面安装包或无窗口版 `lunee` CLI：
+## 远程访问
 
-- **Windows：** NSIS 安装包（`*-setup.exe`）与独立 `lunee` CLI。
-- **macOS：** Apple Silicon 与 Intel 版本的 `.dmg` / `.app` 与 `lunee` CLI。
-- **Linux：** `.deb` 与 `.AppImage`（x86_64），以及静态链接的 `lunee` CLI（x86_64 和 ARM64，Alpine 等 musl 系统也能直接运行）。
+Lunee 和编码 Agent 运行在宿主机或服务器上，**手机端无需单独下载原生 App**。在宿主机打开 **设置 → 远程访问**，通过二维码或配对码连接：
 
-Lunee 的数据都在 `~/.lunee`。快速对话和语音模型可以在**设置 → 存储**里换到其他磁盘；想把其余数据也搬走，或在 Windows 卸载时一并删除，见[数据目录](../desktop.md#data-folder)。
+| 模式 | 适用场景 | 特点 |
+|---|---|---|
+| **局域网** | 同一可信 Wi-Fi | 扫码即可在手机或电脑浏览器中配对使用 |
+| **Tailscale Serve** | 外出 / 移动网络 | 私有 tailnet HTTPS，支持添加到主屏幕、推送通知与语音输入 |
+| **HTTPS 反向代理** | 自有域名 / Linux 服务器 | 反向代理至 `127.0.0.1:47600`（`lunee serve --remote-url https://your-domain`） |
 
-发布包已启用应用内自动更新签名，暂未购买商业 OS 代码签名证书：
+在另一台安装 Lunee 桌面端的电脑上，也可通过侧边栏底部的主机切换器在同一窗口内切换本机与远程主机。
 
-- **Windows SmartScreen：** 点击**更多信息** → **仍要运行**。
-- **macOS Gatekeeper：** 如提示未验证开发者，在终端运行 `xattr -cr /Applications/Lunee.app`。
+完整配置说明见 **[docs/remote.md](../remote.md)**。
 
-### 无窗口模式（Headless）
+## 无头服务与 CLI
 
-不启桌面窗口，直接在浏览器里使用同一个本地核心：
+不打开桌面窗口，直接启动核心并在浏览器中访问：
 
 ```sh
 lunee serve --open
 ```
 
-常用命令：`lunee agents`、`lunee threads`、`lunee show <thread-id>` 与 `lunee probe`。开始前请确保本机已装好并登录至少一个受支持的代理。
+常用子命令：
 
-## 连接手机或其他设备
-
-Lunee 和编程代理都运行在你的主机（电脑或服务器）上，**不需要单独下载手机 App**。在主机打开 **设置 → 远程访问**，选一种连接方式后，用手机扫码或在其他设备输入配对码即可连接：
-
-| 使用场景 | 在 Lunee 里选 | 特点 |
-|---|---|---|
-| **同一 Wi-Fi（最快，零配置）** | **局域网** | 手机浏览器扫码即用，无需装额外软件（仅限可信局域网，不支持推送提醒） |
-| **出门 / 手机流量访问（推荐）** | **Tailscale Serve** | 走自己的私密加密网络（HTTPS），在外也能连，支持**添加到主屏幕、推送提醒和语音输入** |
-| **自有域名 / Linux 服务器** | **HTTPS 反向代理** | 用 Caddy / Nginx 反代到 `127.0.0.1:47600`（无窗口主机可运行 `lunee serve --remote-url https://你的域名`） |
-
-- **手机 / 平板（iOS & Android）：** 扫码或打开链接输入配对码即可使用。通过 **Tailscale 或 HTTPS 反代**连接时，可像原生 App 一样全屏使用并收通知：
-  - **iPhone / iPad（Safari）：** 点底部分享按钮 → **添加到主屏幕**，从桌面图标打开后按提示再配对一次，然后在 **设置 → 提醒与通知** 里开启**在这台设备上通知**。
-  - **Android（Chrome）：** 点右上角菜单 `⋮` → **安装应用**（或添加到主屏幕），随后开启**在这台设备上通知**。
-- **另一台电脑（Windows / macOS / Linux）：** 可直接用浏览器打开主机地址并配对；也可以在本机安装 Lunee 桌面端，在 **设置 → 远程访问 → 连接其他 Lunee 主机** 输入对方 HTTPS 地址，用独立窗口连接（主机在 HTTPS 下还可单独签发**主机管理**配对码，授权受信任设备远程添加项目与切换代理）。
-
-<p align="center">
-  <img src="../images/zh/phone.webp" width="220" alt="手机端布局中的交互式选项卡片">
-</p>
-
-> 详细步骤（Tailscale 一次性配置、Caddy 示例、无窗口服务器 SSH 隧道与安全边界）见 **[远程访问指南](../remote.md)**。
+- `lunee agents` — 查看检测到的 Agent 及二进制路径
+- `lunee threads` — 列出已索引的会话
+- `lunee show <thread-id>` — 查看指定会话详情
+- `lunee probe` — 探测 Agent 能力
 
 ## 从源码构建
 
-需要稳定版 Rust（见 [rust-toolchain.toml](../../rust-toolchain.toml)）、Node.js 24 与 pnpm 10（Linux 系统依赖见 [docs/desktop.md](../desktop.md)）。
+需要稳定版 Rust（[rust-toolchain.toml](../../rust-toolchain.toml)，MSRV `1.88`）、Node.js 24 和 pnpm 10。Linux 系统依赖见 [docs/desktop.md](../desktop.md)。
 
 ```sh
-# 1. 构建 Web 界面（编译期自动内嵌进 Rust 核心）
+# 1. 构建前端（构建时内嵌到 Rust 核心中）
 pnpm --dir apps/web install --frozen-lockfile
 pnpm --dir apps/web build
 
-# 2. 打包桌面客户端（或仅编译下方的无窗口 CLI）
-cd apps/desktop
-pnpm dlx @tauri-apps/cli build
-
-# 仅编译无窗口 CLI
+# 2. 构建无头 CLI
 cargo build --release -p lunee-cli --features claude,codex,acp,antigravity-store
 ./target/release/lunee serve --open
+
+# 或使用 Tauri 2 构建桌面应用
+cd apps/desktop
+pnpm dlx @tauri-apps/cli build
 ```
 
-提交 PR 前请确认以下检查全部通过：
+### macOS DMG 打包工作流
+
+仓库内置手动触发的 `macOS DMG` 工作流（[`.github/workflows/macos-dmg.yml`](../../.github/workflows/macos-dmg.yml)），支持选择 `arch`（`arm64` / `x64` / `both`）。流程包括构建前端、运行 `system_metrics::tests`、下载并 SHA-256 校验 `herdr-core` 侧车、打包 `.app` / `.dmg`、校验架构与签名并上传产物。
+
+由于桌面包暂未使用商业系统代码签名证书：
+
+- **macOS Gatekeeper：** 如提示未验证，可执行 `xattr -cr /Applications/Lunee.app`。
+- **Windows SmartScreen：** 点击 **更多信息** → **仍要运行**。
+
+### 常用检查
 
 ```sh
 pnpm --dir apps/web check:i18n
 pnpm --dir apps/web typecheck
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
+pnpm --dir apps/web test
+pnpm --dir apps/web build
+cargo test -p lunee-proto
 cargo test --workspace
 ```
 
 ## 文档
 
-- [远程访问指南](../remote.md) — Tailscale Serve、HTTPS 反向代理、局域网与配对权限边界
-- [架构说明](../ARCHITECTURE.md) — 核心设计、目录结构与可验证测试（英文）
-- [WebSocket / RPC 协议](../API.md) — 前后端通信接口契约（英文）
-- [桌面端说明](../desktop.md) — Tauri 2 构建、多平台打包与图标生成（英文）
-- [安全与数据边界](../../SECURITY.md) — 脱敏规则、存储清单与漏洞反馈（英文）
-- [Antigravity 说明](../agents/antigravity.md) & [验收清单](../ACCEPTANCE.md)（英文）
+- [远程访问](../remote.md) — 局域网、Tailscale Serve、HTTPS 反向代理与配对边界
+- [架构说明](../ARCHITECTURE.md) — 核心设计、存储布局与数据边界
+- [WebSocket / RPC API](../API.md) — 前后端通信协议
+- [桌面端说明](../desktop.md) — Tauri 2 构建、打包与图标
+- [安全策略](../../SECURITY.md) — 数据边界、脱敏规则与漏洞反馈
+- [贡献指南](../../CONTRIBUTING.md) — 开发流程与约定
+- [第三方许可说明](../../THIRD_PARTY_NOTICES.md) — 内置 `herdr-core` 许可信息
 
 ## 致谢
 
-- [T3 Code](https://github.com/pingdotgg/t3code) — 界面与交互设计基准；遵循 MIT 许可移植的展示层组件列于 [THIRD_PARTY_NOTICES.md](../../apps/web/THIRD_PARTY_NOTICES.md)。
-- [Agent Client Protocol](https://agentclientprotocol.com) — 让单个客户端统一接入各类编程代理。
+- [T3 Code](https://github.com/pingdotgg/t3code) — UI/UX 参考与 MIT 许可的展示组件（见 [apps/web/THIRD_PARTY_NOTICES.md](../../apps/web/THIRD_PARTY_NOTICES.md)）。
+- [Agent Client Protocol](https://agentclientprotocol.com) — 跨编码 Agent 的统一 stdio 协议。
+- [herdr-core](https://herdr.dev) — 桌面端内置的持久化终端侧车（Apache-2.0，包含 MIT 的 `libghostty-vt` 与 MIT / Apache-2.0 的 `simdutf`）。
 
 ## 许可证
 

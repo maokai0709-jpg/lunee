@@ -25,10 +25,6 @@
   <a href="README.fr.md">Français</a>
 </p>
 
-<p align="center">
-  <img src="../images/ko/hero.webp" width="100%" alt="T3 Chat 다크 테마에서 Codex 스레드를 표시하는 Lunee">
-</p>
-
 **Lunee**(프랑스어로 ‘유리’, 발음 vair)는 **Claude Code**, **Codex**, **Cursor**, **Antigravity**, **Gemini CLI**, **DeepSeek Harness**, **Grok**, **GitHub Copilot**, **OpenCode**, **Cline**, **CodeBuddy / WorkBuddy**, **Kiro**, **Devin**, **Pi**, **TRAE CLI**, **Rovo CLI** 등 **24개 기본 내장 코딩 에이전트**와 모든 [Agent Client Protocol](https://agentclientprotocol.com)(ACP) 도구를 위한 가벼운 네이티브 UI입니다. 인터페이스는 [T3 Code](https://github.com/pingdotgg/t3code)를 참고했습니다.
 
 ## 왜 이름이 ‘유리(Lunee)’인가요?
@@ -43,22 +39,14 @@
 
 **10가지 기본 및 사용자 지정 테마**
 
-![10가지 기본 테마 전체를 보여 주는 화면 스타일 설정](../images/ko/themes.webp)
-
 <details>
 <summary>더 많은 스크린샷 보기 — 원본 로그, 권한 승인, 연결된 하위 세션</summary>
 
 #### 원본 통신 로그 및 실행 명령
 
-![Codex 스레드 옆에 열린 원본 로그 패널](../images/ko/raw-log.webp)
-
 #### 승인 카드 및 웜 페이퍼 테마
 
-![웜 페이퍼 라이트 테마의 Devin 권한 요청 카드](../images/ko/permission.webp)
-
 #### 연결된 하위 세션
-
-![Claude Code 스레드에서 확인하는 Codex 하위 세션](../images/ko/linked-child.webp)
 
 </details>
 
@@ -112,10 +100,6 @@ Lunee와 코딩 에이전트는 호스트 컴퓨터(또는 서버)에서 실행�
   - **iPhone / iPad (Safari):** **공유 → 홈 화면에 추가** 후 아이콘으로 열어 필요 시 한 번 더 페어링하고, **설정 → 알림 → 이 기기에서 알림 받기**를 켜세요.
   - **Android (Chrome):** 우측 상단 `⋮` → **앱 설치**(또는 홈 화면에 추가) 후 **이 기기에서 알림 받기**를 켜세요.
 - **다른 컴퓨터 (Windows / macOS / Linux):** 브라우저에서 호스트 주소를 열거나, Lunee 데스크톱 앱의 **설정 → 원격 액세스 → 다른 Lunee 호스트에 연결**에 HTTPS 주소를 입력해 독립 창으로 연결할 수 있습니다(HTTPS에서는 호스트가 선택적으로 **호스트 관리** 페어링 코드를 발급해 신뢰하는 기기에서 프로젝트 추가 및 에이전트 전환을 허용할 수 있습니다).
-
-<p align="center">
-  <img src="../images/ko/phone.webp" width="220" alt="모바일 레이아웃의 대화형 질문 선택지">
-</p>
 
 > 자세한 설정(Tailscale 초기 구성, Caddy 예시, 헤드리스 서버 SSH 터널링, 권한 경계)은 **[원격 액세스 가이드](../remote.md)**를 참고하세요.
 

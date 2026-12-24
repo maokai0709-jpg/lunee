@@ -25,10 +25,6 @@
   <strong>Français</strong>
 </p>
 
-<p align="center">
-  <img src="../images/fr/hero.webp" width="100%" alt="Lunee avec le thème sombre T3 Chat affichant un fil Codex">
-</p>
-
 **Lunee** est une interface native légère pour **24 agents de code intégrés** — dont **Claude Code**, **Codex**, **Cursor**, **Antigravity**, **Gemini CLI**, **DeepSeek Harness**, **Grok**, **GitHub Copilot**, **OpenCode**, **Cline**, **CodeBuddy / WorkBuddy**, **Kiro**, **Devin**, **Pi**, **TRAE CLI** et **Rovo CLI** — ainsi que tout outil compatible avec le [Agent Client Protocol](https://agentclientprotocol.com) (ACP), dans une interface inspirée de [T3 Code](https://github.com/pingdotgg/t3code).
 
 ## Pourquoi « Lunee »
@@ -43,22 +39,14 @@
 
 **10 thèmes intégrés et personnalisés**
 
-![Réglages d’apparence présentant les 10 thèmes intégrés](../images/fr/themes.webp)
-
 <details>
 <summary>Plus de captures — journal brut, autorisations et sous-sessions liées</summary>
 
 #### Journal brut et ligne de commande
 
-![Panneau de journal brut à côté d’un fil Codex](../images/fr/raw-log.webp)
-
 #### Demande d’autorisation et thème Papier chaud
 
-![Demande d’autorisation Devin avec le thème clair Papier chaud](../images/fr/permission.webp)
-
 #### Sous-session liée
-
-![Fil Claude Code inspectant une sous-session Codex](../images/fr/linked-child.webp)
 
 </details>
 
@@ -112,10 +100,6 @@ Lunee et vos agents de code tournent sur la machine hôte (ordinateur ou serveur
   - **iPhone / iPad (Safari) :** Touchez **Partager → Sur l’écran d’accueil**, ouvrez depuis l’icône (réassociez si demandé), puis activez **Paramètres → Notifications → Notifications sur cet appareil**.
   - **Android (Chrome) :** Touchez `⋮` → **Installer l’application** (ou **Ajouter à l’écran d’accueil**), puis activez **Notifications sur cet appareil**.
 - **Autre ordinateur (Windows / macOS / Linux) :** Ouvrez l’URL de l’hôte dans un navigateur, ou utilisez l’application bureau via **Paramètres → Accès distant → Connexion à un autre hôte Lunee** pour ouvrir l’hôte distant dans sa propre fenêtre. En HTTPS, l’hôte peut aussi générer un code optionnel **Gestion de l’hôte** permettant à un appareil de confiance d’ajouter des projets et d’activer/désactiver des agents.
-
-<p align="center">
-  <img src="../images/fr/phone.webp" width="220" alt="Interface mobile affichant des choix interactifs">
-</p>
 
 > Guide complet (configuration Tailscale, exemple Caddy, tunnel SSH pour serveur sans interface et limites de permissions) : **[Guide d’accès distant](../remote.md)**.
 

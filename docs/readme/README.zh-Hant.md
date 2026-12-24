@@ -25,10 +25,6 @@
   <a href="README.fr.md">Français</a>
 </p>
 
-<p align="center">
-  <img src="../images/zh-Hant/hero.webp" width="100%" alt="T3 Chat 深色主題下的 Lunee，顯示 Codex 對話與工具日誌">
-</p>
-
 **Lunee**（法文「玻璃」，讀作 vair）是一款輕量原生介面，預設支援 **24 個內建程式設計代理**——涵蓋 **Claude Code**、**Codex**、**Cursor**、**Antigravity**、**Gemini CLI**、**DeepSeek Harness**、**Grok**、**GitHub Copilot**、**OpenCode**、**Cline**、**CodeBuddy / WorkBuddy**、**Kiro**、**Devin**、**Pi**、**TRAE CLI**、**Rovo CLI** 等工具，以及任何支援 [Agent Client Protocol](https://agentclientprotocol.com)（ACP）的代理，介面參照 [T3 Code](https://github.com/pingdotgg/t3code) 設計。
 
 ## 為什麼叫「玻璃」
@@ -43,22 +39,14 @@
 
 **10 款內建與自訂主題**
 
-![外觀設定頁面展示全部 10 款內建主題](../images/zh-Hant/themes.webp)
-
 <details>
 <summary>展開更多截圖：原始通訊日誌、權限核准與關聯子工作階段</summary>
 
 #### 原始通訊日誌與啟動命令列
 
-![Codex 對話旁展開的原始通訊日誌面板](../images/zh-Hant/raw-log.webp)
-
 #### 權限核准卡片與暖白紙感主題
 
-![Devin 權限請求與暖白紙感淺色主題](../images/zh-Hant/permission.webp)
-
 #### Claude Code 發起的關聯子工作階段
-
-![Claude Code 對話右側展開的 Codex 子工作階段](../images/zh-Hant/linked-child.webp)
 
 </details>
 
@@ -112,10 +100,6 @@ Lunee 與程式設計代理皆執行於你的主機（電腦或伺服器），**
   - **iPhone / iPad（Safari）：** 點選分享按鈕 → **加入主畫面**，從主畫面圖示開啟並依提示再次配對，再於 **設定 → 通知** 開啟**在這台裝置上通知**。
   - **Android（Chrome）：** 點選右上角 `⋮` → **安裝應用程式**（或加入主畫面），隨後開啟**在這台裝置上通知**。
 - **另一台電腦（Windows / macOS / Linux）：** 可直接用瀏覽器開啟主機位址配對；亦可在桌面版開啟 **設定 → 遠端存取 → 連接其他 Lunee 主機** 輸入對方 HTTPS 位址，以獨立視窗連線（主機於 HTTPS 下可另行簽發**主機管理**配對碼，授權受信任裝置遠端新增專案與切換代理）。
-
-<p align="center">
-  <img src="../images/zh-Hant/phone.webp" width="220" alt="手機版面中的互動式選項卡片">
-</p>
 
 > 詳細步驟（Tailscale 設定、Caddy 範例、無視窗伺服器 SSH 通道與權限邊界）請見 **[遠端存取指南](../remote.md)**。
 

@@ -25,10 +25,6 @@
   <a href="README.fr.md">Français</a>
 </p>
 
-<p align="center">
-  <img src="../images/ja/hero.webp" width="100%" alt="T3 Chat ダークテーマで Codex スレッドを表示している Lunee">
-</p>
-
 **Lunee**（フランス語で「ガラス」、発音は vair）は、**24 の組み込みコーディングエージェント**（**Claude Code**、**Codex**、**Cursor**、**Antigravity**、**Gemini CLI**、**DeepSeek Harness**、**Grok**、**GitHub Copilot**、**OpenCode**、**Cline**、**CodeBuddy / WorkBuddy**、**Kiro**、**Devin**、**Pi**、**TRAE CLI**、**Rovo CLI** など）とあらゆる [Agent Client Protocol](https://agentclientprotocol.com)（ACP）ツールに対応した軽量ネイティブ UI です。[T3 Code](https://github.com/pingdotgg/t3code) をベースに設計されています。
 
 ## なぜ「ガラス（Lunee）」なのか
@@ -43,22 +39,14 @@
 
 **10 種類の組み込み・カスタムテーマ**
 
-![全 10 種類の組み込みテーマを表示した外観設定画面](../images/ja/themes.webp)
-
 <details>
 <summary>その他のスクリーンショットを見る（生ログ・承認カード・子セッション）</summary>
 
 #### 生プロトコルログと起動コマンド
 
-![Codex スレッド横に開いた生ログパネル](../images/ja/raw-log.webp)
-
 #### 承認カードとウォームペーパーテーマ
 
-![ウォームペーパーテーマ上の Devin 権限リクエスト](../images/ja/permission.webp)
-
 #### リンクされた子セッション
-
-![Claude Code スレッド内で展開した Codex 子セッション](../images/ja/linked-child.webp)
 
 </details>
 
@@ -112,10 +100,6 @@ Lunee とコーディングエージェントはホスト PC（またはサー�
   - **iPhone / iPad（Safari）:** **共有 → ホーム画面に追加** を選び、アイコンから開いて必要なら再度ペアリングした後、**設定 → 通知 → このデバイスへの通知** をオンにします。
   - **Android（Chrome）:** 右上の `⋮` → **アプリをインストール**（またはホーム画面に追加）を選び、**このデバイスへの通知** をオンにします。
 - **別の PC（Windows / macOS / Linux）:** 任意のブラウザーでホスト URL を開くか、デスクトップ版の **設定 → リモートアクセス → 別の Lunee ホストに接続** から HTTPS アドレスを入力して独立ウィンドウで接続できます（HTTPS 下ではホスト側で任意の **ホスト管理** ペアリングコードを発行し、信頼済み端末からプロジェクト追加やエージェント切替を行うことも可能です）。
-
-<p align="center">
-  <img src="../images/ja/phone.webp" width="220" alt="モバイルレイアウトの対話式質問カード">
-</p>
 
 > 詳しい手順（Tailscale の初期設定、Caddy 設定例、ヘッドレスサーバー向け SSH トンネル、権限境界）は **[リモートアクセスガイド](../remote.md)** をご覧ください。
 

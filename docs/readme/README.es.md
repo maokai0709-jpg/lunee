@@ -25,10 +25,6 @@
   <a href="README.fr.md">Français</a>
 </p>
 
-<p align="center">
-  <img src="../images/es/hero.webp" width="100%" alt="Lunee con el tema oscuro T3 Chat mostrando un hilo de Codex">
-</p>
-
 **Lunee** («vidrio» en francés) es una interfaz nativa ligera para **24 agentes de código integrados** —entre ellos **Claude Code**, **Codex**, **Cursor**, **Antigravity**, **Gemini CLI**, **DeepSeek Harness**, **Grok**, **GitHub Copilot**, **OpenCode**, **Cline**, **CodeBuddy / WorkBuddy**, **Kiro**, **Devin**, **Pi**, **TRAE CLI** y **Rovo CLI**— además de cualquier herramienta compatible con el [Agent Client Protocol](https://agentclientprotocol.com) (ACP), con diseño inspirado en [T3 Code](https://github.com/pingdotgg/t3code).
 
 ## Por qué Lunee
@@ -43,22 +39,14 @@
 
 **10 temas integrados y personalizados**
 
-![Ajustes de apariencia mostrando los 10 temas integrados](../images/es/themes.webp)
-
 <details>
 <summary>Ver más capturas — registro sin procesar, aprobaciones y sesiones secundarias</summary>
 
 #### Registro sin procesar y línea de comandos
 
-![Panel de registro sin procesar junto a un hilo de Codex](../images/es/raw-log.webp)
-
 #### Aprobación de permisos y tema Papel cálido
 
-![Solicitud de permiso de Devin en el tema claro Papel cálido](../images/es/permission.webp)
-
 #### Sesión secundaria vinculada
-
-![Hilo de Claude Code inspeccionando una sesión secundaria de Codex](../images/es/linked-child.webp)
 
 </details>
 
@@ -112,10 +100,6 @@ Lunee y tus agentes de código se ejecutan en el equipo host (o servidor): **no 
   - **iPhone / iPad (Safari):** Toca **Compartir → Añadir a pantalla de inicio**, ábrelo desde el icono (vuelve a vincular si lo pide) y activa **Ajustes → Notificaciones → Notificaciones en este dispositivo**.
   - **Android (Chrome):** Toca `⋮` → **Instalar aplicación** (o **Añadir a pantalla de inicio**) y activa **Notificaciones en este dispositivo**.
 - **Otro equipo (Windows / macOS / Linux):** Abre la URL del host en cualquier navegador, o usa la app de escritorio en **Ajustes → Acceso remoto → Conectar a otro servidor Lunee** para abrir el equipo remoto en su propia ventana. Con HTTPS, el host también puede emitir un código opcional de **Gestión del servidor** para que un dispositivo de confianza añada proyectos y active o desactive agentes.
-
-<p align="center">
-  <img src="../images/es/phone.webp" width="220" alt="Diseño móvil mostrando opciones interactivas de respuesta">
-</p>
 
 > Guía completa (configuración de Tailscale, ejemplo de Caddy, túnel SSH en servidores sin interfaz y límites de permisos): **[Guía de acceso remoto](../remote.md)**.
 

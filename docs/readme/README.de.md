@@ -25,10 +25,6 @@
   <a href="README.fr.md">Français</a>
 </p>
 
-<p align="center">
-  <img src="../images/de/hero.webp" width="100%" alt="Lunee im dunklen T3-Chat-Theme mit einem Codex-Thread">
-</p>
-
 **Lunee** (französisch für „Glas“, ausgesprochen „vair“) ist eine schlanke native Oberfläche für **24 integrierte Coding-Agenten** – darunter **Claude Code**, **Codex**, **Cursor**, **Antigravity**, **Gemini CLI**, **DeepSeek Harness**, **Grok**, **GitHub Copilot**, **OpenCode**, **Cline**, **CodeBuddy / WorkBuddy**, **Kiro**, **Devin**, **Pi**, **TRAE CLI** und **Rovo CLI** – sowie jedes [Agent Client Protocol](https://agentclientprotocol.com) (ACP)-Tool, angelehnt an [T3 Code](https://github.com/pingdotgg/t3code).
 
 ## Warum Lunee
@@ -43,22 +39,14 @@
 
 **10 integrierte & eigene Themes**
 
-![Darstellungseinstellungen mit allen 10 integrierten Themes](../images/de/themes.webp)
-
 <details>
 <summary>Weitere Screenshots — Rohprotokoll, Freigaben und Subsitzungen</summary>
 
 #### Rohprotokoll & Startbefehl
 
-![Rohprotokoll-Panel neben einem Codex-Thread](../images/de/raw-log.webp)
-
 #### Freigabekarte & Warmes-Papier-Theme
 
-![Devin-Berechtigungsabfrage im hellen Theme Warmes Papier](../images/de/permission.webp)
-
 #### Verknüpfte Subsitzung
-
-![Claude-Code-Thread mit geöffneter Codex-Subsitzung](../images/de/linked-child.webp)
 
 </details>
 
@@ -112,10 +100,6 @@ Lunee und deine Coding-Agenten laufen auf dem Host-Rechner (oder Server) – **e
   - **iPhone / iPad (Safari):** **Teilen → Zum Home-Bildschirm** tippen, über das Symbol öffnen (falls gefragt erneut koppeln) und **Einstellungen → Benachrichtigungen → Benachrichtigungen auf diesem Gerät** aktivieren.
   - **Android (Chrome):** `⋮` → **App installieren** (oder **Zum Startbildschirm hinzufügen**) wählen und **Benachrichtigungen auf diesem Gerät** aktivieren.
 - **Anderer Rechner (Windows / macOS / Linux):** Host-URL im Browser öffnen oder in der Lunee-Desktop-App unter **Einstellungen → Fernzugriff → Mit anderem Lunee-Host verbinden** die HTTPS-Adresse eingeben, um den Remote-Host im eigenen Fenster zu öffnen. Über HTTPS kann der Host zudem optional einen **Hostverwaltung**-Code ausstellen, damit ein vertrauenswürdiges Gerät Projekte hinzufügen und Agenten umschalten darf.
-
-<p align="center">
-  <img src="../images/de/phone.webp" width="220" alt="Mobile Ansicht mit interaktiven Auswahloptionen">
-</p>
 
 > Ausführliche Anleitung (Tailscale-Einrichtung, Caddy-Beispiel, SSH-Tunnel für Headless-Server und Berechtigungsgrenzen): **[Fernzugriff-Anleitung](../remote.md)**.
 
