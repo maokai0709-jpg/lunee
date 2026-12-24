@@ -5,7 +5,7 @@
 <h1 align="center">Lunee</h1>
 
 <p align="center">
-  One lightweight native window for every coding agent, terminal, and Git workflow on your machine.
+  One lightweight native window for every coding agent, terminal and Git workflow on your machine.
 </p>
 
 <p align="center">
