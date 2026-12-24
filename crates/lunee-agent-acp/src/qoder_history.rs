@@ -5,33 +5,26 @@
 
 use std::{
     collections::HashMap,
-    env, fs,
+    fs,
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
 
 use serde_json::Value;
-use lunee_agent_api::SessionRecord;
+use lunee_agent_api::{SessionRecord, Transcript};
 
-use crate::{mapping, SpawnSpec};
+use crate::{
+    mapping,
+    omp_history::{self, TurnFacts},
+    SpawnSpec,
+};
 
 fn projects_root(spec: &SpawnSpec) -> Option<PathBuf> {
-    let home_key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    spec.env
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(home_key))
-        .map(|(_, value)| PathBuf::from(value))
-        .or_else(env::home_dir)
-        .filter(|path| path.is_absolute())
-        .map(|home| home.join(".qoder-cn/projects"))
+    omp_history::home_dir(spec).map(|home| home.join(".qoder-cn/projects"))
 }
 
 fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+    omp_history::valid_id(id)
 }
 
 /// The session file and the project folder that holds it.
@@ -246,4 +239,122 @@ pub(crate) async fn session_cwd(spec: &SpawnSpec, id: &str) -> Option<PathBuf> {
         .await
         .ok()
         .flatten()
+}
+
+fn is_tool_result_only(content: &Value) -> bool {
+    content
+        .as_array()
+        .is_some_and(|blocks| !blocks.is_empty() && blocks.iter().all(|b| b["type"] == "tool_result"))
+}
+
+fn read_all_turns(path: &Path) -> Vec<TurnFacts> {
+    let Ok(data) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut turns = Vec::new();
+    let mut current: Option<TurnFacts> = None;
+    let mut active_model: Option<String> = None;
+    let mut active_effort: Option<String> = None;
+    for line in data.lines() {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if entry["isSidechain"].as_bool() == Some(true) {
+            continue;
+        }
+        let ts = mapping::timestamp(&entry["timestamp"]);
+        match entry["type"].as_str() {
+            Some("runtime-config") => {
+                if let Some(m) = entry["model"].as_str().filter(|s| !s.is_empty()) {
+                    active_model = Some(m.to_owned());
+                }
+                if let Some(e) = entry["reasoningEffort"].as_str().filter(|s| !s.is_empty()) {
+                    active_effort = Some(e.to_owned());
+                }
+            }
+            Some("user") => {
+                if is_tool_result_only(&entry["message"]["content"]) {
+                    continue;
+                }
+                if let Some(prev) = current.take() {
+                    turns.push(prev);
+                }
+                current = Some(TurnFacts {
+                    user_ts: ts,
+                    model: active_model.clone(),
+                    effort: active_effort.clone(),
+                    ..TurnFacts::default()
+                });
+            }
+            Some("assistant") => {
+                let turn = current.get_or_insert_with(|| TurnFacts {
+                    model: active_model.clone(),
+                    effort: active_effort.clone(),
+                    ..TurnFacts::default()
+                });
+                turn.completed = true;
+                if ts.is_some() {
+                    turn.end_ts = ts;
+                }
+                if let Some(m) = entry["message"]["model"]
+                    .as_str()
+                    .or_else(|| entry["model"].as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    turn.model = Some(m.to_owned());
+                }
+                if turn.effort.is_none() {
+                    turn.effort.clone_from(&active_effort);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(last) = current {
+        turns.push(last);
+    }
+    turns
+}
+
+pub(crate) async fn enrich_replay(spec: &SpawnSpec, native_id: &str, transcript: &mut Transcript) {
+    if !valid_id(native_id) {
+        return;
+    }
+    let Some(root) = projects_root(spec) else {
+        return;
+    };
+    let id = native_id.to_owned();
+    let turns = tokio::task::spawn_blocking(move || {
+        let (path, _) = find_session(&root, &id)?;
+        Some(read_all_turns(&path))
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_default();
+    omp_history::apply_turns(transcript, &turns);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enrich_replay_reads_qoder_timestamps_model_and_effort() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("qoder.jsonl");
+        let lines = [
+            r#"{"type":"runtime-config","model":"mmodel_latest","reasoningEffort":"high","timestamp":1797231214313}"#,
+            r#"{"type":"user","isSidechain":false,"timestamp":"2026-12-14T06:53:34.000Z","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}"#,
+            r#"{"type":"user","isSidechain":false,"timestamp":"2026-12-14T06:53:36.000Z","message":{"role":"user","content":[{"type":"tool_result","content":"ok"}]}}"#,
+            r#"{"type":"assistant","isSidechain":false,"timestamp":"2026-12-14T06:53:39.000Z","message":{"role":"assistant","model":"mmodel_latest","content":[{"type":"text","text":"done"}]}}"#,
+        ];
+        fs::write(&path, lines.join("\n")).unwrap();
+        let turns = read_all_turns(&path);
+        assert_eq!(turns.len(), 1);
+        assert!(turns[0].completed);
+        assert_eq!(turns[0].end_ts.unwrap() - turns[0].user_ts.unwrap(), 5_000);
+        assert_eq!(turns[0].model.as_deref(), Some("mmodel_latest"));
+        assert_eq!(turns[0].effort.as_deref(), Some("high"));
+    }
 }

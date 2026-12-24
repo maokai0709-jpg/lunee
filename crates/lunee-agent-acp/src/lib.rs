@@ -23,6 +23,8 @@ pub use mapping::ensure_antigravity_turbo_option;
 pub use quota::QuotaCommand;
 pub use lunee_agent_api::process::SpawnSpec;
 
+mod antigravity_history;
+mod codebuddy_history;
 mod commands;
 mod devin_history;
 mod interaction;
@@ -30,6 +32,7 @@ mod kiro_history;
 mod mapping;
 mod omp_history;
 mod qoder_history;
+mod qwen_history;
 mod quota;
 mod session;
 pub use session::{omp_approval_option, OMP_APPROVAL};
@@ -971,7 +974,6 @@ fn normalize_credit_multiplier(raw: &str) -> Option<String> {
     let token = lower
         .strip_prefix('x')
         .unwrap_or(&lower)
-        .trim_start()
         .split_whitespace()
         .next()?
         .trim_end_matches('x');
@@ -1007,7 +1009,7 @@ fn codebuddy_model_credits_in(dir: &Path) -> HashMap<String, String> {
             Some((meta.modified().ok()?, path))
         })
         .collect();
-    entries.sort_by(|a, b| b.0.cmp(&a.0));
+    entries.sort_by_key(|a| std::cmp::Reverse(a.0));
     for (_, path) in entries {
         let Ok(data) = std::fs::read_to_string(&path) else {
             continue;
@@ -1693,16 +1695,30 @@ impl Agent for AcpAgent {
                 }
                 error
             })?;
-        if self.id == "kiro" {
-            kiro_history::enrich_replay(
-                &self.spec,
-                native_id,
-                &mut transcript,
-                fork_point == Some(ForkPointProtocol::Kiro),
-            )
-            .await;
-        } else if self.id == "omp" {
-            omp_history::enrich_replay(&self.spec, native_id, &mut transcript).await;
+        match self.id.as_str() {
+            "kiro" => {
+                kiro_history::enrich_replay(
+                    &self.spec,
+                    native_id,
+                    &mut transcript,
+                    fork_point == Some(ForkPointProtocol::Kiro),
+                )
+                .await;
+            }
+            "omp" => omp_history::enrich_replay(&self.spec, native_id, &mut transcript).await,
+            "codebuddy" => {
+                codebuddy_history::enrich_replay(&self.spec, native_id, &mut transcript).await
+            }
+            "qoder-cn" => {
+                qoder_history::enrich_replay(&self.spec, native_id, &mut transcript).await
+            }
+            "qwen-code" => {
+                qwen_history::enrich_replay(&self.spec, native_id, &mut transcript).await
+            }
+            "antigravity" => {
+                antigravity_history::enrich_replay(&self.spec, native_id, &mut transcript).await
+            }
+            _ => {}
         }
         Ok(transcript)
     }

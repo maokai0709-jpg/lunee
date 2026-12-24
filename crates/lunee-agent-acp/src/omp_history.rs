@@ -32,7 +32,7 @@ struct SessionFacts {
     last_message_at: Option<i64>,
 }
 
-fn sessions_root(spec: &SpawnSpec) -> Option<PathBuf> {
+pub(crate) fn home_dir(spec: &SpawnSpec) -> Option<PathBuf> {
     let home_key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     spec.env
         .iter()
@@ -40,10 +40,13 @@ fn sessions_root(spec: &SpawnSpec) -> Option<PathBuf> {
         .map(|(_, value)| PathBuf::from(value))
         .or_else(env::home_dir)
         .filter(|path| path.is_absolute())
-        .map(|home| home.join(".omp/agent/sessions"))
 }
 
-fn valid_id(id: &str) -> bool {
+fn sessions_root(spec: &SpawnSpec) -> Option<PathBuf> {
+    home_dir(spec).map(|home| home.join(".omp/agent/sessions"))
+}
+
+pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
         && id
@@ -196,12 +199,13 @@ pub(crate) async fn enrich_inventory(spec: &SpawnSpec, sessions: &mut [SessionRe
 }
 
 #[derive(Debug, Default)]
-struct TurnFacts {
-    user_ts: Option<i64>,
-    end_ts: Option<i64>,
-    model: Option<String>,
-    usage: Option<TokenUsage>,
-    completed: bool,
+pub(crate) struct TurnFacts {
+    pub(crate) user_ts: Option<i64>,
+    pub(crate) end_ts: Option<i64>,
+    pub(crate) model: Option<String>,
+    pub(crate) effort: Option<String>,
+    pub(crate) usage: Option<TokenUsage>,
+    pub(crate) completed: bool,
 }
 
 fn parse_usage(value: &Value) -> Option<TokenUsage> {
@@ -309,6 +313,9 @@ fn fill_turn_end(
     if run.model.is_none() {
         run.model.clone_from(&turn.model);
     }
+    if run.effort.is_none() {
+        run.effort.clone_from(&turn.effort);
+    }
 }
 
 fn synthetic_turn_end(turn_id: &str, turn: &TurnFacts) -> ItemDraft {
@@ -321,11 +328,12 @@ fn synthetic_turn_end(turn_id: &str, turn: &TurnFacts) -> ItemDraft {
     )
     .with_run(TurnRun {
         model: turn.model.clone(),
+        effort: turn.effort.clone(),
         ..TurnRun::default()
     })
 }
 
-fn apply_turns(transcript: &mut Transcript, all_turns: &[TurnFacts]) {
+pub(crate) fn apply_turns(transcript: &mut Transcript, all_turns: &[TurnFacts]) {
     if all_turns.is_empty() {
         return;
     }

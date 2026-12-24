@@ -273,8 +273,10 @@ function AgentsSection() {
   const listed = agents.filter((agent, index) => agents.findIndex((other) => other.id === agent.id) === index);
   const isPrimaryAgent = (agent: AgentInfo) =>
     agent.installed || isCustom(agent.id) || Boolean(settings?.agents[agent.id]?.binaryPath);
-  const installedAgents = listed.filter(isPrimaryAgent);
-  const uninstalledAgents = listed.filter((agent) => !isPrimaryAgent(agent));
+  const byEnabled = (a: AgentInfo, b: AgentInfo) =>
+    Number(Boolean(settings?.agents[b.id]?.enabled)) - Number(Boolean(settings?.agents[a.id]?.enabled));
+  const installedAgents = listed.filter(isPrimaryAgent).sort(byEnabled);
+  const uninstalledAgents = listed.filter((agent) => !isPrimaryAgent(agent)).sort(byEnabled);
   const expandedMore = showMoreAgents ?? installedAgents.length === 0;
   return (
     <section>
