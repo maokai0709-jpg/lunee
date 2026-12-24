@@ -1,165 +1,140 @@
 <p align="center">
-  <img src="apps/desktop/icon.svg" width="80" height="80" alt="Lunee icon">
+  <img src="apps/desktop/icon.png" width="88" height="88" alt="Lunee icon">
 </p>
 
 <h1 align="center">Lunee</h1>
 
 <p align="center">
-  One fast, clean window for every coding agent on your machine.
+  One lightweight native window for every coding agent, terminal, and Git workflow on your machine.
 </p>
 
 <p align="center">
-  <a href="docs/remote.md">Remote access</a> ·
-  <a href="docs/ARCHITECTURE.md">Architecture</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a>
+  <a href="#features">Features</a> ·
+  <a href="#supported-agents">Agents</a> ·
+  <a href="#remote-access">Remote access</a> ·
+  <a href="#build-from-source">Build</a> ·
+  <a href="docs/ARCHITECTURE.md">Architecture</a>
 </p>
 
 <p align="center">
-  <strong>English</strong> ·
-  <a href="docs/readme/README.zh-CN.md">简体中文</a> ·
-  <a href="docs/readme/README.zh-Hant.md">繁體中文</a> ·
-  <a href="docs/readme/README.ja.md">日本語</a> ·
-  <a href="docs/readme/README.ko.md">한국어</a> ·
-  <a href="docs/readme/README.es.md">Español</a> ·
-  <a href="docs/readme/README.de.md">Deutsch</a> ·
-  <a href="docs/readme/README.fr.md">Français</a>
+  <img alt="Version" src="https://img.shields.io/badge/version-0.1.0-7c5cdb">
+  <img alt="Rust" src="https://img.shields.io/badge/core-Rust-000000?logo=rust">
+  <img alt="Tauri 2" src="https://img.shields.io/badge/desktop-Tauri%202-24C8DB?logo=tauri&logoColor=white">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue">
 </p>
 
-<p align="center">
-  <img src="docs/images/en/hero.webp" width="100%" alt="Lunee with T3 Chat dark theme showing a Codex thread">
-</p>
+**Lunee** is a thin, fast desktop and headless web client for **26 built-in coding agents** — including **Claude Code**, **Codex**, **Antigravity**, **omp**, **Cursor**, **Gemini CLI**, **DeepSeek Harness**, **GitHub Copilot**, **OpenCode**, **Cline**, **Kiro**, **Devin**, **Qoder CN**, and more — plus any custom [Agent Client Protocol](https://agentclientprotocol.com) (ACP) command.
 
-**Lunee** (French for "glass") is a lightweight native UI for **24 built-in coding agents** — including **Claude Code**, **Codex**, **Cursor**, **Antigravity**, **Gemini CLI**, **DeepSeek Harness**, **Grok**, **GitHub Copilot**, **OpenCode**, **Cline**, **CodeBuddy / WorkBuddy**, **Kiro**, **Devin**, **Pi**, **TRAE CLI**, and **Rovo CLI** — plus any [Agent Client Protocol](https://agentclientprotocol.com) (ACP) tool, styled after [T3 Code](https://github.com/pingdotgg/t3code).
+It launches the official agent binaries already installed on your machine, keeps all agent history read-only and searchable in one sidebar, and adds a clean workspace dock with **Files**, **Git** (including a staggered commit graph, branches, and PRs), and persistent **herdr-core** terminals.
 
-## Why Lunee
+## Features
 
-- **Transparent like glass.** Prompts go straight to the official agent binary untouched — no injected system instructions, wrappers, tools, or MCP servers. `CLAUDE.md`, `config.toml`, hooks, skills, custom gateways, and rate limits work just like the terminal, and any thread's raw wire log lets you inspect every frame. The only request Lunee writes itself is the optional automatic title, off by default.
-- **Light native stack.** One Rust core (~14 MB binary) and OS WebView (~40 MB idle RAM, zero Electron or Node), with read-only Git diffs, 10 built-in & custom themes, optional offline voice input, and 8 UI languages.
-- **Zero footprint, clean exit.** Lunee writes only inside `~/.lunee` (`LUNEE_HOME` overrides) and the folders you choose in **Settings → Storage**, reads other tools' stores read-only, leaves projects untouched, and terminates its managed child tree on exit. Renaming or deleting a conversation runs the agent's own command, as if you did it there, and Lunee cleans up its own data and itemizes it in **Settings → Storage**. Remove the app and those folders to uninstall completely; if **Start at sign-in** is on, turn it off first.
-- **One sidebar across tools.** Browse local sessions from Lunee, vendor desktop apps, and CLIs, search full transcripts across English and CJK, and jump straight into linked child sessions (such as Claude Code calling `codex exec`).
-- **Private remote access.** Control your agents from a phone, tablet, or another computer over local Wi-Fi, Tailscale Serve, or your own HTTPS reverse proxy — with mobile app install, push notifications, remote approvals, and mid-turn steering (see [Connect from a phone or another device](#connect-from-a-phone-or-another-device)).
-
-## Screenshots
-
-**10 built-in & custom themes**
-
-![Appearance settings showing all 10 built-in themes](docs/images/en/themes.webp)
-
-<details>
-<summary>More screenshots — raw wire log, approvals, and linked child sessions</summary>
-
-#### Raw wire log & command line
-
-![Raw wire log drawer next to a Codex thread](docs/images/en/raw-log.webp)
-
-#### Approval card & Warm Paper theme
-
-![Devin permission prompt in Warm Paper light theme](docs/images/en/permission.webp)
-
-#### Linked child session
-
-![Claude Code thread inspecting a child Codex session](docs/images/en/linked-child.webp)
-
-</details>
+- **Unified agent client, zero clutter.** Runs native binaries directly with your existing sign-in, hooks, skills, custom providers, and MCP servers. All agents are **disabled by default** — enable only the ones you use in **Settings → Agents** (your existing local session history remains browsable either way).
+- **Optional native system prompt.** Configure a global system prompt in settings when desired; Lunee passes it through each agent's own native flag where supported instead of prepending wrapper text to your messages.
+- **Mixed agent & terminal tabs.** Open agent conversations and persistent terminal tabs side by side in the main tab bar. The new-workspace view lets you choose **Conversation** or **Terminal** (with an optional startup command). Terminal tabs automatically update their titles when an agent starts running inside them.
+- **Persistent terminals powered by `herdr-core`.** Desktop release bundles include [`herdr-core`](https://herdr.dev) (`hc`, Apache-2.0) with a `portable-pty` fallback, so terminal sessions survive tab switches and reconnects and are cleaned up when you explicitly close the tab.
+- **Multi-tab workspace dock (`Files | Git | Terminal`):**
+  - **Files:** directory explorer, inline file viewer & editor with atomic writes and modification-time conflict checks, create/rename/duplicate/delete, and sandboxed HTML preview.
+  - **Git → Changes:** switch between `uncommitted`, `all`, and `committed`; stage/unstage, commit/amend, pull/push/sync, stash, discard, unified/split diff, whitespace ignore, line wrap, and inline review comments sent straight to the composer.
+  - **Git → Commit Graph:** compact single-line staggered SVG graph (up to 10 parallel colored lanes), merge rings, local/remote/tag pills with `+N` overflow, search filter, and a `⋯` action menu (detached checkout, create branch/tag, cherry-pick, revert, soft/mixed/hard reset, interactive rebase in terminal, merge, rebase, compare with `HEAD`, copy SHA/subject).
+  - **Git → Branches:** create, search, switch (with optional auto-stash when dirty), merge, and delete (safely removing clean linked worktrees first).
+  - **Git → PR:** native `gh` / `glab` status, PR/MR creation, and merge controls inside the Git panel.
+- **Pinned projects & cross-tool history.** Pin workspace folders in the sidebar even before they have threads, search full transcripts across tools (including CJK), inspect linked child sessions, and open the raw protocol log drawer for any thread.
+- **Light native runtime & clean data boundaries.** One Rust core + OS WebView (no Electron or bundled Node/Chromium). Lunee writes its own state under `~/.lunee` (`LUNEE_HOME` overrides), reads vendor stores read-only, never modifies your project files silently, and cleans up managed child processes on exit.
+- **Polished everyday details.** 10 built-in & custom themes, 8 UI languages, live host system metrics footer, dot-matrix activity indicators, optional offline voice input, and in-window remote host switching.
 
 ## Supported agents
 
-Lunee launches each agent's official CLI interface directly with your existing configuration and sign-in:
-
-| Agent | Protocol | What keeps working |
+| Category | Agents | Integration |
 |---|---|---|
-| **Claude Code** | `claude -p` (`stream-json`) | `CLAUDE.md`, hooks, skills, plugins, MCP, sign-in |
-| **Codex** | `codex app-server` | `~/.codex/config.toml`, ChatGPT / API login, custom providers, MCP |
-| **22 built-in ACP agents**<br>Cursor, Antigravity, Gemini CLI, GitHub Copilot, DeepSeek Harness, Grok, OpenCode, Cline, CodeBuddy / WorkBuddy, Qwen Code, Kimi Code, Kiro, Devin, Pi, TRAE CLI, Rovo CLI, Goose, Factory Droid, Amp, Auggie, Mistral Vibe, Kilo | Official ACP (`acp` / `--acp` / `acp serve` / `--profile acp`) and community ACP adapters (`amp-acp`, `pi-acp`) | Each agent's native tools, settings, and auth |
+| **Native** (2) | **Claude Code**, **Codex** | `claude -p` (`stream-json`), `codex app-server` |
+| **Built-in ACP** (24) | **Antigravity**, **Devin**, **Kiro**, **Gemini CLI**, **OpenCode**, **Cursor**, **GitHub Copilot**, **Goose**, **Cline**, **Kimi Code**, **Qwen Code**, **Factory Droid**, **Amp**, **Auggie**, **Mistral Vibe**, **Kilo**, **Grok**, **DeepSeek Harness**, **CodeBuddy (WorkBuddy)**, **Pi**, **TRAE CLI**, **Rovo CLI**, **omp**, **Qoder CN** | Official ACP modes and community stdio ACP adapters |
 | **Custom ACP** | Any stdio ACP command | Added in **Settings → Agents** |
 
-## Install
+Make sure any agent you want to launch is installed and signed in on the host machine.
 
-Download desktop installers or the headless `lunee` CLI from Releases:
+## Remote access
 
-- **Windows:** NSIS installer (`*-setup.exe`) and portable `lunee` CLI.
-- **macOS:** Apple Silicon & Intel `.dmg` / `.app`, plus `lunee` CLI.
-- **Linux:** `.deb` and `.AppImage` (x86_64), plus a static `lunee` CLI for x86_64 and ARM64 that also runs on Alpine and other musl systems.
+Lunee and your agents run on the host computer or server — **no separate mobile app is required**. Open **Settings → Remote access** on the host and connect via QR code or pairing code:
 
-Lunee keeps its data in `~/.lunee`. Quick chats and voice models can move to another drive in **Settings → Storage**. To move the rest, or to remove it when uninstalling on Windows, see [Data folder](docs/desktop.md#data-folder).
+| Mode | Best for | Highlights |
+|---|---|---|
+| **Local network** | Same trusted Wi-Fi | Instant QR pairing in any mobile or desktop browser |
+| **Tailscale Serve** | Away from home / mobile data | Private HTTPS over your tailnet, home-screen install, push notifications, voice input |
+| **HTTPS reverse proxy** | Custom domain / Linux server | Proxy to `127.0.0.1:47600` (`lunee serve --remote-url https://your-domain`) |
 
-Builds are signed for Lunee's built-in updater, not yet with commercial OS code-signing certificates:
+From another desktop running Lunee, you can also switch directly between local and remote hosts inside the same window via the host switcher in the sidebar footer.
 
-- **Windows SmartScreen:** click **More info** → **Run anyway**.
-- **macOS Gatekeeper:** if blocked as unverified, run `xattr -cr /Applications/Lunee.app`.
+See the full setup checklist in **[docs/remote.md](docs/remote.md)**.
 
-### Headless server
+## Headless server & CLI
 
-Run the same core without a window and open the UI in any browser:
+Run the same core without a desktop window and open the UI in any browser:
 
 ```sh
 lunee serve --open
 ```
 
-CLI utilities: `lunee agents`, `lunee threads`, `lunee show <thread-id>`, and `lunee probe`. Make sure at least one supported agent is installed and signed in on your machine.
+Other CLI subcommands:
 
-## Connect from a phone or another device
-
-Lunee and your coding agents run on the host computer (or server) — **no separate mobile app download is needed**. On the host, open **Settings → Remote access**, pick a connection mode, and connect your other device via QR code or pairing code:
-
-| Scenario | Mode in Lunee | What you get |
-|---|---|---|
-| **Same Wi-Fi (fastest, zero setup)** | **Local network** | Scan the QR code in your phone browser on a trusted Wi-Fi network (no push notifications) |
-| **Away from home / mobile data (recommended)** | **Tailscale Serve** | Encrypted HTTPS over your private tailnet; works anywhere and supports **Home Screen app install, push notifications, and voice input** |
-| **Your own domain / Linux server** | **HTTPS reverse proxy** | Proxy your domain to `127.0.0.1:47600` (headless servers: `lunee serve --remote-url https://your-domain`) |
-
-- **Phone or tablet (iOS / Android):** Scan the QR code (or open the URL and enter the pairing code). Over **Tailscale or an HTTPS proxy**, you can install Lunee as a full-screen app with push notifications:
-  - **iPhone / iPad (Safari):** Tap **Share → Add to Home Screen**, open it from the icon (pair once more if prompted), then enable **Settings → Notifications → Notifications on this device**.
-  - **Android (Chrome):** Tap **⋮ → Install app** (or **Add to Home screen**), then enable **Notifications on this device**.
-- **Another computer (Windows / macOS / Linux):** Open the host URL in any browser, or use the Lunee desktop app via **Settings → Remote access → Connect to another Lunee host** to open the remote host in its own window. Over HTTPS, the host can also issue an optional **Host management** pairing code so a trusted device can add projects and toggle agents.
-
-<p align="center">
-  <img src="docs/images/en/phone.webp" width="220" alt="Mobile layout showing interactive question choices">
-</p>
-
-> Full setup checklist (Tailscale DNS/HTTPS, Caddy config, headless SSH tunneling, and permission boundaries): **[Remote access guide](docs/remote.md)**.
+- `lunee agents` — list detected agents and binary paths
+- `lunee threads` — list indexed sessions
+- `lunee show <thread-id>` — inspect a session
+- `lunee probe` — inspect agent capabilities
 
 ## Build from source
 
-Requires stable Rust ([rust-toolchain.toml](rust-toolchain.toml)), Node.js 24, and pnpm 10 (see [docs/desktop.md](docs/desktop.md) for Linux packages).
+Requires stable Rust ([rust-toolchain.toml](rust-toolchain.toml), MSRV `1.88`), Node.js 24, and pnpm 10. See [docs/desktop.md](docs/desktop.md) for platform system packages.
 
 ```sh
-# 1. Web UI (embedded into Rust core at build time)
+# 1. Build the web UI (embedded into the Rust core)
 pnpm --dir apps/web install --frozen-lockfile
 pnpm --dir apps/web build
 
-# 2. Desktop installers (or headless CLI below)
-cd apps/desktop
-pnpm dlx @tauri-apps/cli build
-
-# Headless CLI only
+# 2. Build the headless CLI
 cargo build --release -p lunee-cli --features claude,codex,acp,antigravity-store
 ./target/release/lunee serve --open
+
+# Or build the desktop app with Tauri 2
+cd apps/desktop
+pnpm dlx @tauri-apps/cli build
 ```
 
-Checks before opening a PR:
+### macOS DMG workflow
+
+GitHub Actions includes a manual `macOS DMG` workflow ([`.github/workflows/macos-dmg.yml`](.github/workflows/macos-dmg.yml)) with an `arch` input (`arm64`, `x64`, or `both`). It builds the web UI, runs `system_metrics::tests`, fetches and SHA-256-verifies `herdr-core` as a sidecar binary, packages the `.app` / `.dmg`, verifies architecture and code signature, and uploads the artifact.
+
+Because desktop releases are not yet signed with a commercial OS code-signing certificate:
+
+- **macOS Gatekeeper:** if blocked as unverified, run `xattr -cr /Applications/Lunee.app`.
+- **Windows SmartScreen:** click **More info** → **Run anyway**.
+
+### Checks
 
 ```sh
 pnpm --dir apps/web check:i18n
 pnpm --dir apps/web typecheck
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
+pnpm --dir apps/web test
+pnpm --dir apps/web build
+cargo test -p lunee-proto
 cargo test --workspace
 ```
 
 ## Documentation
 
-- [Remote access](docs/remote.md) — Tailscale Serve, custom HTTPS reverse proxy, local network, device pairing boundaries
-- [Architecture](docs/ARCHITECTURE.md) — Core design, storage layout, verifiable cleanliness tests
-- [WebSocket / RPC API](docs/API.md) — UI wire contract
-- [Desktop shell](docs/desktop.md) — Tauri 2 build, platform packaging, icons
-- [Security policy](SECURITY.md) — Data boundaries, redaction rules, reporting vulnerabilities
-- [Antigravity notes](docs/agents/antigravity.md) & [Acceptance checklist](docs/ACCEPTANCE.md)
+- [Remote access](docs/remote.md) — local Wi-Fi, Tailscale Serve, HTTPS reverse proxy, pairing boundaries
+- [Architecture](docs/ARCHITECTURE.md) — core design, storage layout, data boundaries
+- [WebSocket / RPC API](docs/API.md) — wire protocol contract
+- [Desktop shell](docs/desktop.md) — Tauri 2 build, packaging, and icons
+- [Security policy](SECURITY.md) — data boundaries, redaction rules, vulnerability reporting
+- [Contributing](CONTRIBUTING.md) — development workflow and guidelines
+- [Third-party notices](THIRD_PARTY_NOTICES.md) — bundled `herdr-core` license information
 
 ## Acknowledgements
 
-- [T3 Code](https://github.com/pingdotgg/t3code) — UI/UX baseline and MIT-licensed presentational components listed in [apps/web/THIRD_PARTY_NOTICES.md](apps/web/THIRD_PARTY_NOTICES.md).
-- [Agent Client Protocol](https://agentclientprotocol.com) — unified stdio client protocol across coding agents.
+- [T3 Code](https://github.com/pingdotgg/t3code) — UI/UX baseline and MIT-licensed presentational components (see [apps/web/THIRD_PARTY_NOTICES.md](apps/web/THIRD_PARTY_NOTICES.md)).
+- [Agent Client Protocol](https://agentclientprotocol.com) — unified stdio protocol across coding agents.
+- [herdr-core](https://herdr.dev) — persistent terminal sidecar bundled with desktop releases (Apache-2.0; includes `libghostty-vt` under MIT and `simdutf` under MIT / Apache-2.0).
 
 ## License
 
