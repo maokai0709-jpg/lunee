@@ -11,7 +11,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, Weak},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde_json::{json, Value};
@@ -48,6 +48,8 @@ const SOURCE_KINDS: &[&str] = &[
 const TIMEOUT: Duration = Duration::from_secs(60);
 const SIDE_QUESTION_TIMEOUT: Duration = Duration::from_secs(12 * 60);
 const TITLE_TIMEOUT: Duration = Duration::from_secs(45);
+/// How long Codex keeps a device code valid; its browser sign-in gives up sooner.
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 pub struct CodexAgent {
     spec: Option<SpawnSpec>,
@@ -139,6 +141,7 @@ impl Agent for CodexAgent {
                 },
                 history_edit: self.history_edit_capabilities(),
                 side_question: true,
+                side_question_history: false,
                 mention_targets: true,
                 session_management: lunee_proto::SessionManagement {
                     rename: true,
@@ -201,6 +204,9 @@ impl Agent for CodexAgent {
         let response = app
             .call("account/login/start", json!({ "type": method_id }))
             .await?;
+        if let Some(login_id) = mapping::string(&response, "loginId") {
+            app.state.lock().unwrap().login = Some((login_id, Instant::now()));
+        }
         if method_id == "chatgptDeviceCode" {
             let url = mapping::string(&response, "verificationUrl")
                 .ok_or_else(|| unavailable("Codex did not return a verification URL"))?;
@@ -226,6 +232,19 @@ impl Agent for CodexAgent {
         Ok(AuthenticateResult {
             message: Some("Finish signing in with ChatGPT in your browser".into()),
             ..Default::default()
+        })
+    }
+
+    fn signing_in(&self) -> bool {
+        self.app.try_lock().is_ok_and(|slot| {
+            slot.as_ref().is_some_and(|app| {
+                let state = app.state.lock().unwrap();
+                !state.closed
+                    && state
+                        .login
+                        .as_ref()
+                        .is_some_and(|(_, started)| started.elapsed() < LOGIN_TIMEOUT)
+            })
         })
     }
 
@@ -335,9 +354,10 @@ impl Agent for CodexAgent {
             .ok_or_else(|| unavailable("Codex returned a thread without an id"))?;
         let live = Live::register(app, id, sink, catalog)?;
         live.hydrate(&response, 0, &req.options);
-        let started = match commands::parse(&content) {
-            Some(command) => live.run_command(command).await,
-            None => {
+        let started = match (req.gate.commit(), commands::parse(&content)) {
+            (Err(cancelled), _) => Err(cancelled),
+            (Ok(()), Some(command)) => live.run_command(command).await,
+            (Ok(()), None) => {
                 live.start_turn(
                     content,
                     input,
@@ -605,6 +625,7 @@ async fn run_codex_title(
         args: Vec::new(),
         cwd: Some(dir.path().to_path_buf()),
         env: base.env.clone(),
+        env_remove: base.env_remove.clone(),
     };
     spec.args.push("exec".into());
     spec.args.extend(base.args.iter().cloned());
@@ -735,6 +756,7 @@ struct AppState {
     threads: HashMap<String, Weak<Live>>,
     limits: BTreeMap<String, Value>,
     limits_revision: u64,
+    login: Option<(String, Instant)>,
 }
 
 struct App {
@@ -1073,6 +1095,10 @@ impl App {
                         tokio::spawn(async move {
                             let _ = app.refresh_limits().await;
                         });
+                    } else if method == "account/login/completed" {
+                        state
+                            .login
+                            .take_if(|(id, _)| params["loginId"].as_str() == Some(id));
                     } else if let Some(id) = params["threadId"].as_str() {
                         if let Some(live) = state.threads.get(id).and_then(Weak::upgrade) {
                             live.notification(&method, &params);

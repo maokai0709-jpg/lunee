@@ -3,6 +3,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use lunee_agent_api::AgentError;
 use lunee_proto::rpc::ErrorCode;
 
+mod attachments;
+mod collapsed;
 pub mod files;
 mod forge;
 mod herdr;

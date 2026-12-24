@@ -10,21 +10,28 @@ use std::{
 
 use tokio::sync::{mpsc, Mutex as AsyncMutex};
 use lunee_agent_api::{
-    AgentError, ItemDraft, Result, Session, SessionEvent, StartRequest, Transcript,
+    AgentError, ItemDraft, Result, SendGate, Session, SessionEvent, StartRequest, Transcript,
 };
 use lunee_proto::{rpc::*, *};
 
 use crate::{
-    bad_request, internal, links::Projection, not_found, now, page_limit, service::CachedOptions,
-    Core,
+    bad_request, collapsed, internal, links::Projection, not_found, now, page_limit,
+    service::CachedOptions, Core,
 };
 
 const DORMANT_THREADS: usize = 64;
 const RETAINED_EVENTS: usize = 256;
 const RETAINED_SENDS: usize = 256;
+const RETAINED_SIDE_ANSWERS: usize = 20;
+const SIDE_ANSWER_BYTES: usize = 256 * 1024;
 /// Soft uncompressed JSON byte cap for one page of timeline items (`threads.open` / `threads.items`).
 /// At least one item is always returned so pagination always makes progress even on oversized items.
 const PAGE_BYTE_BUDGET: usize = 512 * 1024;
+/// A running tool call is sent whole each time its output grows, so updates wait this long after
+/// the last one, and longer the larger the call is: about 1 MiB per second at most.
+const TOOL_UPDATE_INTERVAL: Duration = Duration::from_millis(200);
+const TOOL_UPDATE_BYTES_PER_MS: usize = 1024;
+const TOOL_UPDATE_SIZE_CAP: usize = 2 * 1024 * 1024;
 const IDLE_OPTIONS_RETRY: Duration = Duration::from_secs(60);
 const IDLE_OPTIONS_RETRY_MAX: Duration = Duration::from_secs(30 * 60);
 
@@ -63,6 +70,8 @@ pub(crate) struct Thread {
     /// Orders listings applied to this thread, so one read from the index earlier cannot land
     /// after a newer one.
     listing: Mutex<()>,
+    /// Orders writes of side answers.
+    side_answers_write: Mutex<()>,
 }
 
 /// Options a new session started with, and the key of its agent's cache they belong under.
@@ -70,14 +79,23 @@ type StartingOptions = (String, AgentOptionsResult);
 
 struct Timeline {
     summary: ThreadSummary,
+    awaiting_title_write: bool,
     session: Option<Arc<dyn Session>>,
     generation: u64,
     last_activity: Instant,
     last_access: Instant,
     raw_saved_at: Option<Instant>,
     status: ThreadStatus,
+    /// Requests the agent waits on.
     pending: HashMap<String, usize>,
+    /// Open questions the agent does not wait on. They outlive their turn and session.
+    questions: HashMap<String, usize>,
+    /// Answers to `questions` on their way to the agent, whose user messages settle nothing else.
+    sent_answers: Vec<Vec<ContentBlock>>,
     queue: VecDeque<QueuedMessage>,
+    /// The session ended or refused a queued message, so the queue waits for the user's next
+    /// message instead of starting a turn by itself.
+    queue_held: bool,
     queue_seq: u64,
     accepted_sends: VecDeque<(String, String)>,
     options: Vec<ConfigOption>,
@@ -91,6 +109,8 @@ struct Timeline {
     native_children: HashMap<String, Vec<String>>,
     native_user_ids: HashMap<String, String>,
     confirmed_turn_ends: HashSet<String>,
+    /// The model and effort shown when the running turn began.
+    turn_run: Option<TurnRun>,
     index_dirty: bool,
     /// Set when the agent could not replay the thread's past messages, so the items hold only
     /// what happened since it was opened. The index keeps what it held before and files these
@@ -120,8 +140,17 @@ struct Timeline {
     initial_options: Option<StartingOptions>,
     history_reload_needed: bool,
     side_questions: usize,
+    side_answers: Vec<SideAnswer>,
     /// A live session added items since the timeline was last built from stored history.
     session_items: bool,
+    /// Running tool calls that were sent as updates, by item ID.
+    tool_updates: HashMap<String, ToolUpdates>,
+}
+
+struct ToolUpdates {
+    next: tokio::time::Instant,
+    /// `items` holds a newer state than the clients were sent.
+    held: bool,
 }
 
 impl Sessions {
@@ -147,9 +176,7 @@ impl Sessions {
             .filter(|(_, thread)| Arc::strong_count(thread) == 1)
             .filter_map(|(id, thread)| {
                 let state = thread.state.lock().unwrap();
-                state
-                    .session
-                    .is_none()
+                (state.session.is_none() && state.questions.is_empty() && state.queue.is_empty())
                     .then(|| (state.last_access.max(state.last_activity), id.clone()))
             })
             .collect();
@@ -184,6 +211,20 @@ impl Sessions {
         })
     }
 
+    /// Threads with a question the user has not answered.
+    pub(crate) fn asking(&self) -> Vec<String> {
+        self.snapshot()
+            .into_iter()
+            .filter_map(|thread| {
+                let state = thread.state.lock().unwrap();
+                state
+                    .summary
+                    .open_question
+                    .then(|| state.summary.id.clone())
+            })
+            .collect()
+    }
+
     pub(crate) fn has_active_work(&self) -> bool {
         self.snapshot().into_iter().any(|thread| {
             let busy = matches!(
@@ -191,6 +232,20 @@ impl Sessions {
                 ThreadStatus::Running | ThreadStatus::AwaitingInput
             );
             busy || thread.background_processes() > 0
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn settled(&self) -> bool {
+        self.snapshot().into_iter().all(|thread| {
+            let state = thread.state.lock().unwrap();
+            let busy = matches!(
+                state.summary.status,
+                ThreadStatus::Running | ThreadStatus::AwaitingInput
+            );
+            let queued = !state.queue.is_empty();
+            drop(state);
+            !busy && !queued && thread.background_processes() == 0
         })
     }
 }
@@ -201,19 +256,20 @@ impl Core {
         id: &str,
         limit: Option<u32>,
     ) -> Result<ThreadOpenResult> {
-        Ok(self.open(id, limit).await?.0)
+        Ok(self.open(id, limit, false).await?.0)
     }
 
     pub(crate) async fn open(
         self: &Arc<Self>,
         id: &str,
         limit: Option<u32>,
+        collapsed: bool,
     ) -> Result<(ThreadOpenResult, Arc<Thread>)> {
         let thread = self.thread(id).await.inspect_err(|error| {
             self.home
                 .log(&format!("Opening {id} failed ({:?}): {error}", error.code));
         })?;
-        let mut snapshot = thread.snapshot(limit);
+        let mut snapshot = thread.snapshot(limit, collapsed);
         if !snapshot.thread.live && !thread.options_reported() {
             let (cached, from) = self.cached_thread_options(&snapshot.thread);
             if from == CachedOptions::Own || !cached.options.is_empty() {
@@ -393,6 +449,7 @@ impl Core {
         state.options = cached.options;
         state.commands = cached.commands;
         state.set_children(self.store.children(id)?);
+        state.side_answers = self.home.read_side_answers(id);
         if became_read_only {
             state.summary.resumable = false;
         } else if unknown && !matches!(agent_id, "claude" | "codex") {
@@ -434,6 +491,7 @@ impl Core {
     pub(crate) async fn start(
         self: &Arc<Self>,
         params: ThreadStartParams,
+        gate: SendGate,
     ) -> Result<(ThreadSummary, Arc<Thread>)> {
         self.check_agent_enabled(&params.agent_id)?;
         let registry = self.registry();
@@ -454,21 +512,46 @@ impl Core {
             crate::files::directory(Path::new(&params.cwd))?
         };
         let system_prompt = self.configured_system_prompt();
-        let (sink, events) = mpsc::unbounded_channel();
-        let session = self
+        let (sink, mut events) = mpsc::unbounded_channel();
+        let started = self
             .user_agent_call_on(&registry, &params.agent_id, || {
                 agent.start_with_system_prompt(
                     StartRequest {
                         cwd: cwd.clone(),
                         content: params.content.clone(),
                         options: params.options.clone(),
+                        gate: gate.clone(),
                     },
                     system_prompt.as_deref(),
                     sink.clone(),
                 )
             })
-            .await?;
+            .await;
         drop(sink);
+        let session = match started {
+            Ok(session) => session,
+            Err(error) => {
+                let mut offered = None;
+                while let Ok(event) = events.try_recv() {
+                    if let SessionEvent::Options(options) = event {
+                        offered = Some(options);
+                    }
+                }
+                if let Some(options) = offered.filter(|options| {
+                    params
+                        .options
+                        .iter()
+                        .any(|(id, value)| !offers_choice(options, id, value))
+                }) {
+                    self.remember_refusal(&params.agent_id, &cwd, options).await;
+                }
+                if params.cwd.trim().is_empty() {
+                    // Removes the folder made for this chat only while nothing is in it.
+                    let _ = std::fs::remove_dir(&cwd);
+                }
+                return Err(error);
+            }
+        };
         if session.native_id().is_empty() {
             session.detach().await;
             return Err(internal("Agent returned an empty native session id"));
@@ -501,7 +584,7 @@ impl Core {
                 Ok(held) => {
                     if let Some((key, options, cached)) = held {
                         initial_options = Some((key, options));
-                        options_before = Some(cached);
+                        options_before = cached;
                     }
                 }
                 Err(error) => self
@@ -641,6 +724,7 @@ impl Core {
                         cwd: cwd.clone(),
                         content: content.clone(),
                         options: params.options.clone(),
+                        gate: lunee_agent_api::SendGate::default(),
                     },
                     system_prompt.as_deref(),
                     sink.clone(),
@@ -683,7 +767,7 @@ impl Core {
                 Ok(held) => {
                     if let Some((key, options, cached)) = held {
                         initial_options = Some((key, options));
-                        options_before = Some(cached);
+                        options_before = cached;
                     }
                 }
                 Err(error) => self
@@ -860,6 +944,7 @@ impl Thread {
             core: Arc::downgrade(core),
             options_write: Mutex::new(()),
             listing: Mutex::new(()),
+            side_answers_write: Mutex::new(()),
         }
     }
 
@@ -947,6 +1032,7 @@ impl Thread {
     pub(crate) fn live_overlay_into(&self, summary: &mut ThreadSummary) {
         let state = self.state.lock().unwrap();
         let live = &state.summary;
+        summary.open_question = live.open_question;
         if state.session.is_some() || live.status != ThreadStatus::Idle {
             summary.live = live.live;
             summary.status = live.status;
@@ -1103,11 +1189,11 @@ impl Thread {
         }
     }
 
-    pub(crate) fn snapshot(&self, limit: Option<u32>) -> ThreadOpenResult {
+    pub(crate) fn snapshot(&self, limit: Option<u32>, collapsed: bool) -> ThreadOpenResult {
         let mut state = self.state.lock().unwrap();
         state.last_access = Instant::now();
-        let page = state.page(state.items.len(), limit);
-        ThreadOpenResult {
+        let page = state.page(state.items.len(), limit, collapsed);
+        let mut opened = ThreadOpenResult {
             thread: self.core().overlay(state.summary.clone()),
             items: page.items,
             has_more: page.has_more,
@@ -1116,7 +1202,24 @@ impl Thread {
             commands: state.commands.clone(),
             usage: state.usage.clone(),
             queue: state.queue.iter().cloned().collect(),
+            side_answers: state.side_answers.clone(),
+        };
+        drop(state);
+        if collapsed {
+            collapse_items(&mut opened.items);
         }
+        opened
+    }
+
+    pub(crate) fn full_item(&self, id: &str) -> Result<Item> {
+        let mut state = self.state.lock().unwrap();
+        state.last_access = Instant::now();
+        state
+            .items
+            .iter()
+            .find(|item| item.id == id)
+            .cloned()
+            .ok_or_else(|| not_found("This item is no longer in the thread"))
     }
 
     pub(crate) fn items(
@@ -1124,6 +1227,21 @@ impl Thread {
         before: u64,
         after: Option<u64>,
         limit: Option<u32>,
+        collapsed: bool,
+    ) -> ThreadItemsResult {
+        let mut page = self.page(before, after, limit, collapsed);
+        if collapsed {
+            collapse_items(&mut page.items);
+        }
+        page
+    }
+
+    fn page(
+        &self,
+        before: u64,
+        after: Option<u64>,
+        limit: Option<u32>,
+        collapsed: bool,
     ) -> ThreadItemsResult {
         let mut state = self.state.lock().unwrap();
         state.last_access = Instant::now();
@@ -1134,7 +1252,7 @@ impl Thread {
             let mut stop = start;
             let mut bytes = 0usize;
             while stop < latest {
-                let item_bytes = estimated_item_bytes(&state.items[stop], PAGE_BYTE_BUDGET);
+                let item_bytes = page_item_bytes(&state.items[stop], collapsed);
                 if stop > start && bytes.saturating_add(item_bytes) > PAGE_BYTE_BUDGET {
                     break;
                 }
@@ -1146,7 +1264,7 @@ impl Thread {
                 has_more: stop < end,
             };
         }
-        state.page(end, limit)
+        state.page(end, limit, collapsed)
     }
 
     pub(crate) fn find(&self, query: &str) -> ThreadFindResult {
@@ -1213,7 +1331,27 @@ impl Thread {
     ) {
         let thread = Arc::downgrade(self);
         tokio::spawn(async move {
-            while let Some(event) = events.recv().await {
+            loop {
+                let held_until = thread
+                    .upgrade()
+                    .and_then(|thread| thread.state.lock().unwrap().held_until());
+                let event = match held_until {
+                    None => events.recv().await,
+                    Some(due) => match tokio::time::timeout_at(due, events.recv()).await {
+                        Ok(event) => event,
+                        Err(_) => {
+                            if let Some(thread) = thread.upgrade() {
+                                if let Some(core) = thread.core.upgrade() {
+                                    thread.state.lock().unwrap().send_due_tools(&core);
+                                }
+                            }
+                            continue;
+                        }
+                    },
+                };
+                let Some(event) = event else {
+                    break;
+                };
                 let Some(thread) = thread.upgrade() else {
                     return;
                 };
@@ -1274,8 +1412,18 @@ impl Thread {
                 self.turn_confirmed(&core, generation, initial);
                 return true;
             }
-            SessionEvent::Item(draft) => {
+            SessionEvent::Item(mut draft) => {
+                if let ItemKind::TurnEnd { run, .. } = &mut draft.kind {
+                    if let Some(shown) = state.turn_run.take() {
+                        run.fill(&shown);
+                    }
+                }
                 state.session_items = true;
+                if let ItemKind::UserMessage { content } = &draft.kind {
+                    if !state.by_id.contains_key(&draft.id) {
+                        state.settle_questions(&core, content);
+                    }
+                }
                 state.index_dirty |= matches!(
                     draft.kind,
                     ItemKind::UserMessage { .. }
@@ -1307,6 +1455,9 @@ impl Thread {
                 None
             }
             SessionEvent::Status(status) => {
+                if status == ThreadStatus::Running && state.turn_run.is_none() {
+                    state.turn_run = Some(shown_run(&state.options));
+                }
                 state.status = status;
                 None
             }
@@ -1316,6 +1467,7 @@ impl Thread {
                 exit_code,
             } => state.settle_tool(&call_id, status, exit_code),
             SessionEvent::Title(title) => {
+                state.awaiting_title_write |= state.summary.title != title;
                 state.summary.title = title;
                 state.summary.internal = crate::storage::classified(&state.summary);
                 None
@@ -1344,7 +1496,7 @@ impl Thread {
                         usage.rate_limits.clone(),
                     );
                 }
-                state.usage = usage;
+                state.report_usage(usage);
                 None
             }
             SessionEvent::AuthRequired => None,
@@ -1352,18 +1504,12 @@ impl Thread {
                 let was_active =
                     state.active() || !state.pending.is_empty() || !state.queue.is_empty();
                 let shutting_down = core.is_shutting_down();
+                state.send_held_tools(&core);
                 closed_session = state.session.take();
+                state.turn_run = None;
                 state.summary.live = false;
                 state.generation += 1;
-                if !state.queue.is_empty() {
-                    state.queue.clear();
-                    state.emit(
-                        &core,
-                        ThreadEvent::Queue {
-                            messages: Vec::new(),
-                        },
-                    );
-                }
+                state.queue_held = true;
                 state.cancel_pending(&core, |_| true);
                 if error.is_some() && was_active && !shutting_down {
                     state.status = ThreadStatus::Error;
@@ -1379,7 +1525,7 @@ impl Thread {
                 }
             }
         };
-        if let Some(event) = event {
+        if let Some(event) = event.and_then(|event| state.pace(event)) {
             state.emit(&core, event);
         }
         if state.usage != usage_before {
@@ -1549,6 +1695,7 @@ impl Thread {
         let previous = {
             let mut state = self.state.lock().unwrap();
             let previous = state.session.replace(session.clone());
+            state.awaiting_title_write = false;
             if let Some(previous) = &previous {
                 state.generation += 1;
                 self.persist_log(&core, &summary.id, previous);
@@ -1575,6 +1722,15 @@ impl Thread {
         Ok(session)
     }
 
+    pub(crate) async fn resume(self: &Arc<Self>) -> Result<()> {
+        let _operation = self.operations.lock().await;
+        if self.core().overlay(self.summary()).archived {
+            return Err(bad_request("Unarchive the thread before resuming it"));
+        }
+        self.attach(None).await?;
+        Ok(())
+    }
+
     pub(crate) async fn confirm_send(&self, key: &(String, String)) -> bool {
         let _operation = self.operations.lock().await;
         self.state.lock().unwrap().accepted_sends.contains(key)
@@ -1584,8 +1740,11 @@ impl Thread {
         self: &Arc<Self>,
         content: Vec<ContentBlock>,
         attempt: Option<(String, String)>,
+        gate: SendGate,
     ) -> Result<bool> {
-        let _operation = self.operations.lock().await;
+        let _operation = gate
+            .unless_cancelled(async { Ok(self.operations.lock().await) })
+            .await?;
         if attempt
             .as_ref()
             .is_some_and(|key| self.state.lock().unwrap().accepted_sends.contains(key))
@@ -1599,6 +1758,13 @@ impl Thread {
             .await?
             .capabilities
             .mid_turn_input;
+        let held = {
+            let state = self.state.lock().unwrap();
+            state.queue_held && !state.queue.is_empty()
+        };
+        if held {
+            gate.unless_cancelled(self.attach(None)).await?;
+        }
         {
             let mut state = self.state.lock().unwrap();
             let awaiting_input = !state.pending.is_empty();
@@ -1614,16 +1780,23 @@ impl Thread {
                         "Thread input queue is full",
                     ));
                 }
+                gate.commit()?;
                 state.queue_seq += 1;
                 let id = format!("q:{}", state.queue_seq);
                 state.queue.push_back(QueuedMessage { id, content });
+                state.queue_held = false;
                 state.record_send(attempt);
                 let messages = state.queue.iter().cloned().collect();
                 state.emit(&core, ThreadEvent::Queue { messages });
+                if !state.active() {
+                    let thread = self.clone();
+                    tokio::spawn(async move { thread.send_queued().await });
+                }
                 return Ok(true);
             }
         }
-        let session = self.attach(None).await?;
+        let session = gate.unless_cancelled(self.attach(None)).await?;
+        gate.commit()?;
         self.send_now(&core, session, content).await?;
         self.state.lock().unwrap().record_send(attempt);
         Ok(true)
@@ -1639,6 +1812,9 @@ impl Thread {
             let mut state = self.state.lock().unwrap();
             state.last_activity = Instant::now();
             let was_active = state.active();
+            if !was_active {
+                state.turn_run = Some(shown_run(&state.options));
+            }
             state.status = ThreadStatus::Running;
             state.update_status();
             state.changed(core);
@@ -1670,7 +1846,7 @@ impl Thread {
 
     fn ready_to_send(&self) -> bool {
         let state = self.state.lock().unwrap();
-        state.session.is_some() && !state.active() && !state.queue.is_empty()
+        state.session.is_some() && !state.active() && !state.queue.is_empty() && !state.queue_held
     }
 
     async fn send_queued(&self) {
@@ -1678,23 +1854,31 @@ impl Thread {
         let Some(core) = self.core.upgrade() else {
             return;
         };
-        loop {
-            let (session, content) = {
-                let mut state = self.state.lock().unwrap();
-                if state.active() || state.queue.is_empty() {
-                    return;
-                }
-                let Some(session) = state.session.clone() else {
-                    return;
-                };
-                let queued = state.queue.pop_front().unwrap();
-                let messages = state.queue.iter().cloned().collect();
-                state.emit(&core, ThreadEvent::Queue { messages });
-                (session, queued.content)
-            };
-            if self.send_now(&core, session, content).await.is_ok() {
+        let (session, queued) = {
+            let mut state = self.state.lock().unwrap();
+            if state.active() || state.queue_held {
                 return;
             }
+            let Some(session) = state.session.clone() else {
+                return;
+            };
+            let Some(queued) = state.queue.pop_front() else {
+                return;
+            };
+            let messages = state.queue.iter().cloned().collect();
+            state.emit(&core, ThreadEvent::Queue { messages });
+            (session, queued)
+        };
+        if self
+            .send_now(&core, session, queued.content.clone())
+            .await
+            .is_err()
+        {
+            let mut state = self.state.lock().unwrap();
+            state.queue.push_front(queued);
+            state.queue_held = true;
+            let messages = state.queue.iter().cloned().collect();
+            state.emit(&core, ThreadEvent::Queue { messages });
         }
     }
 
@@ -1944,6 +2128,13 @@ impl Thread {
     }
 
     pub(crate) async fn respond(self: &Arc<Self>, params: ThreadRespondParams) -> Result<()> {
+        if let Some(index) = self.take_question(&params.request_id) {
+            let thread = self.clone();
+            // A client that disconnects meanwhile must not leave the question claimed.
+            return tokio::spawn(async move { thread.answer_question(index, params).await })
+                .await
+                .map_err(internal)?;
+        }
         let _operation = self.operations.lock().await;
         let (session, generation) = {
             let state = self.state.lock().unwrap();
@@ -1979,6 +2170,100 @@ impl Thread {
         Ok(())
     }
 
+    /// Claims an open question, so nothing else settles it while its answer is on its way.
+    fn take_question(&self, id: &str) -> Option<usize> {
+        self.state.lock().unwrap().questions.remove(id)
+    }
+
+    /// Sends the answer to a question the agent did not wait on as the user's next message.
+    async fn answer_question(
+        self: &Arc<Self>,
+        index: usize,
+        params: ThreadRespondParams,
+    ) -> Result<()> {
+        let core = self.core();
+        let ThreadRespondParams {
+            thread_id,
+            request_id,
+            resolution,
+        } = params;
+        let content = {
+            let mut state = self.state.lock().unwrap();
+            let content = match (&state.items[index].kind, &resolution) {
+                (_, RequestResolution::Cancelled) => Ok(None),
+                (
+                    ItemKind::Request(InteractionRequest {
+                        body: RequestBody::Questions { questions },
+                        ..
+                    }),
+                    RequestResolution::Answered { answers },
+                ) => answer_text(questions, answers)
+                    .map(|text| Some(vec![ContentBlock::Text { text }])),
+                _ => Err(bad_request("Resolution does not match the question")),
+            };
+            if let Ok(Some(content)) = &content {
+                state.sent_answers.push(content.clone());
+            }
+            content
+        };
+        let sent = match content {
+            Ok(Some(content)) => {
+                let sent = self.send(content.clone(), None, SendGate::default()).await;
+                if sent.is_err() {
+                    let mut state = self.state.lock().unwrap();
+                    state.sent_answers.retain(|answer| *answer != content);
+                }
+                sent.map(|_| core.wake_archived_thread(&thread_id))
+            }
+            Ok(None) => Ok(()),
+            Err(error) => Err(error),
+        };
+        let mut state = self.state.lock().unwrap();
+        // The timeline may have been rebuilt from history without the question meanwhile.
+        if state.items.get(index).is_some_and(|item| {
+            matches!(&item.kind, ItemKind::Request(request) if request.request_id == request_id)
+        }) {
+            state.questions.insert(request_id.clone(), index);
+        }
+        if sent.is_ok() {
+            if let Some(event) = state.resolve(&request_id, resolution) {
+                state.emit(&core, event);
+            }
+        }
+        state.update_status();
+        state.changed_without_bump(&core);
+        sent
+    }
+
+    pub(crate) fn mark_claude_history(
+        &self,
+        listed: &ThreadSummary,
+        hint: Option<&str>,
+        mark: &str,
+    ) -> Result<crate::storage::Changes> {
+        let core = self.core();
+        let mut state = self.state.lock().unwrap();
+        if state.session.is_none() {
+            return core
+                .store
+                .mark(listed, hint, mark, &core.overlay(listed.clone()).title);
+        }
+        // A live rename can arrive before the corresponding JSONL row.
+        let mut live = state.summary.clone();
+        if live.title == listed.title {
+            state.awaiting_title_write = false;
+        } else if !state.awaiting_title_write {
+            live.title.clone_from(&listed.title);
+        }
+        let thread = core.overlay(live.clone());
+        let changes = core.store.mark(&live, hint, mark, &thread.title)?;
+        if state.summary.title != live.title {
+            state.summary.title = live.title;
+            state.emit(&core, ThreadEvent::Summary { thread });
+        }
+        Ok(changes)
+    }
+
     pub(crate) fn set_native_title(&self, title: String) {
         let core = self.core();
         let mut state = self.state.lock().unwrap();
@@ -1987,8 +2272,13 @@ impl Thread {
         }
         state.summary.title = title;
         state.summary.internal = crate::storage::classified(&state.summary);
-        let thread = core.overlay(state.summary.clone());
-        state.emit(&core, ThreadEvent::Summary { thread });
+        if state.session.is_some() && state.summary.agent_id == "claude" {
+            state.awaiting_title_write = true;
+            state.changed_without_bump(&core);
+        } else {
+            let thread = core.overlay(state.summary.clone());
+            state.emit(&core, ThreadEvent::Summary { thread });
+        }
     }
 
     pub(crate) fn overlay_changed(&self) -> ThreadSummary {
@@ -2073,7 +2363,7 @@ impl Thread {
             ));
         }
         self.reload_after_rollback(&summary).await?;
-        Ok(self.snapshot(None))
+        Ok(self.snapshot(None, false))
     }
 
     async fn retry_history_reload(&self) -> Result<()> {
@@ -2129,7 +2419,8 @@ impl Thread {
     pub(crate) async fn side_question(self: &Arc<Self>, question: &str) -> Result<String> {
         let core = self.core();
         let agent_id = self.state.lock().unwrap().summary.agent_id.clone();
-        if !core.agent_info(&agent_id).await?.capabilities.side_question {
+        let capabilities = core.agent_info(&agent_id).await?.capabilities;
+        if !capabilities.side_question {
             return Err(bad_request("Agent does not support side questions"));
         }
         let session = {
@@ -2139,9 +2430,70 @@ impl Thread {
             session
         };
         let _pending = SideQuestion(self);
+        let earlier = if capabilities.side_question_history {
+            self.state.lock().unwrap().side_answers.clone()
+        } else {
+            Vec::new()
+        };
         let registry = core.registry();
-        core.user_agent_call_on(&registry, &agent_id, || session.side_question(question))
-            .await
+        let answer = core
+            .user_agent_call_on(&registry, &agent_id, || {
+                session.side_question(question, &earlier)
+            })
+            .await?;
+        let id = crate::home::secret(8)?;
+        self.change_side_answers(&core, |answers| {
+            answers.push(SideAnswer {
+                id,
+                ts: now(),
+                question: question.to_owned(),
+                answer: answer.clone(),
+            });
+            let mut bytes = 0;
+            let kept = answers
+                .iter()
+                .rev()
+                .take(RETAINED_SIDE_ANSWERS)
+                .take_while(|side| {
+                    bytes += side.question.len() + side.answer.len();
+                    bytes <= SIDE_ANSWER_BYTES
+                })
+                .count();
+            answers.drain(..answers.len() - kept.max(1));
+        });
+        Ok(answer)
+    }
+
+    pub(crate) fn clear_side_answers(&self) {
+        self.change_side_answers(&self.core(), Vec::clear);
+    }
+
+    fn change_side_answers(&self, core: &Core, change: impl FnOnce(&mut Vec<SideAnswer>)) {
+        let _write = self.side_answers_write.lock().unwrap();
+        let (id, answers) = {
+            let mut state = self.state.lock().unwrap();
+            change(&mut state.side_answers);
+            let answers = state.side_answers.clone();
+            state.emit(
+                core,
+                ThreadEvent::SideAnswers {
+                    answers: answers.clone(),
+                },
+            );
+            (state.summary.id.clone(), answers)
+        };
+        // A thread deleted while its agent was answering keeps no record.
+        let known = core
+            .sessions
+            .get(&id)
+            .is_some_and(|thread| std::ptr::eq(thread.as_ref(), self));
+        if !known {
+            return;
+        }
+        if let Err(error) = core.home.write_side_answers(&id, &answers) {
+            core.home
+                .log(&format!("Could not save side answers of {id}: {error}"));
+        }
     }
 
     pub(crate) async fn rewind_files(
@@ -2225,16 +2577,9 @@ impl Thread {
             let Some(session) = state.session.take() else {
                 return Ok(());
             };
+            state.send_held_tools(&core);
             state.generation += 1;
-            if !state.queue.is_empty() {
-                state.queue.clear();
-                state.emit(
-                    &core,
-                    ThreadEvent::Queue {
-                        messages: Vec::new(),
-                    },
-                );
-            }
+            state.queue_held = true;
             state.cancel_pending(&core, |_| true);
             state.summary.live = false;
             state.status = ThreadStatus::Idle;
@@ -2330,6 +2675,21 @@ fn raw_prefix_len(entries: &[RawEntry]) -> usize {
     prefix
 }
 
+fn shown_run(options: &[ConfigOption]) -> TurnRun {
+    let shown = |category| {
+        options
+            .iter()
+            .find(|option| option.category == category)
+            .map(|option| option.current_value.clone())
+            .filter(|value| !value.is_empty() && value != "default")
+    };
+    TurnRun {
+        model: shown(ConfigCategory::Model),
+        effort: shown(ConfigCategory::ThoughtLevel),
+        thinking_ms: None,
+    }
+}
+
 impl Timeline {
     fn confirm_turn_end(&mut self, id: String) -> bool {
         self.by_id.get(&id).is_some_and(|&index| {
@@ -2378,13 +2738,17 @@ impl Timeline {
         Self {
             status: summary.status,
             summary,
+            awaiting_title_write: false,
             session: None,
             generation: 0,
             last_activity: Instant::now(),
             last_access: Instant::now(),
             raw_saved_at: None,
             pending: HashMap::new(),
+            questions: HashMap::new(),
+            sent_answers: Vec::new(),
             queue: VecDeque::new(),
+            queue_held: false,
             queue_seq: 0,
             accepted_sends: VecDeque::new(),
             options: Vec::new(),
@@ -2398,6 +2762,7 @@ impl Timeline {
             native_children: HashMap::new(),
             native_user_ids: HashMap::new(),
             confirmed_turn_ends: HashSet::new(),
+            turn_run: None,
             index_dirty: false,
             history_part: None,
             options_live: false,
@@ -2409,7 +2774,9 @@ impl Timeline {
             initial_options: None,
             history_reload_needed: false,
             side_questions: 0,
+            side_answers: Vec::new(),
             session_items: false,
+            tool_updates: HashMap::new(),
         }
     }
 
@@ -2422,13 +2789,13 @@ impl Timeline {
         }
     }
 
-    fn page(&self, end: usize, limit: Option<u32>) -> ThreadItemsResult {
+    fn page(&self, end: usize, limit: Option<u32>, collapsed: bool) -> ThreadItemsResult {
         let earliest = end.saturating_sub(page_limit(limit, 200, 2000));
         let mut start = end;
         let mut bytes = 0usize;
         while start > earliest {
             let next = start - 1;
-            let item_bytes = estimated_item_bytes(&self.items[next], PAGE_BYTE_BUDGET);
+            let item_bytes = page_item_bytes(&self.items[next], collapsed);
             if start < end && bytes.saturating_add(item_bytes) > PAGE_BYTE_BUDGET {
                 break;
             }
@@ -2487,7 +2854,7 @@ impl Timeline {
 
     fn can_release_idle(&self, idle: Duration) -> bool {
         !self.active()
-            && self.queue.is_empty()
+            && (self.queue.is_empty() || self.queue_held)
             && self.side_questions == 0
             && self.last_activity.elapsed() >= idle
     }
@@ -2514,7 +2881,9 @@ impl Timeline {
     fn clear_items(&mut self) {
         self.items.clear();
         self.by_id.clear();
+        self.tool_updates.clear();
         self.pending.clear();
+        self.questions.clear();
         self.native_children.clear();
         self.native_user_ids.clear();
         self.confirmed_turn_ends.clear();
@@ -2561,6 +2930,12 @@ impl Timeline {
         self.update_status();
         self.events.clear();
         self.seq += 1;
+    }
+
+    /// A report without token counts, such as a rate-limit refresh, leaves the known ones in place.
+    fn report_usage(&mut self, usage: ThreadUsage) {
+        self.usage.rate_limits.clone_from(&usage.rate_limits);
+        self.merge_history_usage(usage);
     }
 
     fn merge_history_usage(&mut self, usage: ThreadUsage) {
@@ -2637,17 +3012,22 @@ impl Timeline {
                 }
                 if let (
                     ItemKind::TurnEnd {
-                        usage, duration_ms, ..
+                        usage,
+                        duration_ms,
+                        run,
+                        ..
                     },
                     ItemKind::TurnEnd {
                         usage: old_usage,
                         duration_ms: old_duration,
+                        run: old_run,
                         ..
                     },
                 ) = (&mut draft.kind, &existing.kind)
                 {
                     *usage = usage.take().or_else(|| old_usage.clone());
                     *duration_ms = duration_ms.or(*old_duration);
+                    run.fill(old_run);
                 }
             }
             self.decorate(&mut draft.kind);
@@ -2690,7 +3070,7 @@ impl Timeline {
         };
         let mut messages = HashMap::new();
         let mut turns = HashMap::new();
-        let native_ids: HashSet<_> = drafts.iter().map(|draft| draft.id.as_str()).collect();
+        let native_ids: HashSet<String> = drafts.iter().map(|draft| draft.id.clone()).collect();
         for (stored, live) in drafts
             .iter()
             .filter(|draft| visible(&draft.kind))
@@ -2794,6 +3174,7 @@ impl Timeline {
             }
         }
         // Pass 2: rewrite IDs/turns in place and drop duplicate intermediate TurnEnds.
+        let mut claimed_reasoning: HashSet<&str> = HashSet::new();
         let mut index = 0usize;
         drafts.retain_mut(|draft| {
             let current = index;
@@ -2844,17 +3225,20 @@ impl Timeline {
                                 usage,
                                 duration_ms,
                                 stop_reason,
+                                run,
                             },
                             ItemKind::TurnEnd {
                                 usage: old_usage,
                                 duration_ms: old_duration,
                                 stop_reason: old_reason,
+                                run: old_run,
                             },
                         ) = (&mut draft.kind, &live.kind)
                         {
                             *usage = usage.take().or_else(|| old_usage.clone());
                             *duration_ms = duration_ms.or(*old_duration);
                             *stop_reason = *old_reason;
+                            run.fill(old_run);
                             if live.turn_id.is_none()
                                 && matches!(old_reason, StopReason::Cancelled | StopReason::Error)
                             {
@@ -2866,6 +3250,29 @@ impl Timeline {
                 }
             } else if let Some(live_turn) = draft.turn_id.as_deref().and_then(|id| turns.get(id)) {
                 draft.turn_id = Some((*live_turn).clone());
+                if let ItemKind::Reasoning { text: draft_text, .. } = &draft.kind {
+                    let trimmed = draft_text.trim();
+                    if let Some(live) = self.items.iter().find(|item| {
+                        !native_ids.contains(item.id.as_str())
+                            && !claimed_reasoning.contains(item.id.as_str())
+                            && item.turn_id.as_deref() == Some(live_turn.as_str())
+                            && matches!(&item.kind, ItemKind::Reasoning { text, .. } if text.trim() == trimmed)
+                    }) {
+                        claimed_reasoning.insert(live.id.as_str());
+                        draft.id.clone_from(&live.id);
+                        draft.ts = draft.ts.or(live.ts);
+                        if let ItemKind::Reasoning { text, streaming } = &mut draft.kind {
+                            if let ItemKind::Reasoning {
+                                text: live_text,
+                                streaming: live_streaming,
+                            } = &live.kind
+                            {
+                                *text = live_text.clone();
+                                *streaming = *live_streaming;
+                            }
+                        }
+                    }
+                }
             }
             true
         });
@@ -2913,10 +3320,15 @@ impl Timeline {
             }
         }
         if let ItemKind::Request(request) = &item.kind {
-            if request.resolution.is_none() {
-                self.pending.insert(request.request_id.clone(), index);
+            let open = if request.blocking {
+                &mut self.pending
             } else {
-                self.pending.remove(&request.request_id);
+                &mut self.questions
+            };
+            if request.resolution.is_none() {
+                open.insert(request.request_id.clone(), index);
+            } else {
+                open.remove(&request.request_id);
             }
         }
         if index == next {
@@ -2994,7 +3406,11 @@ impl Timeline {
     }
 
     fn resolve(&mut self, id: &str, resolution: RequestResolution) -> Option<ThreadEvent> {
-        let item = &mut self.items[self.pending.remove(id)?];
+        let index = self
+            .pending
+            .remove(id)
+            .or_else(|| self.questions.remove(id))?;
+        let item = &mut self.items[index];
         if let ItemKind::Request(request) = &mut item.kind {
             request.resolution = Some(resolution);
         }
@@ -3013,6 +3429,24 @@ impl Timeline {
             .collect();
         for request in requests {
             if let Some(event) = self.resolve(&request, RequestResolution::Cancelled) {
+                self.emit(core, event);
+            }
+        }
+    }
+
+    /// A message the user typed is the reply to every question still open, unless it carries the
+    /// answer to one of them.
+    fn settle_questions(&mut self, core: &Core, content: &[ContentBlock]) {
+        if let Some(index) = self.sent_answers.iter().position(|sent| sent == content) {
+            self.sent_answers.remove(index);
+            return;
+        }
+        let open: Vec<_> = self.questions.keys().cloned().collect();
+        for id in open {
+            let resolution = RequestResolution::Answered {
+                answers: BTreeMap::new(),
+            };
+            if let Some(event) = self.resolve(&id, resolution) {
                 self.emit(core, event);
             }
         }
@@ -3062,7 +3496,9 @@ impl Timeline {
         if self.status != ThreadStatus::Error {
             self.summary.unseen_failure_id = None;
         }
-        self.summary.status = if self.pending.is_empty() {
+        self.summary.open_question = !self.questions.is_empty();
+        let asking = self.status == ThreadStatus::Running && !self.questions.is_empty();
+        self.summary.status = if self.pending.is_empty() && !asking {
             self.status
         } else {
             ThreadStatus::AwaitingInput
@@ -3077,6 +3513,73 @@ impl Timeline {
             }));
         }
         self.update_status();
+    }
+
+    /// Holds back an update of a running tool call that follows the last one too closely. The
+    /// first update and every change of status go out at once.
+    fn pace(&mut self, event: ThreadEvent) -> Option<ThreadEvent> {
+        let ThreadEvent::ItemUpdated { item } = &event else {
+            return Some(event);
+        };
+        let ItemKind::ToolCall(tool) = &item.kind else {
+            return Some(event);
+        };
+        if tool.status != ToolStatus::InProgress {
+            self.tool_updates.remove(&item.id);
+            return Some(event);
+        }
+        let now = tokio::time::Instant::now();
+        if let Some(updates) = self.tool_updates.get_mut(&item.id) {
+            if now < updates.next {
+                updates.held = true;
+                return None;
+            }
+        }
+        self.tool_updates.insert(
+            item.id.clone(),
+            ToolUpdates {
+                next: now + tool_update_interval(item),
+                held: false,
+            },
+        );
+        Some(event)
+    }
+
+    /// When the next held update is due.
+    fn held_until(&self) -> Option<tokio::time::Instant> {
+        self.tool_updates
+            .values()
+            .filter(|updates| updates.held)
+            .map(|updates| updates.next)
+            .min()
+    }
+
+    fn send_due_tools(&mut self, core: &Core) {
+        let now = tokio::time::Instant::now();
+        self.send_tools(core, |updates| updates.next <= now);
+    }
+
+    /// Sends what a session that is ending leaves held.
+    fn send_held_tools(&mut self, core: &Core) {
+        self.send_tools(core, |_| true);
+        self.tool_updates.clear();
+    }
+
+    fn send_tools(&mut self, core: &Core, due: impl Fn(&ToolUpdates) -> bool) {
+        let now = tokio::time::Instant::now();
+        let mut items = Vec::new();
+        for (id, updates) in &mut self.tool_updates {
+            if updates.held && due(updates) {
+                let item = self.items[self.by_id[id]].clone();
+                updates.next = now + tool_update_interval(&item);
+                updates.held = false;
+                items.push(item);
+            }
+        }
+        items.sort_unstable_by_key(|item| item.ordinal);
+        for item in items {
+            self.emit(core, ThreadEvent::ItemUpdated { item });
+        }
     }
 
     fn emit(&mut self, core: &Core, event: ThreadEvent) {
@@ -3109,13 +3612,47 @@ impl Timeline {
     }
 }
 
+/// The message that answers `questions`: the answer alone for one question, and each question
+/// with its answer for several.
+fn answer_text(questions: &[Question], answers: &BTreeMap<String, Vec<String>>) -> Result<String> {
+    if answers
+        .keys()
+        .any(|id| !questions.iter().any(|question| question.id == *id))
+    {
+        return Err(bad_request("Unknown question id"));
+    }
+    let replies: Vec<_> = questions
+        .iter()
+        .filter_map(|question| {
+            let answer = answers.get(&question.id)?.join(", ");
+            let answer = answer.trim();
+            (!answer.is_empty()).then(|| match questions {
+                [_] => answer.to_owned(),
+                _ => format!("{}\n{answer}", question.text),
+            })
+        })
+        .collect();
+    if replies.is_empty() {
+        return Err(bad_request("Answer at least one question"));
+    }
+    Ok(replies.join("\n\n"))
+}
+
 /// Whether `options` are `before` with some options missing and none of their own, as an agent
-/// that lost its backend reports them. A catalog that changed brings options of its own, so it
-/// is remembered as reported.
+/// that lost its backend reports them. Such an agent has no models to offer: a list with models,
+/// or with options of its own, is what the account has now and is remembered as reported.
 pub(crate) fn offers_fewer(options: &[ConfigOption], before: &[ConfigOption]) -> bool {
     let has = |options: &[ConfigOption], id: &str| options.iter().any(|option| option.id == id);
-    before.iter().any(|old| !has(options, &old.id))
+    models(options).next().is_none()
+        && before.iter().any(|old| !has(options, &old.id))
         && options.iter().all(|option| has(before, &option.id))
+}
+
+pub(crate) fn models(options: &[ConfigOption]) -> impl Iterator<Item = &str> {
+    options
+        .iter()
+        .filter(|option| option.category == ConfigCategory::Model)
+        .flat_map(|option| option.choices.iter().map(|choice| choice.value.as_str()))
 }
 
 /// Whether `options` show `value` as the model; an agent that lost its backend offers no models.
@@ -3215,6 +3752,7 @@ fn new_summary(
         origin: None,
         status: ThreadStatus::Idle,
         unseen_failure_id: None,
+        open_question: false,
         live: false,
         resumable: true,
         parent: None,
@@ -3226,6 +3764,36 @@ fn new_summary(
     };
     summary.internal = crate::storage::classified(&summary);
     summary
+}
+
+fn collapse_items(items: &mut [Item]) {
+    for item in items {
+        let bytes = estimated_item_bytes(item, collapsed::INLINE_TOOL_BYTES);
+        if let ItemKind::ToolCall(tool) = &mut item.kind {
+            if collapsed::collapses(tool, bytes) {
+                collapsed::collapse(tool);
+            }
+        }
+    }
+}
+
+fn page_item_bytes(item: &Item, collapsed: bool) -> usize {
+    let bytes = estimated_item_bytes(item, PAGE_BYTE_BUDGET);
+    match &item.kind {
+        ItemKind::ToolCall(tool) if collapsed && collapsed::collapses(tool, bytes) => {
+            let shown = tool
+                .title
+                .len()
+                .saturating_add(collapsed::INLINE_TOOL_BYTES);
+            shown.min(bytes)
+        }
+        _ => bytes,
+    }
+}
+
+fn tool_update_interval(item: &Item) -> Duration {
+    let bytes = estimated_item_bytes(item, TOOL_UPDATE_SIZE_CAP);
+    TOOL_UPDATE_INTERVAL + Duration::from_millis((bytes / TOOL_UPDATE_BYTES_PER_MS) as u64)
 }
 
 fn estimated_item_bytes(item: &Item, cap: usize) -> usize {
@@ -3324,6 +3892,11 @@ fn estimated_item_bytes(item: &Item, cap: usize) -> usize {
                         }
                         if let Some(cwd) = cwd {
                             add(&mut total, cwd.len());
+                        }
+                    }
+                    ToolContent::Omitted { files, .. } => {
+                        for file in files {
+                            add(&mut total, file.path.len().saturating_add(48));
                         }
                     }
                     ToolContent::Image { mime_type, data } => {
@@ -3721,6 +4294,31 @@ mod tests {
     }
 
     #[test]
+    fn a_rate_limit_report_keeps_the_context_read_from_history() {
+        let mut state = Timeline::new(new_summary("codex", "t1", "t1".into(), None));
+        let context = |used| {
+            Some(TokenUsage {
+                context_used: Some(used),
+                context_window: Some(100),
+                ..TokenUsage::default()
+            })
+        };
+        state.merge_history_usage(ThreadUsage {
+            last_turn: context(50),
+            total: context(50),
+            ..ThreadUsage::default()
+        });
+        state.report_usage(ThreadUsage::default());
+        assert_eq!(state.usage.last_turn, context(50));
+        assert_eq!(state.usage.total, context(50));
+        state.report_usage(ThreadUsage {
+            last_turn: context(60),
+            ..ThreadUsage::default()
+        });
+        assert_eq!(state.usage.last_turn, context(60));
+    }
+
+    #[test]
     fn detach_rescan_preserves_live_turn_end_metadata_when_history_omits_it() {
         let mut state = Timeline::new(new_summary("claude", "c1", "c1".into(), None));
         let usage = TokenUsage {
@@ -3730,6 +4328,7 @@ mod tests {
             reasoning: None,
             context_used: Some(125),
             context_window: Some(200_000),
+            context_percent: None,
         };
         state.item(ItemDraft {
             id: "u1".into(),
@@ -3878,14 +4477,14 @@ mod tests {
             state.item(user(&i.to_string(), None, "message"));
         }
         let thread = Thread::new(&core, state);
-        let older = thread.items(7, None, Some(2));
+        let older = thread.items(7, None, Some(2), false);
         assert_eq!(older.items[0].ordinal, 5);
         assert!(older.has_more);
-        let newer = thread.items(7, Some(2), Some(2));
+        let newer = thread.items(7, Some(2), Some(2), false);
         assert_eq!(newer.items[0].ordinal, 3);
         assert!(newer.has_more);
-        assert!(!thread.items(7, Some(4), Some(2)).has_more);
-        assert!(thread.items(7, Some(9), Some(2)).items.is_empty());
+        assert!(!thread.items(7, Some(4), Some(2), false).has_more);
+        assert!(thread.items(7, Some(9), Some(2), false).items.is_empty());
     }
 
     #[test]
@@ -3917,42 +4516,112 @@ mod tests {
         let thread = Thread::new(&core, state);
 
         // Newest item alone exceeds the budget, so the first page still returns it and marks has_more.
-        let first = thread.snapshot(Some(200));
+        let first = thread.snapshot(Some(200), false);
         assert_eq!(first.items.len(), 1);
         assert_eq!(first.items[0].id, "giant");
         assert!(first.has_more);
 
         // Next backward page packs two 200 KiB items (~400 KiB <= 512 KiB) and stops before the third.
-        let second = thread.items(first.items[0].ordinal, None, Some(200));
+        let second = thread.items(first.items[0].ordinal, None, Some(200), false);
         assert_eq!(second.items.len(), 2);
         assert_eq!(second.items[0].id, "m3");
         assert_eq!(second.items[1].id, "m4");
         assert!(second.has_more);
 
         // Remaining two items finish the history.
-        let third = thread.items(second.items[0].ordinal, None, Some(200));
+        let third = thread.items(second.items[0].ordinal, None, Some(200), false);
         assert_eq!(third.items.len(), 2);
         assert_eq!(third.items[0].id, "m1");
         assert_eq!(third.items[1].id, "m2");
         assert!(!third.has_more);
 
         // Forward paging applies the same budget and still returns a single oversized item.
-        let forward_one = thread.items(u64::MAX, Some(0), Some(200));
+        let forward_one = thread.items(u64::MAX, Some(0), Some(200), false);
         assert_eq!(forward_one.items.len(), 2);
         assert_eq!(forward_one.items[0].id, "m1");
         assert_eq!(forward_one.items[1].id, "m2");
         assert!(forward_one.has_more);
 
-        let forward_two = thread.items(u64::MAX, Some(forward_one.items[1].ordinal), Some(200));
+        let forward_two = thread.items(
+            u64::MAX,
+            Some(forward_one.items[1].ordinal),
+            Some(200),
+            false,
+        );
         assert_eq!(forward_two.items.len(), 2);
         assert_eq!(forward_two.items[0].id, "m3");
         assert_eq!(forward_two.items[1].id, "m4");
         assert!(forward_two.has_more);
 
-        let forward_giant = thread.items(u64::MAX, Some(forward_two.items[1].ordinal), Some(200));
+        let forward_giant = thread.items(
+            u64::MAX,
+            Some(forward_two.items[1].ordinal),
+            Some(200),
+            false,
+        );
         assert_eq!(forward_giant.items.len(), 1);
         assert_eq!(forward_giant.items[0].id, "giant");
         assert!(!forward_giant.has_more);
+    }
+
+    #[test]
+    fn collapsed_pages_leave_finished_tool_bodies_to_be_read_on_demand() {
+        let (_root, core) = test_core();
+        let mut state = Timeline::new(new_summary("fake", "tools", "tools".into(), None));
+        let output = "log line\n".repeat(32 * 1024);
+        for i in 1..=60 {
+            state.item(ItemDraft {
+                id: format!("t{i}"),
+                ts: Some(i),
+                turn_id: None,
+                kind: ItemKind::ToolCall(ToolCall {
+                    call_id: format!("t{i}"),
+                    kind: ToolKind::Execute,
+                    name: Some("Bash".into()),
+                    title: "cargo test".into(),
+                    status: if i == 60 {
+                        ToolStatus::InProgress
+                    } else {
+                        ToolStatus::Completed
+                    },
+                    input: None,
+                    output: None,
+                    content: vec![ToolContent::Terminal {
+                        command: None,
+                        cwd: None,
+                        output: if i == 59 { "ok".into() } else { output.clone() },
+                        exit_code: Some(0),
+                    }],
+                    locations: Vec::new(),
+                    child_thread_ids: Vec::new(),
+                }),
+            });
+        }
+        let thread = Thread::new(&core, state);
+        let omitted = |item: &Item| {
+            matches!(&item.kind, ItemKind::ToolCall(tool)
+                if matches!(tool.content[..], [ToolContent::Omitted { exit_code: Some(0), .. }]))
+        };
+
+        let opened = thread.snapshot(Some(200), true);
+        assert_eq!(opened.items.len(), 60);
+        assert!(!opened.has_more);
+        assert!(opened.items[..58].iter().all(omitted));
+        assert!(!opened.items[58..].iter().any(omitted));
+        assert!(serde_json::to_vec(&opened.items[..58]).unwrap().len() < 32 * 1024);
+
+        let older = thread.items(59, None, Some(200), true);
+        assert_eq!(older.items, opened.items[..58]);
+        let forward = thread.items(59, Some(0), Some(200), true);
+        assert_eq!(forward.items, opened.items[..58]);
+
+        let full = thread.items(59, None, Some(1), false).items.remove(0);
+        assert!(!omitted(&full));
+        assert_eq!(thread.full_item("t58").unwrap(), full);
+        assert_eq!(
+            thread.full_item("gone").unwrap_err().code,
+            ErrorCode::NotFound
+        );
     }
 
     fn test_core() -> (tempfile::TempDir, Arc<Core>) {
@@ -3993,6 +4662,530 @@ mod tests {
                 .unwrap()
             })
             .collect()
+    }
+
+    /// An agent that takes messages while it works, and echoes them like a live session.
+    #[derive(Default)]
+    struct Asker {
+        sent: Mutex<Vec<String>>,
+        refuse: std::sync::atomic::AtomicBool,
+        thread: Mutex<Option<(std::sync::Weak<Thread>, u64)>>,
+    }
+
+    #[lunee_agent_api::async_trait]
+    impl Session for Asker {
+        fn native_id(&self) -> &str {
+            "c1"
+        }
+        async fn send(&self, content: Vec<ContentBlock>) -> Result<()> {
+            if self.refuse.load(Ordering::Relaxed) {
+                return Err(internal("refused"));
+            }
+            let [ContentBlock::Text { text }] = content.as_slice() else {
+                panic!("expected one text block");
+            };
+            let mut sent = self.sent.lock().unwrap();
+            sent.push(text.clone());
+            let (thread, generation) = self.thread.lock().unwrap().clone().unwrap();
+            thread.upgrade().unwrap().handle(
+                generation,
+                SessionEvent::Item(user(&format!("sent-{}", sent.len()), None, text)),
+            );
+            Ok(())
+        }
+        async fn interrupt(&self) -> Result<()> {
+            Ok(())
+        }
+        async fn set_option(&self, _: &str, _: &str) -> Result<Vec<ConfigOption>> {
+            unreachable!()
+        }
+        async fn respond(&self, _: &str, _: RequestResolution) -> Result<()> {
+            panic!("the agent does not wait for these answers")
+        }
+        async fn detach(&self) {}
+        fn wire_log(&self) -> Arc<lunee_agent_api::WireLog> {
+            Arc::new(lunee_agent_api::WireLog::new(1024))
+        }
+    }
+
+    #[lunee_agent_api::async_trait]
+    impl lunee_agent_api::Agent for Asker {
+        fn id(&self) -> &str {
+            "codex"
+        }
+        fn snapshot(&self) -> Option<AgentInfo> {
+            let mut info = crate::registry::disabled_info("codex");
+            info.installed = true;
+            info.capabilities.mid_turn_input = true;
+            Some(info)
+        }
+        async fn info(&self) -> AgentInfo {
+            self.snapshot().unwrap()
+        }
+        async fn authenticate(&self, _: &str) -> Result<AuthenticateResult> {
+            unreachable!()
+        }
+        async fn options(
+            &self,
+            _: Option<&Path>,
+            _: &BTreeMap<String, String>,
+        ) -> Result<lunee_agent_api::AgentOptions> {
+            unreachable!()
+        }
+        async fn list(&self, _: Option<String>) -> Result<lunee_agent_api::SessionPage> {
+            unreachable!()
+        }
+        async fn read(&self, _: &str, _: Option<&Path>) -> Result<Transcript> {
+            unreachable!()
+        }
+        async fn start(
+            &self,
+            _: StartRequest,
+            _: lunee_agent_api::EventSink,
+        ) -> Result<Arc<dyn Session>> {
+            unreachable!()
+        }
+        async fn attach(
+            &self,
+            _: &str,
+            _: Option<&Path>,
+            _: lunee_agent_api::EventSink,
+        ) -> Result<Arc<dyn Session>> {
+            unreachable!()
+        }
+        async fn shutdown(&self) {}
+    }
+
+    #[test]
+    fn a_watched_turn_keeps_the_settings_shown_when_it_began() {
+        let (_root, _core, thread, _) = asking(&[]);
+        let options = |model: &str, effort: &str| {
+            let option = |id: &str, category, value: &str| ConfigOption {
+                id: id.into(),
+                name: id.into(),
+                description: None,
+                category,
+                current_value: value.into(),
+                choices: Vec::new(),
+            };
+            SessionEvent::Options(vec![
+                option("model", ConfigCategory::Model, model),
+                option("effort", ConfigCategory::ThoughtLevel, effort),
+            ])
+        };
+        let turn = |id: &str, model: Option<&str>| {
+            thread.handle(0, SessionEvent::Status(ThreadStatus::Running));
+            thread.handle(0, options("later", "low"));
+            thread.handle(
+                0,
+                SessionEvent::Item(
+                    ItemDraft::turn_end(id, StopReason::EndTurn, None, None, None).with_run(
+                        TurnRun {
+                            model: model.map(Into::into),
+                            ..TurnRun::default()
+                        },
+                    ),
+                ),
+            );
+            thread.handle(0, SessionEvent::Status(ThreadStatus::Idle));
+            let state = thread.state.lock().unwrap();
+            let ItemKind::TurnEnd { run, .. } = &state.items.last().unwrap().kind else {
+                panic!("expected the end of the turn");
+            };
+            (run.model.clone(), run.effort.clone())
+        };
+        turn("t0", None);
+        thread.handle(0, options("first", "high"));
+        let some = |value: &str| Some(value.to_owned());
+        assert_eq!(turn("t1", None), (some("first"), some("high")));
+        // What the agent reports itself wins, and "default" names nothing.
+        thread.handle(0, options("first", "default"));
+        assert_eq!(turn("t2", Some("native")), (some("native"), None));
+    }
+
+    /// A running thread whose agent asked `ids` without waiting, each a request with two questions.
+    fn asking(ids: &[&str]) -> (tempfile::TempDir, Arc<Core>, Arc<Thread>, Arc<Asker>) {
+        let root = tempfile::tempdir().unwrap();
+        let home = crate::home::Home::open(root.path().join(".lunee"), root.path().into()).unwrap();
+        let registry = crate::registry::Registry::new([
+            Arc::new(Asker::default()) as Arc<dyn lunee_agent_api::Agent>
+        ])
+        .unwrap();
+        let core = Core::new(home, registry);
+        let session = Arc::new(Asker::default());
+        let mut state = Timeline::new(new_summary("codex", "c1", "c1".into(), None));
+        state.session = Some(session.clone());
+        state.summary.live = true;
+        let thread = Arc::new(Thread::new(&core, state));
+        *session.thread.lock().unwrap() = Some((Arc::downgrade(&thread), 0));
+        thread.handle(0, SessionEvent::Status(ThreadStatus::Running));
+        for id in ids {
+            let questions = ["Which branch?", "Push it?"]
+                .iter()
+                .enumerate()
+                .map(|(index, text)| Question {
+                    id: index.to_string(),
+                    header: None,
+                    text: (*text).into(),
+                    choices: Vec::new(),
+                    multi_select: false,
+                    allow_free_text: true,
+                    required: true,
+                })
+                .collect();
+            thread.handle(
+                0,
+                SessionEvent::Item(ItemDraft {
+                    id: (*id).into(),
+                    ts: None,
+                    turn_id: Some("t1".into()),
+                    kind: ItemKind::Request(InteractionRequest {
+                        request_id: (*id).into(),
+                        call_id: None,
+                        title: "Question".into(),
+                        detail: None,
+                        body: RequestBody::Questions { questions },
+                        blocking: false,
+                        expires_at: None,
+                        resolution: None,
+                    }),
+                }),
+            );
+        }
+        (root, core, thread, session)
+    }
+
+    fn answered(answers: &[(&str, &str)]) -> RequestResolution {
+        RequestResolution::Answered {
+            answers: answers
+                .iter()
+                .map(|(id, answer)| ((*id).into(), vec![(*answer).into()]))
+                .collect(),
+        }
+    }
+
+    async fn reply(thread: &Arc<Thread>, id: &str, resolution: RequestResolution) -> Result<()> {
+        thread
+            .respond(ThreadRespondParams {
+                thread_id: "codex:c1".into(),
+                request_id: id.into(),
+                resolution,
+            })
+            .await
+    }
+
+    fn status(thread: &Thread) -> ThreadStatus {
+        thread.state.lock().unwrap().summary.status
+    }
+
+    fn resolution(thread: &Thread, id: &str) -> Option<RequestResolution> {
+        let state = thread.state.lock().unwrap();
+        match &state.items[state.by_id[id]].kind {
+            ItemKind::Request(request) => request.resolution.clone(),
+            _ => panic!("expected a request"),
+        }
+    }
+
+    #[tokio::test]
+    async fn answering_a_question_the_agent_does_not_wait_on_sends_a_message() {
+        let (_root, _core, thread, session) = asking(&["a", "b"]);
+        assert_eq!(status(&thread), ThreadStatus::AwaitingInput);
+        assert!(reply(&thread, "a", answered(&[("9", "main")]))
+            .await
+            .is_err());
+        assert!(reply(&thread, "a", answered(&[])).await.is_err());
+        assert_eq!(resolution(&thread, "a"), None);
+
+        let answer = answered(&[("0", "main"), ("1", "yes")]);
+        reply(&thread, "a", answer.clone()).await.unwrap();
+        assert_eq!(
+            *session.sent.lock().unwrap(),
+            ["Which branch?\nmain\n\nPush it?\nyes"]
+        );
+        assert_eq!(resolution(&thread, "a"), Some(answer));
+        assert_eq!(resolution(&thread, "b"), None, "the other stays open");
+        assert_eq!(status(&thread), ThreadStatus::AwaitingInput);
+        assert!(reply(&thread, "a", answered(&[("0", "dev")]))
+            .await
+            .is_err());
+
+        reply(&thread, "b", RequestResolution::Cancelled)
+            .await
+            .unwrap();
+        assert_eq!(session.sent.lock().unwrap().len(), 1);
+        assert_eq!(status(&thread), ThreadStatus::Running);
+    }
+
+    fn command(id: &str, status: ToolStatus, output: &str) -> SessionEvent {
+        SessionEvent::Item(ItemDraft {
+            id: id.into(),
+            ts: None,
+            turn_id: Some("t1".into()),
+            kind: ItemKind::ToolCall(ToolCall {
+                call_id: id.into(),
+                name: None,
+                kind: ToolKind::Execute,
+                title: "build".into(),
+                status,
+                input: None,
+                output: None,
+                content: vec![ToolContent::Terminal {
+                    command: None,
+                    cwd: None,
+                    output: output.into(),
+                    exit_code: None,
+                }],
+                locations: Vec::new(),
+                child_thread_ids: Vec::new(),
+            }),
+        })
+    }
+
+    /// The status and output length of each update sent for a command, in order.
+    fn command_updates(thread: &Thread, id: &str) -> Vec<(ToolStatus, usize)> {
+        let state = thread.state.lock().unwrap();
+        state
+            .events
+            .iter()
+            .filter_map(|event| match &**event {
+                ServerEvent::Thread {
+                    event: ThreadEvent::ItemUpdated { item },
+                    ..
+                } if item.id == id => match &item.kind {
+                    ItemKind::ToolCall(tool) => match &tool.content[0] {
+                        ToolContent::Terminal { output, .. } => Some((tool.status, output.len())),
+                        _ => None,
+                    },
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn growing_command_output_is_not_resent_for_every_piece() {
+        const LINES: usize = 2000;
+        let (_root, _core, thread, _) = asking(&[]);
+        let (sink, events) = mpsc::unbounded_channel();
+        thread.listen(0, events);
+        let mut output = String::new();
+        sink.send(command("c", ToolStatus::InProgress, &output))
+            .unwrap();
+        for _ in 0..LINES {
+            output.push_str(&"x".repeat(80));
+            sink.send(command("c", ToolStatus::InProgress, &output))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let sent = command_updates(&thread, "c");
+        assert!(sent.len() > 20, "the output still moves: {}", sent.len());
+        assert!(sent.len() < 60, "sent {} times", sent.len());
+        let bytes: usize = sent.iter().map(|(_, bytes)| bytes).sum();
+        assert!(bytes < 25 * output.len(), "sent {bytes} bytes");
+
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(
+            command_updates(&thread, "c").last(),
+            Some(&(ToolStatus::InProgress, output.len())),
+            "a pause shows everything printed so far"
+        );
+        let settled = command_updates(&thread, "c").len();
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(command_updates(&thread, "c").len(), settled);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_command_that_ends_is_shown_at_once() {
+        let (_root, _core, thread, _) = asking(&[]);
+        thread.handle(0, command("c", ToolStatus::InProgress, ""));
+        thread.handle(0, command("c", ToolStatus::InProgress, "a"));
+        thread.handle(0, command("c", ToolStatus::InProgress, "ab"));
+        assert!(thread.state.lock().unwrap().held_until().is_some());
+        thread.handle(0, command("c", ToolStatus::Completed, "abc"));
+        assert_eq!(
+            command_updates(&thread, "c"),
+            [(ToolStatus::InProgress, 1), (ToolStatus::Completed, 3)]
+        );
+        assert!(thread.state.lock().unwrap().held_until().is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_session_that_closes_leaves_no_output_held() {
+        let (_root, _core, thread, _) = asking(&[]);
+        for output in ["", "a", "ab"] {
+            thread.handle(0, command("c", ToolStatus::InProgress, output));
+        }
+        thread.handle(0, SessionEvent::Closed { error: None });
+        assert_eq!(
+            command_updates(&thread, "c"),
+            [(ToolStatus::InProgress, 1), (ToolStatus::InProgress, 2)]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_open_question_outlives_its_turn_without_keeping_the_thread_busy() {
+        let (_root, _core, thread, session) = asking(&["a"]);
+        confirm(&thread, 0, "t1", StopReason::EndTurn);
+        assert_eq!(status(&thread), ThreadStatus::Idle);
+        assert!(!thread.state.lock().unwrap().active());
+        assert_eq!(resolution(&thread, "a"), None);
+        assert!(thread.state.lock().unwrap().summary.open_question);
+        let mut listed = new_summary("codex", "c1", "c1".into(), None);
+        thread.live_overlay_into(&mut listed);
+        assert!(listed.open_question);
+
+        session.refuse.store(true, Ordering::Relaxed);
+        let answer = answered(&[("0", "main")]);
+        assert!(reply(&thread, "a", answer.clone()).await.is_err());
+        assert_eq!(
+            resolution(&thread, "a"),
+            None,
+            "a failed answer can be retried"
+        );
+        session.refuse.store(false, Ordering::Relaxed);
+        assert!(thread.state.lock().unwrap().summary.open_question);
+        reply(&thread, "a", answer.clone()).await.unwrap();
+        assert_eq!(resolution(&thread, "a"), Some(answer));
+        assert!(!thread.state.lock().unwrap().summary.open_question);
+    }
+
+    #[tokio::test]
+    async fn an_open_question_keeps_an_idle_thread_active_after_its_session_is_released() {
+        let (_root, core, thread, _session) = asking(&["a"]);
+        core.sessions.insert(thread.clone());
+        confirm(&thread, 0, "t1", StopReason::EndTurn);
+        thread.release(Release::Idle(Duration::ZERO)).await.unwrap();
+        assert!(!thread.state.lock().unwrap().summary.live);
+        let active = core.active_threads().unwrap().threads;
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].status, ThreadStatus::Idle);
+        assert!(active[0].open_question);
+
+        reply(&thread, "a", RequestResolution::Cancelled)
+            .await
+            .unwrap();
+        assert!(core.active_threads().unwrap().threads.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_typed_message_settles_open_questions() {
+        let (_root, _core, thread, session) = asking(&["a", "b"]);
+        let content = vec![ContentBlock::Text { text: "go".into() }];
+        thread
+            .send(content, None, SendGate::default())
+            .await
+            .unwrap();
+        assert_eq!(*session.sent.lock().unwrap(), ["go"]);
+        for id in ["a", "b"] {
+            assert_eq!(resolution(&thread, id), Some(answered(&[])));
+        }
+        assert_eq!(status(&thread), ThreadStatus::Running);
+    }
+
+    /// Queues messages behind the running turn, as for an agent that takes none meanwhile.
+    fn queue(thread: &Thread, texts: &[&str]) {
+        let mut state = thread.state.lock().unwrap();
+        for text in texts {
+            state.queue_seq += 1;
+            let id = format!("q:{}", state.queue_seq);
+            state.queue.push_back(QueuedMessage {
+                id,
+                content: vec![ContentBlock::Text {
+                    text: (*text).into(),
+                }],
+            });
+        }
+    }
+
+    fn queued(thread: &Thread) -> Vec<String> {
+        thread
+            .snapshot(None, false)
+            .queue
+            .into_iter()
+            .map(|message| match message.content.into_iter().next() {
+                Some(ContentBlock::Text { text }) => text,
+                other => panic!("expected text, got {other:?}"),
+            })
+            .collect()
+    }
+
+    async fn settle() {
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_queue_outlives_the_session_and_goes_out_after_the_next_message() {
+        let (_root, core, thread, session) = asking(&[]);
+        core.sessions.insert(thread.clone());
+        queue(&thread, &["first", "second"]);
+        thread.handle(
+            0,
+            SessionEvent::Closed {
+                error: Some("crashed".into()),
+            },
+        );
+        assert_eq!(status(&thread), ThreadStatus::Error);
+        assert_eq!(queued(&thread), ["first", "second"]);
+        assert!(!core.sessions.settled(), "an update must not drop them");
+
+        {
+            let mut state = thread.state.lock().unwrap();
+            state.session = Some(session.clone());
+            let generation = state.generation;
+            *session.thread.lock().unwrap() = Some((Arc::downgrade(&thread), generation));
+        }
+        assert!(!thread.ready_to_send(), "resuming alone sends nothing");
+        thread.send_queued().await;
+        assert!(session.sent.lock().unwrap().is_empty());
+
+        let content = vec![ContentBlock::Text {
+            text: "third".into(),
+        }];
+        thread
+            .send(content, None, SendGate::default())
+            .await
+            .unwrap();
+        settle().await;
+        assert_eq!(*session.sent.lock().unwrap(), ["first"]);
+        assert_eq!(queued(&thread), ["second", "third"]);
+        for _ in 0..2 {
+            thread.state.lock().unwrap().status = ThreadStatus::Idle;
+            assert!(thread.ready_to_send());
+            thread.send_queued().await;
+        }
+        assert_eq!(*session.sent.lock().unwrap(), ["first", "second", "third"]);
+        assert!(queued(&thread).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_refused_queued_message_stays_queued_with_those_behind_it() {
+        let (_root, _core, thread, session) = asking(&[]);
+        queue(&thread, &["first", "second"]);
+        thread.state.lock().unwrap().status = ThreadStatus::Idle;
+        session.refuse.store(true, Ordering::Relaxed);
+        thread.send_queued().await;
+        assert_eq!(status(&thread), ThreadStatus::Error);
+        assert_eq!(queued(&thread), ["first", "second"]);
+        assert!(!thread.ready_to_send(), "it is not retried by itself");
+
+        assert!(thread.cancel_queued("q:1").is_some());
+        thread.release(Release::Idle(Duration::ZERO)).await.unwrap();
+        assert!(!thread.state.lock().unwrap().summary.live);
+        assert_eq!(queued(&thread), ["second"]);
+    }
+
+    #[test]
+    fn one_question_is_answered_without_repeating_it() {
+        let question: Question = serde_json::from_value(serde_json::json!({
+            "id": "0", "text": "Which branch?", "choices": [], "multiSelect": false,
+            "allowFreeText": true
+        }))
+        .unwrap();
+        let answers = BTreeMap::from([("0".to_owned(), vec![" main ".to_owned()])]);
+        assert_eq!(answer_text(&[question], &answers).unwrap(), "main");
     }
 
     fn remembered(core: &Core) -> Vec<String> {
@@ -4096,9 +5289,16 @@ mod tests {
         assert_eq!(remembered(&core), all);
         thread.handle(
             generation,
-            SessionEvent::Options(options(&["model", "mode"], "pro")),
+            SessionEvent::Options(options(&["thought_level", "mode"], "")),
         );
         assert_eq!(remembered(&core), all);
+
+        // Models show that the agent has its backend, so the options missing next to them are gone.
+        thread.handle(
+            generation,
+            SessionEvent::Options(options(&["model", "mode"], "pro")),
+        );
+        assert_eq!(remembered(&core), ["model", "mode"]);
     }
 
     #[tokio::test]
@@ -4256,7 +5456,7 @@ mod tests {
             .set_thread_options("antigravity:c1", &options(&all, "pro"))
             .unwrap();
         let (thread, generation) = attached(&core);
-        let two = options(&["model", "mode"], "pro");
+        let two = options(&["thought_level", "mode"], "");
         thread.handle(generation, SessionEvent::Options(two.clone()));
         assert_eq!(remembered(&core), all);
         let _ = thread.state.lock().unwrap().vouch_confirmed(generation);
@@ -4500,6 +5700,7 @@ mod tests {
                 stop_reason: StopReason::EndTurn,
                 usage: None,
                 duration_ms: Some(100),
+                run: TurnRun::default(),
             },
         });
 
@@ -4816,6 +6017,7 @@ mod tests {
                 stop_reason: StopReason::Cancelled,
                 usage: None,
                 duration_ms: Some(30),
+                run: TurnRun::default(),
             },
         });
         cancelled.merge_history(vec![
@@ -4851,6 +6053,96 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn align_acp_replay_deduplicates_matching_reasoning() {
+        let mut timeline = Timeline::new(new_summary("omp", "test-replay", "测试".into(), None));
+        timeline.item(ItemDraft {
+            id: "acp:1:message:1".into(),
+            ts: Some(100),
+            turn_id: Some("acp:1:turn:1".into()),
+            kind: ItemKind::UserMessage {
+                content: vec![ContentBlock::Text { text: "测试".into() }],
+            },
+        });
+        timeline.item(ItemDraft {
+            id: "acp:1:message:2".into(),
+            ts: Some(110),
+            turn_id: Some("acp:1:turn:1".into()),
+            kind: ItemKind::Reasoning {
+                text: "Just a simple test.".into(),
+                streaming: false,
+            },
+        });
+        timeline.item(ItemDraft {
+            id: "acp:1:message:3".into(),
+            ts: Some(120),
+            turn_id: Some("acp:1:turn:1".into()),
+            kind: ItemKind::AgentMessage {
+                text: "收到".into(),
+                streaming: false,
+            },
+        });
+        timeline.item(ItemDraft {
+            id: "acp:1:turn:1:end".into(),
+            ts: Some(130),
+            turn_id: Some("acp:1:turn:1".into()),
+            kind: ItemKind::TurnEnd {
+                stop_reason: StopReason::EndTurn,
+                usage: None,
+                duration_ms: Some(30),
+                run: TurnRun::default(),
+            },
+        });
+
+        timeline.merge_history(vec![
+            ItemDraft {
+                id: "acp:0:message:1".into(),
+                ts: Some(100),
+                turn_id: Some("replay:acp:0:message:1".into()),
+                kind: ItemKind::UserMessage {
+                    content: vec![ContentBlock::Text { text: "测试".into() }],
+                },
+            },
+            ItemDraft {
+                id: "acp:0:message:2".into(),
+                ts: Some(110),
+                turn_id: Some("replay:acp:0:message:1".into()),
+                kind: ItemKind::Reasoning {
+                    text: "\nJust a simple test.".into(),
+                    streaming: false,
+                },
+            },
+            ItemDraft {
+                id: "acp:0:message:3".into(),
+                ts: Some(120),
+                turn_id: Some("replay:acp:0:message:1".into()),
+                kind: ItemKind::AgentMessage {
+                    text: "收到".into(),
+                    streaming: false,
+                },
+            },
+            ItemDraft {
+                id: "acp:0:turn:1:end".into(),
+                ts: Some(130),
+                turn_id: Some("replay:acp:0:message:1".into()),
+                kind: ItemKind::TurnEnd {
+                    stop_reason: StopReason::EndTurn,
+                    usage: None,
+                    duration_ms: None,
+                    run: TurnRun::default(),
+                },
+            },
+        ]);
+
+        assert_eq!(timeline.items.len(), 4);
+        let reasonings = timeline
+            .items
+            .iter()
+            .filter(|item| matches!(item.kind, ItemKind::Reasoning { .. }))
+            .count();
+        assert_eq!(reasonings, 1);
     }
 }
 

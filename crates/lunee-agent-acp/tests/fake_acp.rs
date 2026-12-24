@@ -28,7 +28,7 @@ fn main() {
     match env::args().nth(1).as_deref() {
         Some("--agent") => fake(env::args().nth(2).as_deref().unwrap_or_default()),
         Some("--version") => println!("fake-acp 1.0"),
-        Some("usage") if env::args().nth(2).as_deref() == Some("--json") => {
+        Some("--log-file") if env::args().skip(3).eq(["usage", "--json"]) => {
             #[cfg(windows)]
             assert_eq!(
                 env::var("AGY_CLI_DISABLE_AUTO_UPDATE").as_deref(),
@@ -233,6 +233,12 @@ fn fake(scenario: &str) {
                         .unwrap()
                         .remove("resume");
                 }
+                if scenario == "load-only" {
+                    result["agentCapabilities"]["sessionCapabilities"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("resume");
+                }
                 if scenario == "antigravity-fork" {
                     result["agentInfo"] =
                         json!({"name": "Antigravity ACP Server", "version": "1.5.32"});
@@ -304,6 +310,11 @@ fn fake(scenario: &str) {
                 if scenario == "dynamic-options" {
                     dynamic = ("auto".to_owned(), "medium".to_owned());
                     json!({"sessionId":session,"configOptions":dynamic_config(&dynamic.0, &dynamic.1)})
+                } else if scenario == "degraded-then-ready" && session_count == 1 {
+                    json!({"sessionId":session,"configOptions":[{
+                        "id":"mode","name":"Mode","category":"mode","currentValue":"default",
+                        "options":[{"value":"default","name":"Default"}]
+                    }]})
                 } else if scenario == "antigravity-turbo" {
                     agy_model = "cheap".to_owned();
                     agy_mode = "auto".to_owned();
@@ -412,6 +423,15 @@ fn fake(scenario: &str) {
                                 json!({"sessionUpdate":"fixture_future_update","content":{"text":"excluded from diagnostics"}}),
                             );
                         }
+                    } else if scenario == "load-only" {
+                        chunk(&params["sessionId"], "user_message_chunk", "old prompt");
+                        update(
+                            &params["sessionId"],
+                            json!({"sessionUpdate":"tool_call","toolCallId":"unfinished","title":"Run","status":"in_progress"}),
+                        );
+                        chunk(&params["sessionId"], "agent_message_chunk", "old answer");
+                        output(json!({"id":id,"result":{"configOptions":config}}));
+                        continue;
                     } else if scenario == "antigravity-fork" {
                         chunk(&params["sessionId"], "user_message_chunk", "first prompt");
                         update(
@@ -493,6 +513,15 @@ fn fake(scenario: &str) {
                         prompt_id = id.clone();
                         continue;
                     }
+                    "after stop" if scenario == "cancel-timeout" => {
+                        let (session, id) = (session.clone(), id.clone());
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_secs(32));
+                            chunk(&session, "agent_message_chunk", "Follow-up done.");
+                            output(json!({"id":id,"result":{"stopReason":"end_turn"}}));
+                        });
+                        continue;
+                    }
                     "Interact" => {
                         prompt_id = id.clone();
                         update(
@@ -543,7 +572,11 @@ fn fake(scenario: &str) {
                             json!({"sessionUpdate":"config_option_update","configOptions":config}),
                         );
                     }
-                    "hi" if scenario == "dynamic-options" => {
+                    "hi" if matches!(
+                        scenario,
+                        "dynamic-options" | "degraded-then-ready" | "load-only"
+                    ) =>
+                    {
                         chunk(session, "agent_message_chunk", "ok");
                     }
                     "turbo-auto" if scenario == "antigravity-turbo" => {
@@ -663,6 +696,10 @@ fn fake(scenario: &str) {
                     "follow-up" if scenario == "reactive-wakeup" => {
                         chunk(session, "agent_message_chunk", "Follow-up ok.");
                     }
+                    "rejected" => {
+                        output(json!({"id":id,"error":{"code":-32603,"message":"Not now"}}));
+                        continue;
+                    }
                     "hello-pi" if scenario == "startup-banner" => {
                         chunk(session, "agent_message_chunk", "Real pi answer.");
                     }
@@ -772,6 +809,11 @@ fn fake(scenario: &str) {
                     update(
                         &expected_session,
                         json!({"sessionUpdate": "session_info_update",
+                        "_meta": {"kiro": {"kind": "context_usage", "contextUsage": {"usagePercentage": 41.6}}}}),
+                    );
+                    update(
+                        &expected_session,
+                        json!({"sessionUpdate": "session_info_update",
                         "_meta": {"kiro": {"kind": "steering_cleared", "messageIds": ["cleared"]}}}),
                     );
                 }
@@ -855,6 +897,42 @@ fn fake(scenario: &str) {
     }
 }
 
+async fn an_unanswered_stop_ends_the_turn() {
+    let silent = agent("cancel-timeout");
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let session = silent
+        .start(request(vec![text("cancel")]), sink)
+        .await
+        .unwrap();
+    session.interrupt().await.unwrap();
+    let (reason, _) = tokio::time::timeout(Duration::from_secs(35), until_end(&mut events))
+        .await
+        .unwrap();
+    assert_eq!(reason, StopReason::Cancelled);
+    silent.shutdown().await;
+}
+
+async fn a_message_sent_after_a_stop_outlives_it() {
+    let agent = agent("cancel-timeout").with_mid_turn_input(true);
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let session = agent
+        .start(request(vec![text("cancel")]), sink)
+        .await
+        .unwrap();
+    session.interrupt().await.unwrap();
+    session.send(vec![text("after stop")]).await.unwrap();
+    let (reason, seen) = tokio::time::timeout(Duration::from_secs(40), until_end(&mut events))
+        .await
+        .unwrap();
+    assert_eq!(reason, StopReason::EndTurn);
+    assert!(seen.iter().any(|event| matches!(
+        event,
+        SessionEvent::Item(item)
+            if matches!(&item.kind, ItemKind::AgentMessage { text, .. } if text == "Follow-up done.")
+    )));
+    agent.shutdown().await;
+}
+
 async fn a_session_the_agent_cannot_find_becomes_read_only() {
     let agent = agent("unknown-session");
     let cwd = env::current_dir().unwrap();
@@ -892,6 +970,7 @@ fn request(content: Vec<ContentBlock>) -> StartRequest {
         cwd: env::current_dir().unwrap(),
         content,
         options: BTreeMap::new(),
+        gate: Default::default(),
     }
 }
 
@@ -1038,7 +1117,7 @@ async fn devin_history_replay() {
             Some(4),
             json!({"role":"assistant","content":"saved response","metadata":{
                 "created_at":"2026-11-25T12:00:03Z",
-                "finish_reason":"stop", "request_id":"request",
+                "finish_reason":"stop", "request_id":"request", "generation_model":"swe-fixture",
                 "metrics":{"input_tokens":42,"output_tokens":7}
             }}),
         ),
@@ -1116,7 +1195,9 @@ async fn devin_history_replay() {
                 stop_reason: StopReason::EndTurn,
                 duration_ms: Some(3000),
                 usage: Some(usage),
+                run,
             } if usage.input == Some(42) && usage.output == Some(7)
+                && run.model.as_deref() == Some("swe-fixture")
         ));
     }
     assert!(offline.wire_log().await.is_none());
@@ -1159,6 +1240,7 @@ async fn acp_replay_boundaries() {
             stop_reason: StopReason::EndTurn,
             duration_ms: None,
             usage: None,
+            ..
         }
     ));
     agent.shutdown().await;
@@ -1211,6 +1293,7 @@ async fn kiro_native_history_metadata() {
             stop_reason: StopReason::EndTurn,
             duration_ms: Some(4242),
             usage: None,
+            ..
         }
     ));
     write_log(&events[..3]);
@@ -1279,6 +1362,10 @@ async fn kiro_native_options_and_steering() {
     session.interrupt().await.unwrap();
     let (reason, events) = until_end(&mut events).await;
     assert_eq!(reason, StopReason::Cancelled);
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, SessionEvent::Usage(usage)
+        if usage.last_turn.as_ref().unwrap().context_percent == Some(42))));
     let messages: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
@@ -1360,6 +1447,7 @@ async fn antigravity_turbo_mode() {
                 cwd: env::current_dir().unwrap(),
                 content: vec![text("turbo-auto")],
                 options: BTreeMap::from([("mode".into(), "turbo".into())]),
+                gate: Default::default(),
             },
             sink,
         )
@@ -1678,8 +1766,35 @@ async fn acp_per_turn_fork() {
     kiro.shutdown().await;
 }
 
-/// A preset's quota command reports limits in the agent info and again after each turn; an agent
-/// without one reports none.
+/// A preset's quota command stays off the blocking `info()` path, reports limits through
+/// `rate_limits()` and again after each turn; an agent without one reports none.
+async fn replay_while_resuming_starts_no_turn() {
+    let agent = agent("load-only");
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let session = agent.attach("stored", None, sink).await.unwrap();
+    session.send(vec![text("hi")]).await.unwrap();
+    let (reason, seen) = until_end(&mut events).await;
+    assert_eq!(reason, StopReason::EndTurn);
+    let messages: Vec<_> = seen
+        .iter()
+        .filter_map(|event| match event {
+            SessionEvent::Item(item) => match &item.kind {
+                ItemKind::UserMessage { content } => Some(content.clone()),
+                ItemKind::AgentMessage {
+                    text: reply,
+                    streaming: false,
+                } => Some(vec![text(reply)]),
+                ItemKind::AgentMessage { .. } => None,
+                other => panic!("unexpected item {other:?}"),
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(messages, [[text("hi")], [text("ok")]]);
+    session.detach().await;
+    agent.shutdown().await;
+}
+
 async fn native_quota_command() {
     let mut spec = SpawnSpec::new(env::current_exe().unwrap());
     spec.args = vec!["--agent".into(), "dynamic-options".into()];
@@ -1688,17 +1803,21 @@ async fn native_quota_command() {
         .insert("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "false".into());
     let plain = AcpAgent::new("plain", "Plain ACP", spec.clone());
     assert!(plain.info().await.rate_limits.is_empty());
+    assert!(plain.rate_limits().await.is_none());
     plain.shutdown().await;
 
     let agent = AcpAgent::new("quota", "Quota ACP", spec).with_quota(QuotaCommand::ANTIGRAVITY);
-    let info = agent.info().await;
-    let labels: Vec<_> = info
-        .rate_limits
+    assert!(agent.info().await.rate_limits.is_empty());
+    let (limits, observed_at) = agent.rate_limits().await.expect("quota command limits");
+    let labels: Vec<_> = limits
         .iter()
         .map(|limit| (limit.label.as_str(), limit.used_percent.round() as i64))
         .collect();
     assert_eq!(labels, [("Fake Models (5h)", 75), ("Fake Models (7d)", 10)]);
-    assert!(info.rate_limits_updated_at.is_some());
+    assert!(observed_at > 0);
+    let info = agent.info().await;
+    assert_eq!(info.rate_limits, limits);
+    assert_eq!(info.rate_limits_updated_at, Some(observed_at));
 
     let (sink, mut events) = mpsc::unbounded_channel();
     let session = agent.start(request(vec![text("hi")]), sink).await.unwrap();
@@ -1740,21 +1859,15 @@ async fn suites() {
     kiro_native_history_metadata().await;
     kiro_native_options_and_steering().await;
     antigravity_turbo_mode().await;
+    degraded_prepared_session_is_not_reused().await;
     acp_per_turn_fork().await;
+    replay_while_resuming_starts_no_turn().await;
     native_quota_command().await;
     a_session_the_agent_cannot_find_becomes_read_only().await;
-    let silent = agent("cancel-timeout");
-    let (sink, mut events) = mpsc::unbounded_channel();
-    let session = silent
-        .start(request(vec![text("cancel")]), sink)
-        .await
-        .unwrap();
-    session.interrupt().await.unwrap();
-    let (reason, _) = tokio::time::timeout(Duration::from_secs(35), until_end(&mut events))
-        .await
-        .unwrap();
-    assert_eq!(reason, StopReason::Cancelled);
-    silent.shutdown().await;
+    tokio::join!(
+        an_unanswered_stop_ends_the_turn(),
+        a_message_sent_after_a_stop_outlives_it()
+    );
 
     let failure = agent("startup-failure").info().await.error.unwrap();
     assert!(
@@ -2060,19 +2173,32 @@ async fn suites() {
         .await
         .unwrap();
     assert!(pro.options.iter().any(|o| o.id == "effortLevel"));
+    let retired = dynamic
+        .prepare_options(None, &BTreeMap::from([("model".into(), "retired".into())]))
+        .await
+        .unwrap();
+    assert_eq!(retired.options, base.options);
 
-    let (sink, _events) = mpsc::unbounded_channel();
+    let (sink, mut events) = mpsc::unbounded_channel();
     let rejected = dynamic
         .start(
             StartRequest {
                 cwd: env::current_dir().unwrap(),
                 content: vec![text("stale-model-must-not-send")],
                 options: BTreeMap::from([("model".into(), "retired".into())]),
+                gate: Default::default(),
             },
             sink,
         )
         .await;
     assert!(matches!(rejected, Err(error) if error.code == ErrorCode::BadRequest));
+    let mut offered = None;
+    while let Ok(event) = events.try_recv() {
+        if let SessionEvent::Options(options) = event {
+            offered = Some(options);
+        }
+    }
+    assert_eq!(offered.unwrap(), base.options);
     let log = dynamic.wire_log().await.unwrap().snapshot();
     assert!(!log
         .iter()
@@ -2085,6 +2211,7 @@ async fn suites() {
                 cwd: env::current_dir().unwrap(),
                 content: vec![text("hi")],
                 options: BTreeMap::new(),
+                gate: Default::default(),
             },
             sink,
         )
@@ -2119,6 +2246,7 @@ async fn suites() {
                     ("effortLevel".into(), "high".into()),
                     ("model".into(), "pro".into()),
                 ]),
+                gate: Default::default(),
             },
             sink,
         )
@@ -2194,9 +2322,43 @@ async fn suites() {
     banner_session.detach().await;
     banner_agent.shutdown().await;
 
+    a_rejected_mid_turn_message_is_reported().await;
     per_workspace_runtime_isolation().await;
 
     println!("ACP fake-agent suites passed");
+}
+
+async fn a_rejected_mid_turn_message_is_reported() {
+    let agent = agent("mid-turn").with_mid_turn_input(true);
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let session = agent
+        .start(request(vec![text("cancel")]), sink)
+        .await
+        .unwrap();
+    session.send(vec![text("rejected")]).await.unwrap();
+    let reported = async {
+        loop {
+            if let SessionEvent::Item(item) = events.recv().await.unwrap() {
+                match item.kind {
+                    ItemKind::Notice { text, .. } => return text,
+                    ItemKind::TurnEnd { .. } => panic!("the first message is still running"),
+                    _ => {}
+                }
+            }
+        }
+    };
+    let notice = tokio::time::timeout(Duration::from_secs(5), reported)
+        .await
+        .expect("the rejection is shown");
+    assert!(notice.contains("Not now"), "{notice}");
+    session.interrupt().await.unwrap();
+    let (reason, seen) = until_end(&mut events).await;
+    assert_eq!(reason, StopReason::Cancelled);
+    assert!(!seen.iter().any(|event| matches!(
+        event,
+        SessionEvent::Item(item) if matches!(item.kind, ItemKind::Notice { .. })
+    )));
+    agent.shutdown().await;
 }
 
 async fn per_workspace_runtime_isolation() {
@@ -2243,6 +2405,7 @@ async fn per_workspace_runtime_isolation() {
                 cwd: dir_a.clone(),
                 content: vec![text("where")],
                 options: BTreeMap::new(),
+                gate: Default::default(),
             },
             sink_a1,
         )
@@ -2259,6 +2422,7 @@ async fn per_workspace_runtime_isolation() {
                 cwd: dir_b.clone(),
                 content: vec![text("where")],
                 options: BTreeMap::new(),
+                gate: Default::default(),
             },
             sink_b1,
         )
@@ -2280,6 +2444,7 @@ async fn per_workspace_runtime_isolation() {
                 cwd: dir_a.clone(),
                 content: vec![text("where")],
                 options: BTreeMap::new(),
+                gate: Default::default(),
             },
             sink_a2,
         )
@@ -2354,4 +2519,28 @@ async fn per_workspace_runtime_isolation() {
     assert!(agent.runtime_running());
     agent.shutdown().await;
     assert!(!agent.runtime_running());
+}
+
+async fn degraded_prepared_session_is_not_reused() {
+    let agent = agent("degraded-then-ready");
+    let first = agent.prepare_options(None, &BTreeMap::new()).await.unwrap();
+    assert!(first
+        .options
+        .iter()
+        .all(|option| option.category != lunee_proto::ConfigCategory::Model));
+
+    // A retry right afterwards must open a fresh session rather than reusing the model-less one.
+    let second = agent.prepare_options(None, &BTreeMap::new()).await.unwrap();
+    assert!(second
+        .options
+        .iter()
+        .any(|option| option.category == lunee_proto::ConfigCategory::Model));
+
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let session = agent.start(request(vec![text("hi")]), sink).await.unwrap();
+    assert_eq!(session.native_id(), "new-2");
+    let (reason, _) = until_end(&mut events).await;
+    assert_eq!(reason, StopReason::EndTurn);
+    session.detach().await;
+    agent.shutdown().await;
 }

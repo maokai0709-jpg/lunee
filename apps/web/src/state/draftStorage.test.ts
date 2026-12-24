@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keepRecentDrafts, MAX_LOCAL_DRAFT_BYTES, MAX_LOCAL_DRAFTS, MAX_LOCAL_DRAFTS_TOTAL_BYTES, storedEntryBytes } from "./draftStorage";
+import { joinDrafts, keepRecentDrafts, MAX_LOCAL_DRAFT_BYTES, MAX_LOCAL_DRAFTS, MAX_LOCAL_DRAFTS_TOTAL_BYTES, readStoredDraft, storeDraft, storedEntryBytes } from "./draftStorage";
 
 const draft = (size: number) => ({ text: "x".repeat(size), mentioned: [] as string[] });
 
@@ -37,5 +37,40 @@ describe("keepRecentDrafts", () => {
 
   it("counts UTF-8 bytes, not characters", () => {
     expect(storedEntryBytes("k", "汉")).toBe(storedEntryBytes("k", "a") + 2);
+  });
+});
+
+describe("stored images", () => {
+  const uploaded = { id: 1, ref: "a", mimeType: "image/png", size: 3, url: "blob:1", blob: new Blob(["png"]) };
+  const uploading = { id: 2, mimeType: "image/png", size: 3, url: "blob:2" };
+
+  it("keeps references to uploaded images and counts the others", () => {
+    const stored = storeDraft({ text: "hi", mentioned: [], attachments: [uploaded, uploading] });
+    expect(stored).toEqual({ text: "hi", mentioned: [], attachments: [{ ref: "a", mimeType: "image/png", size: 3 }], images: 1 });
+    expect(readStoredDraft(stored)).toEqual(stored);
+  });
+
+  it("keeps a draft that is only an uploaded image", () => {
+    expect(storeDraft({ text: "", mentioned: [], attachments: [uploaded] })).not.toBeNull();
+    expect(storeDraft({ text: "", mentioned: [], attachments: [uploading] })).toBeNull();
+    expect(storeDraft({ text: "", mentioned: ["a"], attachments: [] })).toBeNull();
+    expect(storeDraft(undefined)).toBeNull();
+  });
+
+  it("reads drafts saved before images were kept and ignores malformed ones", () => {
+    const old = { text: "hi", mentioned: [], images: 2 };
+    expect(readStoredDraft(old)).toEqual(old);
+    expect(readStoredDraft({ text: "hi", mentioned: null, attachments: [{ ref: 1 }, null] } as never)).toEqual({ text: "hi", mentioned: [] });
+    expect(readStoredDraft({ text: "" } as never)).toBeNull();
+    expect(readStoredDraft(null)).toBeNull();
+  });
+});
+
+describe("joinDrafts", () => {
+  it("puts a returned message above what was typed since", () => {
+    const sent = { text: "First", mentioned: ["a.ts"], attachments: [1] };
+    const typed = { text: "Second", mentioned: ["a.ts", "b.ts"], attachments: [2] };
+    expect(joinDrafts(sent, typed)).toEqual({ text: "First\n\nSecond", mentioned: ["a.ts", "b.ts"], attachments: [1, 2] });
+    expect(joinDrafts(sent, { text: " ", mentioned: [], attachments: [] }).text).toBe("First");
   });
 });

@@ -445,7 +445,7 @@ function derived(prefs: PrefsData): UiPrefs {
 export const usePrefs = create<UiPrefs>(() => derived(data));
 
 const FONT_FAMILIES: Record<FontStyle, string> = { sans: "var(--font-sans)", serif: "var(--font-serif)", mono: "var(--font-mono)" };
-const CHAT_MAX_WIDTHS: Record<ChatWidth, string> = { standard: "46rem", wide: "60rem", full: "100%" };
+const CHAT_MAX_WIDTHS: Record<ChatWidth, string> = { standard: "51.25rem", wide: "75rem", full: "100%" };
 const BOOT_BG_KEY = "lunee:boot-bg";
 const BOOT_MODE_KEY = "lunee:boot-mode";
 

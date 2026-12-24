@@ -101,7 +101,14 @@ impl Projection {
                         .or_else(|| {
                             string(
                                 input,
-                                &["command", "cmd", "CommandLine", "commandLine", "prompt"],
+                                &[
+                                    "command",
+                                    "cmd",
+                                    "CommandLine",
+                                    "commandLine",
+                                    "prompt",
+                                    "Prompt",
+                                ],
                             )
                         })
                         .or_else(|| input.as_str())
@@ -114,11 +121,16 @@ impl Projection {
                             .output
                             .as_ref()
                             .is_some_and(|output| output["agentThreadId"].is_string());
-                    if tool.kind == ToolKind::Agent
-                        && (summary.agent_id != "codex"
-                            || tool.name.as_deref() == Some("spawnAgent")
-                            || activity)
-                    {
+                    let agent_spawn = tool.kind == ToolKind::Agent
+                        && match summary.agent_id.as_str() {
+                            "codex" => tool.name.as_deref() == Some("spawnAgent") || activity,
+                            "antigravity" => tool.name.as_deref() == Some("invoke_subagent"),
+                            _ => true,
+                        };
+                    if tool.kind == ToolKind::Agent && !agent_spawn {
+                        continue;
+                    }
+                    if agent_spawn {
                         targets.push(summary.agent_id.clone());
                     }
                     targets.sort_unstable();
@@ -406,14 +418,22 @@ fn push_id(candidate: &str, ids: &mut Vec<String>) {
     }
 }
 
+/// The words of a command and whether each was quoted. A line break ends a command like `;` does.
+/// The body of a here-document is input rather than commands, so it is left out.
 fn shell_words(command: &str) -> Vec<(String, bool)> {
     let mut quote = None;
+    let mut here_documents = Vec::new();
     let mut literal = false;
     let mut word = String::new();
     let mut words = Vec::new();
     let mut chars = command.chars().peekable();
     while let Some(character) = chars.next() {
-        if matches!(character, '\\' | '`')
+        if quote.is_none()
+            && matches!(character, '\\' | '`')
+            && chars.next_if(|next| matches!(next, '\r' | '\n')).is_some()
+        {
+            chars.next_if_eq(&'\n');
+        } else if matches!(character, '\\' | '`')
             && chars
                 .peek()
                 .is_some_and(|next| next.is_whitespace() || matches!(next, '\'' | '"'))
@@ -430,8 +450,29 @@ fn shell_words(command: &str) -> Vec<(String, bool)> {
                 words.push((std::mem::take(&mut word), literal));
             }
             literal = false;
-            if !character.is_whitespace() {
+            if character == '\n' {
+                words.push((";".into(), false));
+                for end in here_documents.drain(..) {
+                    while chars.peek().is_some() {
+                        let line: String =
+                            chars.by_ref().take_while(|next| *next != '\n').collect();
+                        if line.trim_end_matches('\r').trim_start_matches('\t') == end {
+                            break;
+                        }
+                    }
+                }
+            } else if !character.is_whitespace() {
                 words.push((character.to_string(), false));
+            }
+            if character == '<' {
+                let mut run = 1;
+                while chars.next_if_eq(&'<').is_some() {
+                    words.push(("<".into(), false));
+                    run += 1;
+                }
+                if run == 2 {
+                    here_documents.extend(here_document_end(chars.clone()));
+                }
             }
         } else {
             word.push(character);
@@ -441,6 +482,19 @@ fn shell_words(command: &str) -> Vec<(String, bool)> {
         words.push((word, literal));
     }
     words
+}
+
+/// Reads the word that ends a here-document from what follows its `<<`.
+fn here_document_end(rest: impl Iterator<Item = char>) -> Option<String> {
+    let mut rest = rest.peekable();
+    rest.next_if_eq(&'-');
+    while rest.next_if(|next| matches!(next, ' ' | '\t')).is_some() {}
+    let end: String = rest
+        .take_while(|next| !next.is_whitespace() && !"|;&<>()".contains(*next))
+        .filter(|next| !matches!(next, '\'' | '"' | '\\'))
+        .collect();
+    end.starts_with(|first: char| first.is_alphabetic() || first == '_')
+        .then_some(end)
 }
 
 fn invocations(command: &str) -> Vec<String> {
@@ -476,7 +530,22 @@ fn invocations(command: &str) -> Vec<String> {
         if name.contains('=')
             || matches!(
                 name,
-                "env" | "command" | "time" | "timeout" | "nohup" | "uvx" | "npx"
+                "env"
+                    | "command"
+                    | "time"
+                    | "timeout"
+                    | "nohup"
+                    | "uvx"
+                    | "npx"
+                    | "if"
+                    | "then"
+                    | "elif"
+                    | "else"
+                    | "while"
+                    | "until"
+                    | "do"
+                    | "{"
+                    | "!"
             )
             || word.starts_with('-')
             || word.chars().all(|character| character.is_ascii_digit())
@@ -633,7 +702,7 @@ fn score(
                 ThreadSource::Exec | ThreadSource::Cli | ThreadSource::Unknown
             ) && (!call.targets.is_empty() || child.created_at.zip(call.start).is_some()))
     {
-        return Some((if call.activity { 4 } else { 5 }, LinkConfidence::Exact));
+        return Some((if call.activity { 5 } else { 6 }, LinkConfidence::Exact));
     }
     let cwd_matches = child
         .cwd
@@ -670,7 +739,7 @@ fn score(
             || stdin.is_some_and(|input| normalized(input).contains(prompt))
     }) {
         return Some(if explicit {
-            (3, LinkConfidence::Exact)
+            (4, LinkConfidence::Exact)
         } else {
             (2, LinkConfidence::Prompt)
         });
@@ -866,6 +935,7 @@ mod tests {
             origin: None,
             status: lunee_proto::ThreadStatus::Idle,
             unseen_failure_id: None,
+            open_question: false,
             live: false,
             resumable: true,
             parent: None,
@@ -998,6 +1068,37 @@ mod tests {
                 .unwrap();
             assert!(index.get(&target.id).unwrap().unwrap().parent.is_none());
         }
+    }
+
+    #[test]
+    fn finds_agents_started_from_scripts() {
+        for command in [
+            "cd sub\nclaude -p 'check it'",
+            "cd sub\r\nclaude -p 'check it'",
+            "cat > notes.md <<'EOF'\nDon't stop early.\nEOF\nclaude -p - < notes.md",
+            "cat <<-END > notes.md\n\tDon't stop.\n\tEND\nclaude -p - < notes.md",
+            "cat <<A <<B\nit's\nA\nit's\nB\nclaude -p hi",
+            "for file in a b; do claude -p \"check $file\"; done",
+            "if test -f a; then\n  claude -p hi\nfi",
+            "FOO=1 \\\n  claude \\\n  -p hi",
+            "claude `\r\n  -p hi",
+            "claude -p \"$(cat <<'EOF'\nfix it\nEOF\n)\"",
+        ] {
+            assert_eq!(invocations(command), ["claude"], "{command}");
+        }
+        for command in [
+            "cat > README.md <<'EOF'\nclaude -p 'check it'\nEOF",
+            "cat > README.md <<EOF && ls\nclaude -p 'check it'\nEOF\necho done",
+            "echo claude\nmkdir -p out",
+            "claude --version\nmkdir -p out",
+            "git commit -m 'Explain\nclaude -p usage'",
+        ] {
+            assert!(invocations(command).is_empty(), "{command}");
+        }
+        assert_eq!(
+            invocations("echo $((1 << 2)) <<< text\ncodex exec hi"),
+            ["codex"]
+        );
     }
 
     #[test]
@@ -1485,6 +1586,7 @@ session_id={}",
             archived: false,
             pinned: false,
             unseen_failure_id: None,
+            open_question: false,
         };
         let items = [
             (
@@ -1518,6 +1620,7 @@ session_id={}",
                     stop_reason: StopReason::EndTurn,
                     usage: None,
                     duration_ms: Some(4_000),
+                    run: lunee_proto::TurnRun::default(),
                 },
                 Some(5_000),
                 Some("step-2"),
@@ -1561,6 +1664,7 @@ session_id={}",
                     stop_reason: StopReason::EndTurn,
                     usage: None,
                     duration_ms: Some(1_000),
+                    run: lunee_proto::TurnRun::default(),
                 },
                 Some(41_000),
                 Some("step-6"),
@@ -1578,5 +1682,132 @@ session_id={}",
         assert_eq!(call1.end, Some(5_000));
         // Turn 2 had no TurnEnd before Turn 3's UserMessage, so Turn 3's TurnEnd must not bleed into Turn 2.
         assert_eq!(call2.end, Some(99_000));
+    }
+
+    #[test]
+    fn antigravity_live_invoke_subagent_links_by_prompt_and_ignores_send_message() {
+        use serde_json::json;
+        use lunee_proto::ThreadStatus;
+
+        let parent = ThreadSummary {
+            id: "antigravity:parent".into(),
+            agent_id: "antigravity".into(),
+            native_id: "parent".into(),
+            title: "Parent".into(),
+            preview: None,
+            cwd: Some("D:\\work".into()),
+            model: None,
+            created_at: Some(1_000),
+            updated_at: 20_000,
+            status: ThreadStatus::Idle,
+            source: ThreadSource::Lunee,
+            origin: Some("antigravity-cli acp".into()),
+            live: true,
+            resumable: true,
+            parent: None,
+            child_count: 0,
+            internal: false,
+            archived: false,
+            pinned: false,
+            unseen_failure_id: None,
+            open_question: false,
+        };
+        let items = [
+            (
+                "tool:call-a",
+                ItemKind::ToolCall(ToolCall {
+                    call_id: "call-a".into(),
+                    kind: ToolKind::Agent,
+                    title: "Run invoke_subagent".into(),
+                    status: ToolStatus::Completed,
+                    name: Some("invoke_subagent".into()),
+                    input: Some(json!({
+                        "Role": "Reviewer A",
+                        "Prompt": "Audit chapter one carefully",
+                        "TypeName": "self"
+                    })),
+                    output: None,
+                    content: Vec::new(),
+                    locations: Vec::new(),
+                    child_thread_ids: Vec::new(),
+                }),
+                Some(5_000),
+                Some("turn-1"),
+            ),
+            (
+                "tool:call-b",
+                ItemKind::ToolCall(ToolCall {
+                    call_id: "call-b".into(),
+                    kind: ToolKind::Agent,
+                    title: "Run invoke_subagent".into(),
+                    status: ToolStatus::Completed,
+                    name: Some("invoke_subagent".into()),
+                    input: Some(json!({
+                        "Role": "Reviewer B",
+                        "Prompt": "Audit chapter two carefully",
+                        "TypeName": "self"
+                    })),
+                    output: None,
+                    content: Vec::new(),
+                    locations: Vec::new(),
+                    child_thread_ids: Vec::new(),
+                }),
+                Some(5_000),
+                Some("turn-1"),
+            ),
+            (
+                "tool:call-msg",
+                ItemKind::ToolCall(ToolCall {
+                    call_id: "call-msg".into(),
+                    kind: ToolKind::Agent,
+                    title: "Messaged child".into(),
+                    status: ToolStatus::Completed,
+                    name: Some("send_message".into()),
+                    input: Some(json!({
+                        "Recipient": "child-a",
+                        "Message": "Please wrap up"
+                    })),
+                    output: Some(json!({ "conversationId": "child-a" })),
+                    content: Vec::new(),
+                    locations: Vec::new(),
+                    child_thread_ids: Vec::new(),
+                }),
+                Some(6_000),
+                Some("turn-1"),
+            ),
+        ];
+        let projection = Projection::from_items(
+            &parent,
+            items
+                .iter()
+                .map(|(id, kind, ts, turn)| (*id, kind, *ts, *turn)),
+            None,
+        );
+        let call_ids: Vec<_> = projection.calls.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(call_ids, ["call-a", "call-b"]);
+
+        let mut child_a = child("antigravity");
+        child_a.id = "antigravity:child-a".into();
+        child_a.native_id = "child-a".into();
+        child_a.source = ThreadSource::Cli;
+        child_a.cwd = Some("D:\\work".into());
+        child_a.created_at = Some(5_100);
+
+        let mut matcher = Matcher::new(
+            &child_a,
+            Some("antigravity:parent"),
+            Some("Audit chapter one carefully"),
+        );
+        for call in &projection.calls {
+            matcher.consider("antigravity:parent".into(), call);
+        }
+        assert_eq!(
+            matcher.finish(),
+            Some(ThreadParent {
+                thread_id: "antigravity:parent".into(),
+                call_id: Some("call-a".into()),
+                confidence: LinkConfidence::Exact,
+            })
+        );
     }
 }

@@ -773,18 +773,27 @@ impl Core {
                         })
                         .unwrap_or_else(|| UNTITLED.into());
                 }
-                let title = self.overlay(entry.thread.clone()).title;
-                let store = self.store.clone();
-                let mark = entry.mark.clone();
-                let hint = entry.hint;
-                let thread = entry.thread.clone();
                 let _edit_guard = self.history_edits.read().await;
                 if self.session_change_gen.load(Ordering::Acquire) != change_gen {
                     self.request_history_refresh();
                     return Ok(Synced::default());
                 }
-                let updated =
-                    blocking(move || store.mark(&thread, hint.as_deref(), &mark, &title)).await?;
+                let actor = if id == "claude" {
+                    self.sessions.get(&entry.thread.id)
+                } else {
+                    None
+                };
+                let mark = entry.mark.clone();
+                let hint = entry.hint;
+                let thread = entry.thread.clone();
+                let updated = if let Some(actor) = actor {
+                    blocking(move || actor.mark_claude_history(&thread, hint.as_deref(), &mark))
+                        .await?
+                } else {
+                    let title = self.overlay(thread.clone()).title;
+                    let store = self.store.clone();
+                    blocking(move || store.mark(&thread, hint.as_deref(), &mark, &title)).await?
+                };
                 drop(_edit_guard);
                 changes.upserted.extend(updated.upserted);
                 if changes.upserted.len() >= 32 && id != "deepseek" {
@@ -1477,6 +1486,10 @@ mod tests {
             *self.auth.lock().unwrap()
         }
 
+        fn signing_in(&self) -> bool {
+            self.process_auth() == Some(AuthState::Required)
+        }
+
         async fn authenticate(&self, _: &str) -> Result<AuthenticateResult> {
             unreachable!()
         }
@@ -1530,7 +1543,12 @@ mod tests {
             if let Some(usage) = &self.initial_usage {
                 sink.send(SessionEvent::Usage(usage.clone())).unwrap();
             }
-            Ok(Arc::new(LiveSession("in-memory".into(), sink)))
+            let id = if self.id == "claude" {
+                "00000000-0000-4000-8000-000000000001"
+            } else {
+                "in-memory"
+            };
+            Ok(Arc::new(LiveSession(id.into(), sink)))
         }
 
         async fn attach(
@@ -1699,7 +1717,7 @@ mod tests {
         core.refresh_history().await;
         let first = format!("deepseek:{FIRST}");
         let second = format!("deepseek:{SECOND}");
-        let (snapshot, actor) = core.open(&first, None).await.unwrap();
+        let (snapshot, actor) = core.open(&first, None, false).await.unwrap();
         assert_eq!(snapshot.thread.title, "Native DSH title");
         assert_eq!(snapshot.thread.updated_at, 1005);
         assert!(snapshot.thread.resumable);
@@ -1710,7 +1728,7 @@ mod tests {
             snapshot.items[4].kind,
             lunee_proto::ItemKind::Notice { .. }
         ));
-        let (plain, _) = core.open(&second, None).await.unwrap();
+        let (plain, _) = core.open(&second, None, false).await.unwrap();
         assert_eq!(plain.items[2].id, "message:agent:assistant-1");
         assert!(matches!(
             plain.items[4].kind,
@@ -1737,7 +1755,7 @@ mod tests {
             .is_some());
 
         let (broken, _) = core
-            .open(&format!("deepseek:{BROKEN}"), None)
+            .open(&format!("deepseek:{BROKEN}"), None, false)
             .await
             .unwrap();
         assert!(matches!(
@@ -1773,6 +1791,7 @@ mod tests {
                     text: "Continue".into(),
                 }],
                 None,
+                Default::default(),
             )
             .await
             .unwrap();
@@ -1796,7 +1815,7 @@ mod tests {
             "Native DSH title"
         );
         tokio::time::timeout(Duration::from_secs(2), async {
-            while actor.snapshot(None).thread.status == ThreadStatus::Running {
+            while actor.snapshot(None, false).thread.status == ThreadStatus::Running {
                 tokio::task::yield_now().await;
             }
         })
@@ -1822,6 +1841,92 @@ mod tests {
         assert_eq!(search("searchable answer").len(), 2);
     }
 
+    #[cfg(feature = "claude")]
+    #[tokio::test]
+    async fn claude_titles_follow_the_file_while_attached_and_after_release() {
+        let root = tempfile::tempdir().unwrap();
+        let projects = root.path().join("projects");
+        let project = projects.join("test");
+        fs::create_dir_all(&project).unwrap();
+        let agent = Arc::new(InventoryAgent {
+            id: "claude",
+            auth: Mutex::new(None),
+            listing: Mutex::new(Ok(SessionPage::default())),
+            initial_usage: None,
+        });
+        let registry = Registry::new([agent as Arc<dyn Agent>])
+            .unwrap()
+            .watch_history("claude", vec![projects]);
+        let home = Home::open(root.path().join(".lunee"), root.path().into()).unwrap();
+        let core = Core::new(home, registry);
+        let (live, actor) = core
+            .start(
+                ThreadStartParams {
+                    agent_id: "claude".into(),
+                    cwd: project.to_string_lossy().into_owned(),
+                    options: BTreeMap::new(),
+                    content: vec![ContentBlock::Text {
+                        text: "Opening".into(),
+                    }],
+                    client_message_id: None,
+                    recover_only: None,
+                },
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        let path = project.join(format!("{}.jsonl", live.native_id));
+        let mut rows = format!(
+            "{}\n",
+            json!({"type":"user","cwd":project,"message":{"content":"Opening"}})
+        );
+        let listed = || {
+            core.threads(ThreadsListParams::default())
+                .unwrap()
+                .threads
+                .remove(0)
+        };
+        for (row, title) in [
+            (
+                json!({"type":"last-prompt","lastPrompt":"Latest"}),
+                "Latest",
+            ),
+            (
+                json!({"type":"ai-title","aiTitle":"Generated"}),
+                "Generated",
+            ),
+            (json!({"type":"ai-title","aiTitle":"Stale"}), "Mine"),
+            (json!({"type":"custom-title","customTitle":"Mine"}), "Mine"),
+            (json!({"type":"ai-title","aiTitle":"Late"}), "Mine"),
+            (
+                json!({"type":"custom-title","customTitle":"Renamed"}),
+                "Renamed",
+            ),
+        ] {
+            rows.push_str(&format!("{row}\n"));
+            fs::write(&path, &rows).unwrap();
+            core.refresh_history().await;
+            let mut expected = live.clone();
+            expected.title = title.into();
+            assert_eq!(actor.summary(), expected);
+            assert_eq!(listed(), expected);
+            if title == "Generated" {
+                actor.set_native_title("Mine".into());
+                assert_eq!(listed().title, "Mine");
+            }
+        }
+        actor.detach(true).await.unwrap();
+        core.refresh_history().await;
+        assert!(!listed().live);
+        assert_eq!(listed().title, "Renamed");
+        assert_eq!(fs::read_to_string(&path).unwrap(), rows);
+        rows.push_str(r#"{"type":"custom-title","customTitle":"Offline"}"#);
+        fs::write(path, rows).unwrap();
+        core.refresh_history().await;
+        assert_eq!(listed().title, "Offline");
+        assert_eq!(actor.summary().title, "Offline");
+    }
+
     #[tokio::test]
     async fn live_status_survives_stale_index_rows_and_history_publication() {
         let root = tempfile::tempdir().unwrap();
@@ -1835,14 +1940,17 @@ mod tests {
         enable(&home, &["kiro"]);
         let core = Core::new(home, Registry::new([agent as Arc<dyn Agent>]).unwrap());
         let (live, _actor) = core
-            .start(ThreadStartParams {
-                agent_id: "kiro".into(),
-                cwd: root.path().to_string_lossy().into_owned(),
-                options: BTreeMap::new(),
-                content: Vec::new(),
-                client_message_id: None,
-                recover_only: None,
-            })
+            .start(
+                ThreadStartParams {
+                    agent_id: "kiro".into(),
+                    cwd: root.path().to_string_lossy().into_owned(),
+                    options: BTreeMap::new(),
+                    content: Vec::new(),
+                    client_message_id: None,
+                    recover_only: None,
+                },
+                Default::default(),
+            )
             .await
             .unwrap();
         let mut stale = summary("kiro", record("in-memory"));
@@ -1960,14 +2068,17 @@ mod tests {
             let deleted = format!("{id}:deleted");
             let in_memory = format!("{id}:in-memory");
             let (live, _actor) = core
-                .start(ThreadStartParams {
-                    agent_id: id.into(),
-                    cwd: root.path().to_string_lossy().into_owned(),
-                    options: BTreeMap::new(),
-                    content: Vec::new(),
-                    client_message_id: None,
-                    recover_only: None,
-                })
+                .start(
+                    ThreadStartParams {
+                        agent_id: id.into(),
+                        cwd: root.path().to_string_lossy().into_owned(),
+                        options: BTreeMap::new(),
+                        content: Vec::new(),
+                        client_message_id: None,
+                        recover_only: None,
+                    },
+                    Default::default(),
+                )
                 .await
                 .unwrap();
             assert_eq!(live.id, in_memory);
@@ -2047,6 +2158,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn release_waits_for_a_pending_sign_in() {
+        let agent = Arc::new(InventoryAgent {
+            id: "codex",
+            auth: Mutex::new(Some(AuthState::Required)),
+            initial_usage: None,
+            listing: Mutex::new(Ok(SessionPage::default())),
+        });
+        let registry = Registry::new([agent.clone() as Arc<dyn Agent>]).unwrap();
+        drop(registry.enter("codex", true).await.unwrap());
+        registry.request_release("codex");
+        registry.release_requested("codex", || false).await;
+        registry.release_idle(|_| false, Some(Duration::ZERO)).await;
+        assert_eq!(agent.process_auth(), Some(AuthState::Required));
+        *agent.auth.lock().unwrap() = Some(AuthState::Ok);
+        registry.release_idle(|_| false, Some(Duration::ZERO)).await;
+        assert_eq!(agent.process_auth(), None);
+    }
+
+    #[tokio::test]
     async fn idle_release_preserves_vendor_sign_in_until_auth_error() {
         let root = tempfile::tempdir().unwrap();
         let home = Home::open(root.path().join(".lunee"), root.path().into()).unwrap();
@@ -2106,14 +2236,17 @@ mod tests {
 
         let mut events = core.events.subscribe();
         let (_, _thread) = core
-            .start(ThreadStartParams {
-                agent_id: "claude".into(),
-                cwd: root.path().to_string_lossy().into_owned(),
-                options: BTreeMap::new(),
-                content: Vec::new(),
-                client_message_id: None,
-                recover_only: None,
-            })
+            .start(
+                ThreadStartParams {
+                    agent_id: "claude".into(),
+                    cwd: root.path().to_string_lossy().into_owned(),
+                    options: BTreeMap::new(),
+                    content: Vec::new(),
+                    client_message_id: None,
+                    recover_only: None,
+                },
+                Default::default(),
+            )
             .await
             .unwrap();
         let updated = tokio::time::timeout(Duration::from_secs(5), async {
@@ -2308,6 +2441,7 @@ mod tests {
             stale.options = fresh.options;
             stale.commands.push(lunee_proto::SlashCommand {
                 native: None,
+                leaves_thread: None,
                 name: "retired".into(),
                 description: None,
                 input_hint: None,

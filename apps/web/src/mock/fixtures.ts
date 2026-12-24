@@ -31,7 +31,7 @@ export const agents: AgentInfo[] = [
     path: `${HOME}\\.local\\bin\\claude.exe`,
     version: "2.1.31",
     auth: { state: "ok", methods: [], account: "Claude Pro" },
-    capabilities: { imageInput: true, midTurnInput: false, resume: true, listSessions: true, fork: { whole: true, atTurn: false }, historyEdit: { rollbackConversation: true, rewindFiles: true, previewRewindFiles: true }, sideQuestion: true, mentionTargets: false, sessionManagement: { rename: true, delete: false, archive: false, autoTitle: true, resumeCommand: ["claude", "--resume", "{id}"] } },
+    capabilities: { imageInput: true, midTurnInput: false, resume: true, listSessions: true, fork: { whole: true, atTurn: false }, historyEdit: { rollbackConversation: true, rewindFiles: true, previewRewindFiles: true }, sideQuestion: true, sideQuestionHistory: true, mentionTargets: false, sessionManagement: { rename: true, delete: false, archive: false, autoTitle: true, resumeCommand: ["claude", "--resume", "{id}"] } },
     error: null,
     rateLimits: [
       { label: "5h", usedPercent: 28, resetsAt: now + 50 * MIN },
@@ -47,7 +47,7 @@ export const agents: AgentInfo[] = [
     path: `${HOME}\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\vendor\\x86_64-pc-windows-msvc\\codex\\codex.exe`,
     version: "0.98.0",
     auth: { state: "ok", methods: [], account: "ChatGPT Plus", provider: "litellm", endpoint: "http://127.0.0.1:4000" },
-    capabilities: { imageInput: true, midTurnInput: true, resume: true, listSessions: true, fork: { whole: true, atTurn: true }, historyEdit: { rollbackConversation: true, rewindFiles: false, previewRewindFiles: false }, sideQuestion: false, mentionTargets: true, sessionManagement: { rename: true, delete: true, archive: true, autoTitle: true, resumeCommand: ["codex", "resume", "{id}"] } },
+    capabilities: { imageInput: true, midTurnInput: true, resume: true, listSessions: true, fork: { whole: true, atTurn: true }, historyEdit: { rollbackConversation: true, rewindFiles: false, previewRewindFiles: false }, sideQuestion: false, sideQuestionHistory: false, mentionTargets: true, sessionManagement: { rename: true, delete: true, archive: true, autoTitle: true, resumeCommand: ["codex", "resume", "{id}"] } },
     error: null,
     rateLimits: [
       { label: "5h", usedPercent: 84, resetsAt: now + 50 * MIN, detail: "Plus 1: 12% · Plus 2: 20% left" },
@@ -73,7 +73,7 @@ export const agents: AgentInfo[] = [
       ],
       account: null,
     },
-    capabilities: { imageInput: true, midTurnInput: false, resume: true, listSessions: true, fork: { whole: false, atTurn: false }, historyEdit: { rollbackConversation: false, rewindFiles: false, previewRewindFiles: false }, sideQuestion: false, mentionTargets: false, sessionManagement: { rename: false, delete: true, archive: false, autoTitle: false, resumeCommand: ["agy", "--conversation", "{id}"] } },
+    capabilities: { imageInput: true, midTurnInput: false, resume: true, listSessions: true, fork: { whole: false, atTurn: false }, historyEdit: { rollbackConversation: false, rewindFiles: false, previewRewindFiles: false }, sideQuestion: false, sideQuestionHistory: false, mentionTargets: false, sessionManagement: { rename: false, delete: true, archive: false, autoTitle: false, resumeCommand: ["agy", "--conversation", "{id}"] } },
     error: null,
     rateLimits: [
       { label: "Gemini Models (7d)", usedPercent: 27, resetsAt: now + 5 * DAY },
@@ -91,7 +91,7 @@ export const agents: AgentInfo[] = [
     path: "D:\\Software\\Devin\\resources\\app\\extensions\\windsurf\\devin\\bin\\devin.exe",
     version: "2026.11.4",
     auth: { state: "ok", methods: [{ id: "devin-browser", name: "Sign in with browser", description: null }], account: "Devin Max" },
-    capabilities: { imageInput: true, midTurnInput: false, resume: true, listSessions: true, fork: { whole: false, atTurn: false }, historyEdit: { rollbackConversation: false, rewindFiles: false, previewRewindFiles: false }, sideQuestion: false, mentionTargets: false, sessionManagement: { rename: false, delete: true, archive: false, autoTitle: false } },
+    capabilities: { imageInput: true, midTurnInput: false, resume: true, listSessions: true, fork: { whole: false, atTurn: false }, historyEdit: { rollbackConversation: false, rewindFiles: false, previewRewindFiles: false }, sideQuestion: false, sideQuestionHistory: false, mentionTargets: false, sessionManagement: { rename: false, delete: true, archive: false, autoTitle: false } },
     error: null,
   },
   {
@@ -102,7 +102,7 @@ export const agents: AgentInfo[] = [
     path: null,
     version: null,
     auth: { state: "unknown", methods: [], account: null },
-    capabilities: { imageInput: false, midTurnInput: false, resume: false, listSessions: false, fork: { whole: false, atTurn: false }, historyEdit: { rollbackConversation: false, rewindFiles: false, previewRewindFiles: false }, sideQuestion: false, mentionTargets: false, sessionManagement: { rename: false, delete: false, archive: false, autoTitle: false } },
+    capabilities: { imageInput: false, midTurnInput: false, resume: false, listSessions: false, fork: { whole: false, atTurn: false }, historyEdit: { rollbackConversation: false, rewindFiles: false, previewRewindFiles: false }, sideQuestion: false, sideQuestionHistory: false, mentionTargets: false, sessionManagement: { rename: false, delete: false, archive: false, autoTitle: false } },
     error: "Command not found: goose",
   },
 ];
@@ -128,11 +128,16 @@ export const agentOptions: Record<string, { options: ConfigOption[]; commands: S
       },
       {
         id: "reasoning_effort",
-        name: "Reasoning",
+        name: "Reasoning effort",
         description: null,
         category: "thought_level",
         currentValue: "medium",
-        choices: [choice("low", "Low"), choice("medium", "Medium"), choice("high", "High"), choice("xhigh", "Extra high")],
+        choices: [
+          choice("low", "low", "Fast responses with lighter reasoning"),
+          choice("medium", "medium", "Balances speed and reasoning depth for everyday tasks"),
+          choice("high", "high", "Greater reasoning depth for complex problems"),
+          choice("xhigh", "xhigh", "Extra high reasoning depth for complex problems"),
+        ],
       },
       {
         id: "permissions",
@@ -373,8 +378,8 @@ class Builder {
     return this;
   }
 
-  end(durationMs: number, tokens: TokenUsage | null, stopReason: ItemOf<"turn_end">["stopReason"] = "end_turn") {
-    this.items.push({ ...this.base(500), type: "turn_end", stopReason, usage: tokens, durationMs });
+  end(durationMs: number, tokens: TokenUsage | null, stopReason: ItemOf<"turn_end">["stopReason"] = "end_turn", run: ItemOf<"turn_end">["run"] = MOCK_RUN) {
+    this.items.push({ ...this.base(500), type: "turn_end", stopReason, usage: tokens, durationMs, run });
     return this;
   }
 
@@ -382,6 +387,8 @@ class Builder {
     return this.ts;
   }
 }
+
+const MOCK_RUN = { model: "claude-opus-5-6", effort: "high", thinkingMs: 14_000 };
 
 const RAW_LOG_PANEL_DIFF = `@@ -1,9 +1,14 @@
  import { useThreadStore } from "~/state/store";
@@ -492,6 +499,7 @@ function mainThread(): MockThread {
           { id: "denied", label: "No, tell Codex what to do differently", kind: "reject_once" },
         ],
       },
+      blocking: true,
       resolution: { type: "selected", optionId: "approved" },
     })
     .tool({
@@ -560,7 +568,7 @@ function mainThread(): MockThread {
     })
     .notice("warning", "Codex compacted the conversation to stay within the context window.")
     .agent("All 23 `lunee-core` tests pass, including `raw::tests::rotates_at_size_cap`. Nothing else changed.")
-    .end(41_000, usage(61_904, 812));
+    .end(41_000, usage(61_904, 812), "end_turn", { model: "claude-sonnet-5-6", effort: "medium", thinkingMs: null });
 
   return {
     summary: {
@@ -576,6 +584,7 @@ function mainThread(): MockThread {
       origin: "Codex Desktop",
       status: "idle",
       unseenFailureId: null,
+      openQuestion: false,
       live: true,
       resumable: true,
       parent: null,
@@ -719,6 +728,7 @@ function childThreads(): { parent: MockThread; child: MockThread } {
       origin: "cli",
       status: "idle",
       unseenFailureId: null,
+      openQuestion: false,
       live: false,
       resumable: true,
       parent: null,
@@ -755,6 +765,7 @@ function childThreads(): { parent: MockThread; child: MockThread } {
       origin: "codex_exec",
       status: "idle",
       unseenFailureId: null,
+      openQuestion: false,
       live: false,
       resumable: true,
       parent: { threadId: parent.summary.id, callId: "toolu_01exec", confidence: "exact" },
@@ -799,6 +810,7 @@ function pendingThread(): MockThread {
           { id: "reject-once", label: "Reject", kind: "reject_once" },
         ],
       },
+      blocking: true,
       resolution: null,
     });
   return {
@@ -815,6 +827,7 @@ function pendingThread(): MockThread {
       origin: "lunee",
       status: "awaiting_input",
       unseenFailureId: null,
+      openQuestion: false,
       live: true,
       resumable: true,
       parent: null,
@@ -872,6 +885,7 @@ function questionThread(): MockThread {
           },
         ],
       },
+      blocking: true,
       resolution: null,
     });
   return {
@@ -888,6 +902,7 @@ function questionThread(): MockThread {
       origin: "lunee",
       status: "awaiting_input",
       unseenFailureId: null,
+      openQuestion: false,
       live: true,
       resumable: true,
       parent: null,
@@ -939,6 +954,7 @@ function toolHeavyThread(): MockThread {
       origin: null,
       status: "idle",
       unseenFailureId: null,
+      openQuestion: false,
       live: false,
       resumable: true,
       parent: null,
@@ -1027,6 +1043,7 @@ function longThread(): MockThread {
       origin: "codex_cli_rs",
       status: "idle",
       unseenFailureId: null,
+      openQuestion: false,
       live: false,
       resumable: true,
       parent: null,
@@ -1044,8 +1061,57 @@ function longThread(): MockThread {
   };
 }
 
+/** Codex asked without waiting and its turn ended; the question is still open. */
+function askedThread(): MockThread {
+  const thread = simpleThread(
+    {
+      id: "codex:019b-open-question",
+      agentId: "codex",
+      nativeId: "019b-open-question",
+      title: "Tidy up the release branches",
+      preview: "Two branches look unused",
+      cwd: ATLAS,
+      updatedAt: now - 2 * HOUR,
+      source: "lunee",
+      origin: "lunee",
+      resumable: true,
+      openQuestion: true,
+      model: "gpt-5.4",
+    },
+    "Tidy up the release branches.",
+    "Two branches look unused. I left them in place until you decide.",
+    (b) =>
+      b.request({
+        requestId: "async-1",
+        callId: null,
+        title: "Codex has a question",
+        detail: null,
+        body: {
+          type: "questions",
+          questions: [
+            {
+              id: "0",
+              header: null,
+              text: "Which branches may I delete?",
+              choices: [
+                { label: "Both", description: null },
+                { label: "Only release/0.6", description: null },
+              ],
+              multiSelect: false,
+              allowFreeText: true,
+              required: true,
+            },
+          ],
+        },
+        blocking: false,
+        resolution: null,
+      }),
+  );
+  return thread;
+}
+
 function simpleThread(
-  summary: Omit<ThreadSummary, "status" | "unseenFailureId" | "live" | "parent" | "childCount" | "archived" | "createdAt" | "internal" | "pinned"> & Partial<ThreadSummary>,
+  summary: Omit<ThreadSummary, "status" | "unseenFailureId" | "openQuestion" | "live" | "parent" | "childCount" | "archived" | "createdAt" | "internal" | "pinned"> & Partial<ThreadSummary>,
   user: string,
   reply: string,
   extra?: (b: Builder) => void,
@@ -1059,6 +1125,7 @@ function simpleThread(
     summary: {
       status: "idle",
       unseenFailureId: null,
+      openQuestion: false,
       live: false,
       parent: null,
       childCount: 0,
@@ -1086,6 +1153,7 @@ export function buildThreads(): MockThread[] {
     child,
     longThread(),
     toolHeavyThread(),
+    ...(new URLSearchParams(location.search).get("asked") === "1" ? [askedThread()] : []),
     simpleThread(
       {
         id: "codex:019a-quick-regex",
@@ -1278,6 +1346,7 @@ export const settings: Settings = {
   notificationsEnabled: true,
   notifications: {
     mode: "notifications",
+    sound: "glass",
     onComplete: true,
     onInput: true,
     onError: true,

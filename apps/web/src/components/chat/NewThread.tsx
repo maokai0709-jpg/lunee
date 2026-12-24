@@ -6,7 +6,7 @@ import { useT } from "~/i18n";
 import { basename, samePath, tildePath } from "~/lib/format";
 import { cn } from "~/lib/utils";
 import { getPrefs, rememberAgentOption, resolveSavedAgentOptions, savePrefs, usePrefs } from "~/state/prefs";
-import { actions, newDraftKey, useStore } from "~/state/store";
+import { actions, newDraftKey, useStore, shownOutgoing } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { AgentIcon } from "../AgentIcon";
 import { Button } from "../ui/button";
@@ -14,13 +14,14 @@ import { ProjectMonogram } from "../ProjectMonogram";
 import { SignInMethods } from "../SignIn";
 import { FolderBrowser } from "../FolderBrowser";
 import { MobileSidebarButton } from "../Shell";
-import { isQuickChatFolder, isScratchOrTempPath } from "../sidebar/Sidebar";
+import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
 import { Menu, MenuGroupLabel, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger, Popover, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
 import { useHeaderChromeClass, useWindowDragProps } from "../WindowChrome";
 import { ThreadTabs } from "../ThreadTabs";
 import { AgentModelPicker } from "./AgentModelPicker";
 import { Composer } from "./Composer";
+import { OutgoingMessage } from "./OutgoingMessage";
 import { ProjectPicker, projectActivityAt } from "./ProjectPicker";
 import { composerControlClass } from "./OptionPicker";
 
@@ -125,7 +126,7 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
   const optionContext = JSON.stringify([agent?.id, agent?.version, effectiveCwd]);
   const realProjectCwd = effectiveCwd && !isScratchOrTempPath(effectiveCwd) && !isQuickChatFolder(effectiveCwd, projects, app) ? effectiveCwd : null;
   const worktreeCwd = effectiveCwd && !missingFolder && !isQuickChatFolder(effectiveCwd, projects, app) ? effectiveCwd : null;
-  const worktrees = useStore((s) => {
+  const worktreesResult = useStore((s) => {
     if (!worktreeCwd) return undefined;
     const direct = s.worktrees[worktreeCwd];
     if (direct) return direct;
@@ -136,6 +137,9 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
   useEffect(() => {
     setPendingWorktree(null);
   }, [worktreeCwd]);
+
+  // Git keeps listing a worktree whose folder was deleted. Older hosts do not report `exists`.
+  const worktrees = worktreesResult;
 
   useEffect(() => {
     if (worktreeCwd) void actions.refreshWorktrees(worktreeCwd);
@@ -274,6 +278,10 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
   const savedModel = modelMemory && (modelMemory.model ?? modelMemory.options?.[model?.id ?? "model"]);
   const missingModel = !!savedModel && model?.currentValue !== savedModel && defaultModelAcceptedFor !== optionContext;
 
+  const missingModelMessage = model && savedModel && !model.choices.some((choice) => choice.value === savedModel)
+    ? t("composer.modelWithdrawn", { agent: agent?.name ?? "" })
+    : t("composer.modelUnavailable");
+
   const prepareOptions = () => {
     if (!agent) return;
     const seq = ++reqSeqRef.current;
@@ -325,7 +333,11 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
           return;
         }
         const applied = result.options.find((option) => option.id === optionId);
-        if (result.needsSession || applied?.currentValue !== value) throw new Error(t("composer.modelUnavailable"));
+        if (result.needsSession || !applied) throw new Error(t("composer.modelUnavailable"));
+        if (applied.currentValue !== value) {
+          toast.error(t("composer.modelWithdrawn", { agent: agent.name }));
+          return hydrateLoadedOptions(agent.id, effectiveCwd, realProjectCwd, result, seq);
+        }
         setDefaultModelAcceptedFor(null);
         rememberAgentOption(agent.id, realProjectCwd, changed, value, defaults[optionId], value, bypassMemoryScope);
         setBaseOptions(result.options);
@@ -380,8 +392,9 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
     : unknownFolder ? t("remote.knownProject")
       : missingFolder ? t("sidebar.missing")
         : loadingOptions || optionsReadyFor !== optionContext ? t("common.loading")
-          : missingModel ? t("composer.modelUnavailable") : null;
+          : missingModel ? missingModelMessage : null;
   const agentName = agent?.name ?? "";
+  const outgoing = useStore((s) => shownOutgoing(s, draftKey));
   const drag = useWindowDragProps();
   const chromeClass = useHeaderChromeClass("main-full");
 
@@ -394,8 +407,13 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
         <MobileSidebarButton />
         {tabRoot ? <ThreadTabs activeId={null} tabRoot={tabRoot} projectPath={effectiveCwd ?? null} quickChat={!realProjectCwd} /> : null}
       </header>
-      <div className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-(--workspace-gutter) pb-[calc(1rem+env(safe-area-inset-bottom))] max-sm:justify-end">
-        <div className="mx-auto mb-6 w-full max-w-(--chat-content-max-width) text-center max-sm:mb-4 max-sm:text-left">
+      <div className={cn("flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-(--workspace-gutter) pb-[calc(1rem+env(safe-area-inset-bottom))] max-sm:justify-end", outgoing && "justify-end")}>
+        {outgoing ? (
+          <div className="mx-auto min-h-0 w-full max-w-(--chat-content-max-width) flex-1 overflow-y-auto px-(--workspace-gutter) pt-4 pb-8">
+            <OutgoingMessage key={outgoing.id} message={outgoing} agentName={agentName} />
+          </div>
+        ) : null}
+        <div className={cn("mx-auto mb-6 w-full max-w-(--chat-content-max-width) text-center max-sm:mb-4 max-sm:text-left", outgoing && "hidden")}>
           {effectiveCwd && selectedName ? (
             <>
               <h1
@@ -480,7 +498,7 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
           </Menu>
         </div>
         {launchKind === "terminal" ? (
-          <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col rounded-(--composer-radius,1rem) border bg-card px-4 pt-3.5 pb-3 shadow-xs transition-colors focus-within:border-ring/50">
+          <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col rounded-(--composer-radius,1rem) border bg-card px-4 pt-4 pb-3 shadow-xs transition-colors focus-within:border-ring/50">
             <textarea
               autoFocus
               rows={2}
@@ -603,7 +621,7 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
               {missingModel && !loadingOptions && !needsSignIn ? (
                 <button
                   type="button"
-                  title={t("composer.modelUnavailable")}
+                  title={missingModelMessage}
                   onClick={() => setDefaultModelAcceptedFor(optionContext)}
                   className={composerControlClass}
                 >
@@ -641,7 +659,7 @@ function WorktreeControls({
   onChangeCwd: (path: string) => void;
 }) {
   const t = useT();
-  const list = result.worktrees;
+  const list = result.worktrees.filter((wt) => wt.exists !== false);
   const mainWorktree = list.find((wt) => wt.isMain) ?? list[0];
   const extraWorktrees = list.filter((wt) => !mainWorktree || !samePath(wt.path, mainWorktree.path));
   const current = list.find((wt) => samePath(wt.path, cwd)) ?? list.find((wt) => wt.isCurrent);

@@ -175,6 +175,7 @@ async fn browser_fixture(path: &Path, cwd: &Path) {
         cwd: cwd.to_owned(),
         prompts: Default::default(),
         attaches: Default::default(),
+        hold_attach: Default::default(),
         detaches: Default::default(),
         shutdowns: Default::default(),
         background: Arc::new(true.into()),
@@ -273,6 +274,7 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
         cwd: cwd.to_owned(),
         prompts: Default::default(),
         attaches: Default::default(),
+        hold_attach: Default::default(),
         detaches: Default::default(),
         shutdowns: Default::default(),
         background: Default::default(),
@@ -674,6 +676,7 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
         403
     );
     fs::remove_file(cwd.join("guide.pdf")).unwrap();
+    exercise_attachments(addr, cwd, &session, &remote_auth, &mut first).await;
     let spare = path.join("spare-project");
     fs::create_dir(&spare).unwrap();
     navigator.emit_navigate("fake:clicked".into());
@@ -1137,6 +1140,57 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
     assert_eq!(dormant["options"][0]["currentValue"], "updated");
     assert_eq!(dormant["options"], reopened["options"]);
     assert!(fake.shutdowns.load(Ordering::Relaxed) > 0);
+    assert_eq!(dormant["thread"]["live"], false);
+    fake.hold_attach.store(true, Ordering::Relaxed);
+    let prompts = fake.prompts.lock().unwrap().len();
+    let taken_back = first
+        .send_request(
+            "threads.send",
+            json!({
+                "threadId": id,
+                "content": [{"type": "text", "text": "Taken back"}],
+                "clientMessageId": "taken-back",
+            }),
+        )
+        .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        first
+            .call(
+                "threads.cancelSend",
+                json!({"clientMessageId": "taken-back"})
+            )
+            .await["cancelled"],
+        true
+    );
+    assert_eq!(
+        first.recv_response(taken_back).await["error"]["code"],
+        "cancelled"
+    );
+    fake.hold_attach.store(false, Ordering::Relaxed);
+    assert_eq!(
+        first
+            .call(
+                "threads.cancelSend",
+                json!({"clientMessageId": "taken-back"})
+            )
+            .await["cancelled"],
+        false
+    );
+    assert_eq!(fake.prompts.lock().unwrap().len(), prompts);
+    assert_eq!(fake.attaches.load(Ordering::Relaxed), 0);
+    tokio::join!(
+        first.call("threads.attach", json!({"threadId": id})),
+        second.call("threads.attach", json!({"threadId": id})),
+    );
+    second
+        .until_event(id, |event| event["thread"]["live"] == true)
+        .await;
+    let attached = second.call("threads.open", json!({"threadId": id})).await;
+    assert_eq!(attached["thread"]["live"], true);
+    assert_eq!(attached["items"], dormant["items"]);
+    assert_eq!(attached["options"], dormant["options"]);
+    assert_eq!(fake.attaches.load(Ordering::Relaxed), 1);
     first
         .call(
             "threads.send",
@@ -1152,7 +1206,28 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
         .iter()
         .all(|event| event["event"] != "thread.event"));
     assert_eq!(fake.attaches.load(Ordering::Relaxed), 1);
+    for (question, answer) in [
+        ("One?", "Side answer: One? after []"),
+        ("Two?", "Side answer: Two? after [\"One?\"]"),
+    ] {
+        let side = json!({"threadId": id, "question": question});
+        assert_eq!(
+            first.call("threads.sideQuestion", side).await["answer"],
+            answer
+        );
+    }
+    let (_, asked) = second
+        .until_event(id, |event| event["answers"][1]["question"] == "Two?")
+        .await;
+    assert_eq!(asked["type"], "side_answers");
     let resumed = second.call("threads.open", json!({"threadId": id})).await;
+    assert_eq!(resumed["sideAnswers"], asked["answers"]);
+    first
+        .call("threads.clearSideAnswers", json!({"threadId": id}))
+        .await;
+    second
+        .until_event(id, |event| event["answers"] == json!([]))
+        .await;
     assert_eq!(resumed["options"][0]["currentValue"], "updated");
     assert_eq!(fake.detaches.load(Ordering::Relaxed), 1);
     let resumed_items = resumed["items"].as_array().unwrap();
@@ -1247,6 +1322,12 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
         )
         .await;
     assert_eq!(next["threads"][0]["id"], "fake:readonly");
+    assert_eq!(
+        first
+            .request("threads.attach", json!({"threadId": "fake:readonly"}))
+            .await["error"]["code"],
+        "not_resumable"
+    );
     assert_eq!(
         first
             .request(
@@ -1387,6 +1468,12 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
             json!({"threadId": "fake:history", "archived": true}),
         )
         .await;
+    assert_eq!(
+        first
+            .request("threads.attach", json!({"threadId": "fake:history"}))
+            .await["error"]["code"],
+        "bad_request"
+    );
     let archived_hit = first
         .call("search.threads", json!({"query": "Renamed"}))
         .await;
@@ -1725,6 +1812,101 @@ impl Client {
             }
         }
     }
+}
+
+async fn exercise_attachments(
+    addr: SocketAddr,
+    cwd: &Path,
+    local_session: &str,
+    remote_auth: &str,
+    desktop: &mut Client,
+) {
+    const GIF: &str = "GIF89a attached";
+    let local_auth = format!("Bearer {local_session}");
+    let local = [("Authorization", local_auth.as_str())];
+    let remote = [
+        ("Host", REMOTE_HOST),
+        ("Origin", REMOTE_ORIGIN),
+        ("Authorization", remote_auth),
+    ];
+    let add = |headers: Vec<(&'static str, String)>, query: String, body: &'static str| async move {
+        let headers: Vec<_> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        http_text(
+            addr,
+            "POST",
+            &format!("/api/attachments{query}"),
+            &headers,
+            body,
+        )
+        .await
+    };
+    let owned = |headers: &[(&'static str, &str)]| -> Vec<(&'static str, String)> {
+        headers.iter().map(|(k, v)| (*k, (*v).to_owned())).collect()
+    };
+    assert_eq!(add(vec![], String::new(), GIF).await.status, 401);
+    assert_eq!(add(owned(&remote), String::new(), "text").await.status, 415);
+    let added = add(owned(&remote), String::new(), GIF).await;
+    assert_eq!(added.status, 200);
+    assert_eq!(added.body["mimeType"], "image/gif");
+    assert_eq!(added.body["sizeBytes"], GIF.len());
+    let id = added.body["id"].as_str().unwrap();
+    let item = format!("/api/attachments/{id}");
+    let read = http(addr, "GET", &item, &remote, None).await;
+    assert_eq!((read.status, read.raw_body.as_str()), (200, GIF));
+    assert!(read
+        .headers
+        .to_ascii_lowercase()
+        .contains("content-type: image/gif"));
+    assert_eq!(http(addr, "GET", &item, &local, None).await.status, 404);
+    assert_eq!(http(addr, "DELETE", &item, &remote, None).await.status, 204);
+    assert_eq!(http(addr, "GET", &item, &remote, None).await.status, 404);
+    assert_eq!(
+        http(addr, "GET", "/api/attachments/..%2Fstate", &local, None)
+            .await
+            .status,
+        400
+    );
+
+    let file = cwd.join("attached.gif");
+    fs::write(&file, GIF).unwrap();
+    let query: String = file
+        .to_string_lossy()
+        .bytes()
+        .map(|byte| format!("%{byte:02X}"))
+        .collect();
+    let query = format!("?path={query}");
+    assert_eq!(add(owned(&remote), query.clone(), "").await.status, 403);
+    let added = add(owned(&local), query, "").await;
+    assert_eq!(added.status, 200);
+    fs::remove_file(file).unwrap();
+    let reference = format!("lunee-attachment:{}", added.body["id"].as_str().unwrap());
+    let send = |uri: String| {
+        json!({"threadId": "unknown:missing",
+            "content": [{"type": "image", "mimeType": "", "data": null, "uri": uri}]})
+    };
+    let missing = desktop
+        .request(
+            "threads.send",
+            send(format!("lunee-attachment:{}", "0".repeat(32))),
+        )
+        .await;
+    assert!(missing["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("no longer available"));
+    let resolved = desktop.request("threads.send", send(reference)).await;
+    assert!(!resolved["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("no longer available"));
+
+    let large = desktop
+        .request("threads.send", send("x".repeat(17 * 1024 * 1024)))
+        .await;
+    assert_eq!(
+        large["error"]["code"], "agent_unavailable",
+        "one frame over 16 MiB"
+    );
 }
 
 async fn exercise_external_proxy(addr: SocketAddr, desktop: &mut Client, local_session: &str) {
@@ -2146,8 +2328,18 @@ async fn http(
     headers: &[(&str, &str)],
     body: Option<Value>,
 ) -> HttpReply {
-    let mut socket = TcpStream::connect(addr).await.unwrap();
     let body = body.map(|value| value.to_string()).unwrap_or_default();
+    http_text(addr, method, path, headers, &body).await
+}
+
+async fn http_text(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> HttpReply {
+    let mut socket = TcpStream::connect(addr).await.unwrap();
     let mut request = format!("{method} {path} HTTP/1.1\r\nConnection: close\r\n");
     if !headers
         .iter()

@@ -21,21 +21,42 @@ fn main() {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
         Some("fixture-echo") => echo(args.collect()),
+        Some("fixture-env-parent") => runtime().block_on(async {
+            let mut spec = fixture("fixture-echo");
+            spec.env
+                .insert("LUNEE_TEST_OVERRIDE".into(), "override value".into());
+            spec.env_remove.insert("LUNEE_TEST_SCRUB".into());
+            spec.env_remove.insert("LUNEE_TEST_MIXEDCASE".into());
+            spec.env_remove.insert("LUNEE_TEST_REOVERRIDE".into());
+            spec.env
+                .insert("LUNEE_TEST_REOVERRIDE".into(), "child value".into());
+            let (process, mut stdout) = Process::spawn(spec, Arc::default()).unwrap();
+            emit(line(&mut stdout).await);
+            assert!(process.stop().await.unwrap().success());
+        }),
         Some("fixture-rpc") => rpc(args.next().unwrap() == "v2"),
-        Some("fixture-tree" | "fixture-detached-tree") => {
-            let detached = env::args().nth(1).as_deref() == Some("fixture-detached-tree");
-            let mut leaf = Command::new(env::current_exe().unwrap())
-                .arg(if detached {
-                    "fixture-detached-leaf"
-                } else {
-                    "fixture-leaf"
-                })
-                .spawn()
-                .unwrap();
-            if !detached {
-                emit(leaf.id());
+        Some("fixture-tree" | "fixture-detached-tree" | "fixture-threaded-detached-tree") => {
+            let mode = env::args().nth(1).unwrap();
+            let detached = mode != "fixture-tree";
+            let spawn_leaf = move || {
+                let mut leaf = Command::new(env::current_exe().unwrap())
+                    .arg(if detached {
+                        "fixture-detached-leaf"
+                    } else {
+                        "fixture-leaf"
+                    })
+                    .spawn()
+                    .unwrap();
+                if !detached {
+                    emit(leaf.id());
+                }
+                leaf.wait().unwrap();
+            };
+            if mode == "fixture-threaded-detached-tree" {
+                thread::spawn(spawn_leaf).join().unwrap();
+            } else {
+                spawn_leaf();
             }
-            leaf.wait().unwrap();
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         Some("fixture-detached-leaf") => {
@@ -58,7 +79,8 @@ fn main() {
         _ => runtime().block_on(async {
             tokio::time::timeout(Duration::from_secs(25), async {
                 round_trip().await;
-                println!("line round-trip and wire log ... ok");
+                env_removal_and_override().await;
+                println!("line round-trip, env removal and wire log ... ok");
                 json_rpc(Version::V2).await;
                 json_rpc(Version::Bare).await;
                 println!("JSON-RPC with and without version field ... ok");
@@ -74,8 +96,14 @@ fn main() {
                 {
                     tree_shutdown(TreeShutdown::Drop, "fixture-detached-tree").await;
                     tree_shutdown(TreeShutdown::Stop, "fixture-detached-tree").await;
+                    tree_shutdown(TreeShutdown::Drop, "fixture-threaded-detached-tree").await;
                     host_death("fixture-detached-tree", 3).await;
                     println!("setsid descendants after drop, stop and hard host exit ... ok");
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    idle_watchdog_stays_quiet().await;
+                    println!("idle watchdog avoids full /proc polling ... ok");
                 }
             })
             .await
@@ -115,6 +143,9 @@ fn echo(args: Vec<String>) {
     emit(json!({
         "args": args,
         "env": env::var("LUNEE_TEST_OVERRIDE").unwrap(),
+        "scrub": env::var("LUNEE_TEST_SCRUB").ok(),
+        "scrubMixed": env::var("Lunee_Test_MixedCase").ok(),
+        "reoverride": env::var("LUNEE_TEST_REOVERRIDE").ok(),
         "cwd": env::current_dir().unwrap(),
     }));
     eprintln!("fixture stderr");
@@ -122,6 +153,26 @@ fn echo(args: Vec<String>) {
         emit(line.unwrap());
     }
     emit("stdin closed");
+}
+
+async fn env_removal_and_override() {
+    let output = Command::new(env::current_exe().unwrap())
+        .arg("fixture-env-parent")
+        .env("LUNEE_TEST_SCRUB", "parent value")
+        .env("Lunee_Test_MixedCase", "parent mixed")
+        .env("LUNEE_TEST_REOVERRIDE", "parent value")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let line = String::from_utf8(output.stdout).unwrap();
+    let startup: Value = serde_json::from_str(line.trim()).unwrap();
+    assert_eq!(startup["scrub"], Value::Null);
+    if cfg!(windows) {
+        assert_eq!(startup["scrubMixed"], Value::Null);
+    } else {
+        assert_eq!(startup["scrubMixed"], "parent mixed");
+    }
+    assert_eq!(startup["reoverride"], "child value");
 }
 
 fn background_fixture() {
@@ -415,6 +466,39 @@ async fn host_death(mode: &str, expected: usize) {
     assert_eq!(tree.len(), expected);
     host.kill().await.unwrap();
     assert_dead(&tree).await;
+}
+
+#[cfg(target_os = "linux")]
+async fn idle_watchdog_stays_quiet() {
+    let (process, _stdout) = spawn("fixture-leaf", Arc::default());
+    let watchdog = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let children = process.descendants();
+            if let Some(&(pid, _)) = children.first() {
+                break pid;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("watchdog process did not appear");
+    let rchar = |pid: u32| -> u64 {
+        fs::read_to_string(format!("/proc/{pid}/io"))
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("rchar: "))
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let before = rchar(watchdog);
+    tokio::time::sleep(Duration::from_millis(1_300)).await;
+    let delta = rchar(watchdog).saturating_sub(before);
+    assert!(
+        delta < 64 * 1024,
+        "idle watchdog read {delta} bytes from /proc in 1.3s"
+    );
+    assert!(!process.kill().await.unwrap().success());
 }
 
 async fn assert_dead(tree: &[TrackedProcess]) {

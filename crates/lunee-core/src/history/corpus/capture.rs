@@ -252,6 +252,7 @@ fn capture_claude(
             }
         }
         let (label, thread_source, internal) = match origin.as_deref() {
+            Some("lunee") => ("Lunee entrypoint", "lunee", false),
             Some("sdk-cli") if origins.contains(&key) => ("Lunee sdk-cli", "lunee", false),
             Some("sdk-cli") => ("native sdk-cli", "exec", true),
             Some("claude-desktop") if tools_after && derived_after => {

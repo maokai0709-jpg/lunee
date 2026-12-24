@@ -1,3 +1,7 @@
+import { exitCodeOf } from "~/components/chat/ChildOutcome";
+import { diffStats } from "~/components/chat/diffLines";
+import { subagentItems } from "~/components/chat/subagent";
+import { resolve } from "./attachments";
 import type {
   AgentInfo,
   ContentBlock,
@@ -6,6 +10,7 @@ import type {
   Project,
   RawEntry,
   ServerEvent,
+  SideAnswer,
   ThreadEvent,
   ThreadSummary,
   VoiceModelInfo,
@@ -126,6 +131,13 @@ function withSelection(options: { options: Result<"agents.options">["options"]; 
 const LIVE_USAGE = { input: 14_200, cachedInput: 9_800, output: 420, reasoning: 120, contextUsed: 14_620, contextWindow: 272_000 };
 
 /** The whole Lunee protocol, in the browser, over fixtures. */
+/** Leaves finished tool bodies out of a page as the core does, but whatever their size. */
+function collapse(item: Item): Item {
+  if (item.type !== "tool_call" || item.status === "in_progress" || item.status === "pending") return item;
+  const files = item.content.flatMap((block) => (block.type === "diff" ? [{ path: block.path, ...diffStats([block]) }] : []));
+  return { ...item, input: null, output: null, content: [{ type: "omitted", files, exitCode: exitCodeOf(item), subagent: !!subagentItems(item) }] };
+}
+
 export class MockTransport implements Transport {
   private eventListeners = new Set<(event: ServerEvent) => void>();
   private statusListeners = new Set<StatusListener>();
@@ -143,6 +155,8 @@ export class MockTransport implements Transport {
   );
   private nextOrdinal = new Map<string, number>();
   private runs = new Map<string, Run>();
+  private sending = new Map<string, () => void>();
+  private sideAnswers = new Map<string, SideAnswer[]>();
   private counter = 0;
   private voiceInstalled = new Set<string>();
   private storage = { quickChats: null as string | null, voice: null as string | null, earlier: [] as string[] };
@@ -277,7 +291,7 @@ export class MockTransport implements Transport {
     this.updateSummary(thread, { status: "running", live: true, preview: prompt.slice(0, 80) });
 
     const finish = (stopReason: ItemOf<"turn_end">["stopReason"]) => {
-      this.addItem(thread, { ...this.base(thread, turnId), type: "turn_end", stopReason, durationMs: Date.now() - started, usage: LIVE_USAGE });
+      this.addItem(thread, { ...this.base(thread, turnId), type: "turn_end", stopReason, durationMs: Date.now() - started, usage: LIVE_USAGE, run: { model: "claude-opus-5-6", effort: "high", thinkingMs: 1200 } });
       thread.usage = { ...thread.usage, lastTurn: LIVE_USAGE };
       this.threadEvent(thread.summary.id, { type: "usage", usage: thread.usage });
       this.updateSummary(thread, { status: "idle" });
@@ -365,6 +379,7 @@ export class MockTransport implements Transport {
           { id: "reject", label: "Reject", kind: "reject_once" },
         ],
       },
+      blocking: true,
       resolution: null,
     } satisfies ItemOf<"request">);
     this.updateSummary(thread, { status: "awaiting_input" });
@@ -468,6 +483,7 @@ export class MockTransport implements Transport {
       { kind: "index" as const, bytes: 201_000_000 },
       { kind: "browser" as const, bytes: 126_000_000 },
       { kind: "diagnostics" as const, bytes: this.diagnosticsCleared ? 270_000 : 31_400_000 },
+      { kind: "attachments" as const, bytes: 6_300_000 },
       { kind: "other" as const, bytes: 1_100_000 },
     ];
     return {
@@ -509,6 +525,23 @@ export class MockTransport implements Transport {
     if (remoteClient) throw new RpcFailure("unauthorized", "Local authentication required");
   }
 
+  /** `?startup=<ms>` makes the agent take that long before a message reaches it. */
+  private starting(clientMessageId: string | undefined | null) {
+    const ms = Number(new URLSearchParams(location.search).get("startup"));
+    if (!ms || !clientMessageId) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      const done = (settle: () => void) => {
+        this.sending.delete(clientMessageId);
+        settle();
+      };
+      const timer = setTimeout(() => done(resolve), ms);
+      this.sending.set(clientMessageId, () => {
+        clearTimeout(timer);
+        done(() => reject(new RpcFailure("cancelled", "The message was not sent")));
+      });
+    });
+  }
+
   private startThread(params: Params<"threads.start">): Result<"threads.start"> {
     const trimmed = params.cwd.trim();
     if (remoteClient && trimmed && !this.projects.some((p) => p.path === trimmed))
@@ -542,6 +575,7 @@ export class MockTransport implements Transport {
         origin: "lunee",
         status: "running",
         unseenFailureId: null,
+        openQuestion: false,
         live: true,
         resumable: true,
         parent: null,
@@ -593,8 +627,8 @@ export class MockTransport implements Transport {
       if (call) this.updateItem(thread, { ...call, status: "completed" });
     }
     this.addItem(thread, { ...this.base(thread, turnId), type: "agent_message", text: reply, streaming: false });
-    this.addItem(thread, { ...this.base(thread, turnId), type: "turn_end", stopReason: "end_turn", usage: null, durationMs: 4200 });
-    this.updateSummary(thread, { status: "idle" });
+    this.addItem(thread, { ...this.base(thread, turnId), type: "turn_end", stopReason: "end_turn", usage: null, durationMs: 4200, run: { model: null, effort: null, thinkingMs: null } });
+    this.updateSummary(thread, { status: "idle", openQuestion: false });
     this.emit({ event: "thread.completed", data: { thread: thread.summary } });
     return {};
   }
@@ -745,7 +779,7 @@ export class MockTransport implements Transport {
     "threads.active": () => ({
       threads: [...this.threads.values()].map((thread) => thread.summary).filter((thread) =>
         !thread.parent && (thread.status === "running" || thread.status === "awaiting_input" ||
-          (thread.status === "error" && !!thread.unseenFailureId))),
+          (thread.status === "error" && !!thread.unseenFailureId) || thread.openQuestion)),
       nextCursor: null,
     }),
     "threads.list": (params) => {
@@ -768,13 +802,14 @@ export class MockTransport implements Transport {
       const items = thread.items.slice(-(params.limit ?? 200));
       return {
         thread: thread.summary,
-        items,
+        items: params.collapsed ? items.map(collapse) : items,
         hasMore: thread.items.length > items.length,
         seq: this.seq.get(params.threadId) ?? 0,
         options: thread.options,
         commands: thread.commands,
         usage: thread.usage,
         queue: [],
+        sideAnswers: this.sideAnswers.get(params.threadId) ?? [],
       };
     },
     "threads.close": (params) => {
@@ -786,10 +821,15 @@ export class MockTransport implements Transport {
       if (params.after !== undefined) {
         const newer = older.filter((item) => item.ordinal > params.after!);
         const items = newer.slice(0, params.limit ?? 200);
-        return { items, hasMore: newer.length > items.length };
+        return { items: params.collapsed ? items.map(collapse) : items, hasMore: newer.length > items.length };
       }
       const items = older.slice(-(params.limit ?? 200));
-      return { items, hasMore: older.length > items.length };
+      return { items: params.collapsed ? items.map(collapse) : items, hasMore: older.length > items.length };
+    },
+    "threads.item": (params) => {
+      const item = this.thread(params.threadId).items.find((entry) => entry.id === params.itemId);
+      if (!item) throw new RpcFailure("not_found", "This item is no longer in the thread");
+      return { item };
     },
     "threads.find": (params) => {
       const query = params.query.toLowerCase();
@@ -812,16 +852,28 @@ export class MockTransport implements Transport {
       }
       return { turns };
     },
-    "threads.start": (params) => this.startThread(params),
-    "threads.handoff": (params) => {
-      const source = this.thread(params.fromThreadId);
-      return this.startThread({ agentId: params.agentId, cwd: source.summary.cwd ?? "", content: params.content, options: params.options });
+    "threads.start": async (params) => {
+      const content = await resolve(params.content);
+      await this.starting(params.clientMessageId);
+      return this.startThread({ ...params, content });
     },
-    "threads.send": (params) => {
+    "threads.handoff": async (params) => {
+      const source = this.thread(params.fromThreadId);
+      const content = await resolve(params.content);
+      return this.startThread({ agentId: params.agentId, cwd: source.summary.cwd ?? "", content, options: params.options });
+    },
+    "threads.cancelSend": ({ clientMessageId }) => {
+      const cancel = this.sending.get(clientMessageId);
+      cancel?.();
+      return { cancelled: !!cancel };
+    },
+    "threads.send": async (params) => {
+      const content = await resolve(params.content);
+      await this.starting(params.clientMessageId);
       const thread = this.thread(params.threadId);
       if (!thread.summary.resumable) throw new RpcFailure("not_resumable", "This session is read-only history");
       if (this.runs.has(params.threadId)) throw new RpcFailure("busy", "A turn is already running");
-      setTimeout(() => void this.runTurn(thread, params.content), 10);
+      setTimeout(() => void this.runTurn(thread, content), 10);
       return {};
     },
     "threads.cancelQueued": () => ({ cancelled: null }),
@@ -870,6 +922,14 @@ export class MockTransport implements Transport {
       for (const thread of threads) this.updateSummary(thread, { archived: true });
       return { failures: {}, archivedCount: threads.length, archivedThreadIds: threads.map(({ summary }) => summary.id) };
     },
+    "threads.attach": async ({ threadId }) => {
+      await this.starting(threadId);
+      const thread = this.thread(threadId);
+      if (thread.summary.archived) throw new RpcFailure("bad_request", "Unarchive the thread before resuming it");
+      if (!thread.summary.resumable) throw new RpcFailure("not_resumable", "This session is read-only history");
+      if (!thread.summary.live) this.updateSummary(thread, { live: true });
+      return {};
+    },
     "threads.detach": (params) => {
       this.updateSummary(this.thread(params.threadId), { live: false });
       return {};
@@ -898,7 +958,18 @@ export class MockTransport implements Transport {
       this.updateSummary(thread, {});
       return this.handlers["threads.open"]({ threadId: params.threadId, limit: 200 }) as Result<"threads.open">;
     },
-    "threads.sideQuestion": (params) => ({ answer: `Side answer to **${params.question}**.` }),
+    "threads.sideQuestion": ({ threadId, question }) => {
+      const answer = `Side answer to **${question}**.`;
+      const answers = [...(this.sideAnswers.get(threadId) ?? []), { id: `side-${Date.now()}`, ts: Date.now(), question, answer }];
+      this.sideAnswers.set(threadId, answers);
+      this.threadEvent(threadId, { type: "side_answers", answers });
+      return { answer };
+    },
+    "threads.clearSideAnswers": ({ threadId }) => {
+      this.sideAnswers.delete(threadId);
+      this.threadEvent(threadId, { type: "side_answers", answers: [] });
+      return {};
+    },
     "threads.rewindFiles": (params) => {
       const thread = this.thread(params.threadId);
       if (!thread.items.some((item) => item.id === params.userMessageId && item.type === "user_message"))
@@ -1046,22 +1117,22 @@ export class MockTransport implements Transport {
         isRepo: true,
         mainRoot: main,
         worktrees: [
-          { path: main, branch: "main", head: "4f2c1a9", isMain: true, isCurrent: params.cwd === main, detached: false },
-          { path: linked, branch: "feat/preview-drawer", head: "9b07e3d", isMain: false, isCurrent: params.cwd === linked, detached: false },
+          { path: main, branch: "main", head: "4f2c1a9", isMain: true, isCurrent: params.cwd === main, detached: false, exists: true },
+          { path: linked, branch: "feat/preview-drawer", head: "9b07e3d", isMain: false, isCurrent: params.cwd === linked, detached: false, exists: true },
         ],
       };
     },
     "workspace.createWorktree": (params) => {
       const branch = params.branch?.trim() || "lunee/wt-mock";
       const path = params.cwd + "-" + branch.replace(/[^a-zA-Z0-9._-]+/g, "-");
-      const worktree = { path, branch, head: "4f2c1a9", isMain: false, isCurrent: true, detached: false };
+      const worktree = { path, branch, head: "4f2c1a9", isMain: false, isCurrent: true, detached: false, exists: true };
       return {
         worktree,
         worktrees: {
           isRepo: true,
           mainRoot: params.cwd,
           worktrees: [
-            { path: params.cwd, branch: "main", head: "4f2c1a9", isMain: true, isCurrent: false, detached: false },
+            { path: params.cwd, branch: "main", head: "4f2c1a9", isMain: true, isCurrent: false, detached: false, exists: true },
             worktree,
           ],
         },
@@ -1077,7 +1148,7 @@ export class MockTransport implements Transport {
         isRepo: true,
         mainRoot: params.cwd,
         worktrees: [
-          { path: params.cwd, branch: params.branch, head: "4f2c1a9", isMain: true, isCurrent: true, detached: false },
+          { path: params.cwd, branch: params.branch, head: "4f2c1a9", isMain: true, isCurrent: true, detached: false, exists: true },
         ],
       },
     }),

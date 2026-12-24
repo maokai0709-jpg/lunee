@@ -12,7 +12,8 @@ use std::{
 };
 
 use serde_json::Value;
-use lunee_agent_api::SessionRecord;
+use lunee_agent_api::{SessionRecord, Transcript};
+use lunee_proto::{ItemKind, TokenUsage};
 
 use crate::{mapping, SpawnSpec};
 
@@ -191,5 +192,263 @@ pub(crate) async fn enrich_inventory(spec: &SpawnSpec, sessions: &mut [SessionRe
                 record.title = title;
             }
         }
+    }
+}
+
+#[derive(Debug, Default)]
+struct TurnFacts {
+    user_ts: Option<i64>,
+    end_ts: Option<i64>,
+    model: Option<String>,
+    usage: Option<TokenUsage>,
+    completed: bool,
+}
+
+fn parse_usage(value: &Value) -> Option<TokenUsage> {
+    let input = value["input"].as_u64();
+    let output = value["output"].as_u64();
+    let cached_input = value["cacheRead"].as_u64();
+    if input.is_none() && output.is_none() && cached_input.is_none() {
+        return None;
+    }
+    Some(TokenUsage {
+        input,
+        output,
+        cached_input,
+        reasoning: None,
+        context_used: None,
+        context_window: None,
+        context_percent: None,
+    })
+}
+
+fn read_turns(path: &Path) -> Vec<TurnFacts> {
+    let Ok(data) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut turns = Vec::new();
+    let mut current: Option<TurnFacts> = None;
+    for line in data.lines() {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if entry["type"].as_str() != Some("message") {
+            continue;
+        }
+        let message = &entry["message"];
+        let ts = mapping::timestamp(&entry["timestamp"]);
+        match message["role"].as_str() {
+            Some("user") => {
+                if let Some(prev) = current.take() {
+                    if prev.completed {
+                        turns.push(prev);
+                    }
+                }
+                current = Some(TurnFacts {
+                    user_ts: ts,
+                    ..TurnFacts::default()
+                });
+            }
+            Some("assistant") => {
+                if matches!(message["stopReason"].as_str(), Some("aborted" | "error")) {
+                    continue;
+                }
+                let turn = current.get_or_insert_with(TurnFacts::default);
+                turn.completed = true;
+                if ts.is_some() {
+                    turn.end_ts = ts;
+                }
+                if let Some(model) = message["model"].as_str().filter(|s| !s.is_empty()) {
+                    let provider = message["provider"].as_str().filter(|s| !s.is_empty());
+                    turn.model = Some(match provider {
+                        Some(p) if !model.starts_with(&format!("{p}/")) => format!("{p}/{model}"),
+                        _ => model.to_owned(),
+                    });
+                }
+                if let Some(usage) = parse_usage(&message["usage"]) {
+                    turn.usage = Some(usage);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(last) = current {
+        if last.completed {
+            turns.push(last);
+        }
+    }
+    turns
+}
+
+pub(crate) async fn enrich_replay(spec: &SpawnSpec, native_id: &str, transcript: &mut Transcript) {
+    if !valid_id(native_id) {
+        return;
+    }
+    let Some(root) = sessions_root(spec) else {
+        return;
+    };
+    let id = native_id.to_owned();
+    let turns = tokio::task::spawn_blocking(move || {
+        let files = session_files(&root);
+        let file = files.get(&id)?;
+        Some(read_turns(&file.path))
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_default();
+    if turns.is_empty() {
+        return;
+    }
+
+    let replay_turn_count = transcript
+        .items
+        .iter()
+        .filter(|item| matches!(item.kind, ItemKind::TurnEnd { .. }))
+        .count();
+    if turns.len() != replay_turn_count {
+        if transcript.usage.last_turn.is_none() {
+            if let Some(last_usage) = turns.iter().rev().find_map(|t| t.usage.clone()) {
+                transcript.usage.last_turn = Some(last_usage);
+            }
+        }
+        return;
+    }
+
+    let mut turn_idx = 0usize;
+    let mut saw_user_in_turn = false;
+    for item in &mut transcript.items {
+        match &mut item.kind {
+            ItemKind::UserMessage { .. } => {
+                if saw_user_in_turn {
+                    turn_idx += 1;
+                }
+                saw_user_in_turn = true;
+                if let Some(turn) = turns.get(turn_idx) {
+                    item.ts = item.ts.or(turn.user_ts);
+                }
+            }
+            ItemKind::TurnEnd {
+                usage,
+                duration_ms,
+                run,
+                ..
+            } => {
+                if let Some(turn) = turns.get(turn_idx) {
+                    item.ts = item.ts.or(turn.end_ts);
+                    if duration_ms.is_none() {
+                        if let (Some(start), Some(end)) = (turn.user_ts, turn.end_ts) {
+                            if end >= start {
+                                *duration_ms = Some((end - start) as u64);
+                            }
+                        }
+                    }
+                    if usage.is_none() {
+                        *usage = turn.usage.clone();
+                    }
+                    if run.model.is_none() {
+                        run.model.clone_from(&turn.model);
+                    }
+                }
+                turn_idx += 1;
+                saw_user_in_turn = false;
+            }
+            _ => {}
+        }
+    }
+    if transcript.usage.last_turn.is_none() {
+        if let Some(last_usage) = turns.iter().rev().find_map(|t| t.usage.clone()) {
+            transcript.usage.last_turn = Some(last_usage);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lunee_agent_api::ItemDraft;
+    use lunee_proto::{ContentBlock, StopReason};
+
+    #[test]
+    fn enrich_replay_reads_duration_model_and_usage() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("omp.jsonl");
+        let lines = [
+            r#"{"type":"message","timestamp":"2026-12-24T13:54:42.779Z","message":{"role":"user","content":[{"type":"text","text":"测试"}]}}"#,
+            r#"{"type":"message","timestamp":"2026-12-24T13:54:47.837Z","message":{"role":"assistant","stopReason":"stop","provider":"magpie","model":"catpaw/longcat-2.5","usage":{"input":10197,"output":100,"cacheRead":16384,"cost":{"total":0.0032}}}}"#,
+        ];
+        fs::write(&path, lines.join("\n")).unwrap();
+        let turns = read_turns(&path);
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].model.as_deref(), Some("magpie/catpaw/longcat-2.5"));
+        assert_eq!(turns[0].end_ts.unwrap() - turns[0].user_ts.unwrap(), 5058);
+        assert_eq!(turns[0].usage.as_ref().unwrap().input, Some(10197));
+        assert_eq!(turns[0].usage.as_ref().unwrap().output, Some(100));
+
+        let mut transcript = Transcript {
+            items: vec![
+                ItemDraft {
+                    id: "u1".into(),
+                    ts: None,
+                    turn_id: Some("t1".into()),
+                    kind: ItemKind::UserMessage {
+                        content: vec![ContentBlock::Text {
+                            text: "测试".into(),
+                        }],
+                    },
+                },
+                ItemDraft::turn_end("t1", StopReason::EndTurn, None, None, None),
+            ],
+            ..Transcript::default()
+        };
+        let turn = &turns[0];
+        transcript.items[0].ts = turn.user_ts;
+        if let ItemKind::TurnEnd {
+            duration_ms,
+            usage,
+            run,
+            ..
+        } = &mut transcript.items[1].kind
+        {
+            *duration_ms = Some((turn.end_ts.unwrap() - turn.user_ts.unwrap()) as u64);
+            *usage = turn.usage.clone();
+            run.model.clone_from(&turn.model);
+        }
+        assert!(matches!(
+            &transcript.items[1].kind,
+            ItemKind::TurnEnd {
+                duration_ms: Some(5058),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn read_turns_skips_aborted_and_error_turns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("omp.jsonl");
+        let lines = [
+            r#"{"type":"message","timestamp":"2026-12-20T09:06:35.783Z","message":{"role":"user","content":[{"type":"text","text":"测试"}]}}"#,
+            r#"{"type":"message","timestamp":"2026-12-20T09:07:23.881Z","message":{"role":"assistant","stopReason":"stop","provider":"magpie","model":"m1"}}"#,
+            r#"{"type":"message","timestamp":"2026-12-21T19:21:48.952Z","message":{"role":"user","content":[{"type":"text","text":"测试"}]}}"#,
+            r#"{"type":"message","timestamp":"2026-12-21T19:23:20.000Z","message":{"role":"assistant","stopReason":"error"}}"#,
+            r#"{"type":"message","timestamp":"2026-12-21T19:23:31.526Z","message":{"role":"assistant","stopReason":"aborted"}}"#,
+            r#"{"type":"message","timestamp":"2026-12-24T13:49:25.952Z","message":{"role":"user","content":[{"type":"text","text":"测试"}]}}"#,
+            r#"{"type":"message","timestamp":"2026-12-24T13:49:57.166Z","message":{"role":"assistant","stopReason":"aborted"}}"#,
+            r#"{"type":"message","timestamp":"2026-12-24T13:54:42.779Z","message":{"role":"user","content":[{"type":"text","text":"测试"}]}}"#,
+            r#"{"type":"message","timestamp":"2026-12-24T13:54:47.837Z","message":{"role":"assistant","stopReason":"stop","provider":"magpie","model":"m2"}}"#,
+            r#"{"type":"message","timestamp":"2026-12-24T14:18:28.708Z","message":{"role":"user","content":[{"type":"text","text":"测试"}]}}"#,
+            r#"{"type":"message","timestamp":"2026-12-24T14:18:33.045Z","message":{"role":"assistant","stopReason":"stop","provider":"magpie","model":"m3"}}"#,
+        ];
+        fs::write(&path, lines.join("\n")).unwrap();
+        let turns = read_turns(&path);
+        assert_eq!(turns.len(), 3);
+        assert_eq!(turns[0].model.as_deref(), Some("magpie/m1"));
+        assert_eq!(turns[1].model.as_deref(), Some("magpie/m2"));
+        assert_eq!(turns[2].model.as_deref(), Some("magpie/m3"));
+        assert_eq!(
+            turns[2].user_ts,
+            mapping::timestamp(&serde_json::json!("2026-12-24T14:18:28.708Z"))
+        );
     }
 }

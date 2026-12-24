@@ -26,15 +26,17 @@ pub struct QuotaCommand {
 }
 
 impl QuotaCommand {
-    /// `agy usage --json`, available since Antigravity CLI 1.5.22.
+    /// `agy usage --json`, available since Antigravity CLI 1.5.22. Every run would otherwise leave
+    /// a log of its own in Antigravity's folder.
     pub const ANTIGRAVITY: Self = Self {
-        args: &["usage", "--json"],
+        args: &["--log-file", NULL_DEVICE, "usage", "--json"],
         parse: antigravity_usage,
         #[cfg(windows)]
         windows_env: &[("AGY_CLI_DISABLE_AUTO_UPDATE", "true")],
     };
 }
 
+const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_OUTPUT_BYTES: usize = 256 * 1024;
 
@@ -55,6 +57,13 @@ impl QuotaReader {
             last: Mutex::new(None),
             running: AsyncMutex::new(()),
         })
+    }
+
+    /// Returns the last observed reading while it is still fresh, without running the command.
+    pub(crate) fn cached(&self, max_age: Duration) -> Option<Reading> {
+        let guard = self.last.lock().unwrap();
+        let (at, last) = guard.as_ref()?;
+        (at.elapsed() < max_age).then(|| last.clone()).flatten()
     }
 
     /// The limits and when they were observed, read again when the last attempt is older than

@@ -2,6 +2,7 @@ mod autostart;
 mod core;
 mod files;
 mod fonts;
+mod placement;
 mod updater;
 
 use std::error::Error;
@@ -294,8 +295,9 @@ fn core_window(
         .as_mut()
         .map(|theme| theme.borrow_and_update().clone())
         .unwrap_or_default();
+    let hidden = autostart::launched_at_login();
     let builder = window_builder(app, WebviewUrl::External(url), tag)
-        .visible(!autostart::launched_at_login())
+        .visible(false)
         .theme(native_theme(initial_theme.theme.as_deref()));
     let builder = if let Some(background) = window_background(&initial_theme) {
         builder.background_color(background)
@@ -447,11 +449,17 @@ fn core_window(
         .build()?;
     #[cfg(target_os = "macos")]
     center_traffic_lights(&window);
+    placement::restore(&window, &handle.embedded_core);
+    placement::remember(&window, handle.embedded_core.clone());
     watch_window_close(&window, handle.embedded_core.clone());
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     watch_window_state(&window);
     #[cfg(target_os = "windows")]
     allow_loopback_microphone(&window, allowed_mic_origin);
+    if !hidden {
+        window.show()?;
+        let _ = window.set_focus();
+    }
     if let Some(mut theme) = handle.theme_rx {
         let window = window.clone();
         tauri::async_runtime::spawn(async move {
@@ -573,7 +581,7 @@ fn window_builder<'app>(
 ) -> WebviewWindowBuilder<'app, Wry, AppHandle> {
     let builder = WebviewWindowBuilder::new(app, MAIN_WINDOW, url)
         .title(instance_title("Lunee", tag))
-        .inner_size(1280.0, 820.0)
+        .inner_size(placement::DEFAULT_SIZE.0, placement::DEFAULT_SIZE.1)
         .min_inner_size(900.0, 600.0)
         .center();
     #[cfg(target_os = "macos")]

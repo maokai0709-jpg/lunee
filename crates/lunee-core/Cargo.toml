@@ -9,14 +9,14 @@ rust-version.workspace = true
 [features]
 default = []
 claude = ["dep:lunee-agent-claude"]
-codex = ["dep:lunee-agent-codex", "dep:lunee-store-antigravity", "dep:zstd"]
+codex = ["dep:lunee-agent-codex", "dep:lunee-store-antigravity", "dep:zstd", "dep:humantime"]
 acp = ["dep:lunee-agent-acp", "dep:winreg", "dep:zstd"]
 antigravity-store = ["acp", "dep:lunee-store-antigravity"]
 
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
 getrandom = "0.3"
-humantime = "2"
+humantime = { version = "2", optional = true }
 ignore = "0.4"
 mime_guess = "2"
 notify = "8.2"

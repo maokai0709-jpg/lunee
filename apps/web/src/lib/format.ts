@@ -1,3 +1,4 @@
+import type { TokenUsage } from "~/api/types";
 import type { Translate } from "~/i18n";
 
 function activeLocale(locale?: string): string | undefined {
@@ -34,6 +35,15 @@ export function clockTime(ts: number | null | undefined, withMs = false, locale?
   });
 }
 
+/** The time of day, with the date unless it is today. */
+export function startTime(ts: number, locale?: string, now = new Date()) {
+  const date = new Date(ts);
+  const time = { hour: "2-digit", minute: "2-digit", hour12: false } as const;
+  if (date.toDateString() === now.toDateString()) return date.toLocaleTimeString(activeLocale(locale), time);
+  const year = date.getFullYear() === now.getFullYear() ? {} : ({ year: "numeric" } as const);
+  return date.toLocaleString(activeLocale(locale), { month: "short", day: "numeric", ...year, ...time });
+}
+
 export function formatDuration(ms: number | null | undefined) {
   if (ms == null) return "";
   const seconds = Math.round(ms / 1000);
@@ -41,6 +51,13 @@ export function formatDuration(ms: number | null | undefined) {
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+export function formatCountdown(ms: number) {
+  const seconds = Math.max(0, Math.ceil(ms / 1000));
+  const minutes = Math.floor(seconds / 60);
+  const rem = seconds % 60;
+  return `${minutes}:${String(rem).padStart(2, "0")}`;
 }
 
 export function formatTokens(n: number | null | undefined) {
@@ -108,4 +125,16 @@ export function samePath(a: string | null | undefined, b: string | null | undefi
   const left = normalizePathKey(a);
   const right = normalizePathKey(b);
   return left !== "" && left === right;
+}
+
+export interface ContextLevel {
+  percent: number;
+  /** Token counts, from agents that report them. */
+  tokens?: { used: number; window: number };
+}
+
+export function contextLevel(usage: TokenUsage | null | undefined): ContextLevel | null {
+  const { contextUsed: used, contextWindow: window, contextPercent } = usage ?? {};
+  if (used && window) return { percent: Math.min(100, Math.round((used / window) * 100)), tokens: { used, window } };
+  return contextPercent === undefined ? null : { percent: contextPercent };
 }

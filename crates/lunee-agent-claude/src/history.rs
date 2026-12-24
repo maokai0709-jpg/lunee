@@ -14,9 +14,10 @@ use lunee_proto::{rpc::ErrorCode, ContentBlock, ThreadSource, ThreadUsage, Token
 
 use crate::{
     bad_request,
-    events::{injected_user, synthetic_user, timestamp, user_content, Timeline},
+    context::{Context, Windows},
+    events::{injected_user, queued_message, synthetic_user, timestamp, user_content, Timeline},
     io_error,
-    session::{accumulate_usage, add_tokens, token_usage},
+    session::accumulate_usage,
     string,
 };
 
@@ -43,27 +44,9 @@ pub(crate) fn list(root: &Path) -> Result<Vec<SessionRecord>> {
         if validate_id(&id).is_err() {
             continue;
         }
-        let Some((mut record, has_cut)) = open_optional(&path)
-            .and_then(|file| {
-                file.map(|file| session_record(file, &id, &HashSet::new()))
-                    .transpose()
-            })
-            .map_err(io_error)?
-        else {
+        let Some(record) = read_session_record(&path, &id)? else {
             continue;
         };
-        if has_cut {
-            let rewound = rewound_rows(&path).map_err(io_error)?;
-            if !rewound.is_empty() {
-                let Some(file) = open_optional(&path).map_err(io_error)? else {
-                    continue;
-                };
-                (record, _) = session_record(file, &id, &rewound).map_err(io_error)?;
-            }
-        }
-        if record.cwd.is_none() && record.preview.is_none() && record.created_at.is_none() {
-            continue;
-        }
         if records
             .get(&*id)
             .is_none_or(|existing| existing.updated_at < record.updated_at)
@@ -139,7 +122,7 @@ pub(crate) fn has_native_name(root: &Path, id: &str) -> Result<bool> {
     Ok(named)
 }
 
-pub(crate) fn read(root: &Path, id: &str) -> Result<Transcript> {
+pub(crate) fn read(root: &Path, id: &str, windows: Windows) -> Result<Transcript> {
     let path = locate(root, id)?.ok_or_else(not_found)?;
     let file = open_optional(&path)
         .map_err(io_error)?
@@ -149,6 +132,7 @@ pub(crate) fn read(root: &Path, id: &str) -> Result<Transcript> {
         rewound: rewound_rows(&path).map_err(io_error)?,
         ..HistoryTranscript::default()
     };
+    transcript.usage.context.windows = windows;
     transcript.read(file, None).map_err(io_error)?;
     let sidechains = path.with_extension("").join("subagents");
     let mut agents = Vec::new();
@@ -264,12 +248,22 @@ pub(crate) fn latest_user_rows(root: &Path, id: &str) -> Result<Vec<String>> {
     let mut message = None;
     let mut any = None;
     scan(file, |line| {
-        if !has_type(line, |kind| kind == b"user") {
+        let queued = is_queued_prompt(line);
+        if !queued && !has_type(line, |kind| kind == b"user") {
             return;
         }
         let Ok(row) = serde_json::from_slice::<Value>(line) else {
             return;
         };
+        if queued {
+            let kept = row["isSidechain"] != true
+                && !string(&row, "uuid").is_some_and(|id| rewound.contains(id));
+            if let Some((id, _)) = queued_message(&row).filter(|_| kept) {
+                message = Some(id.to_owned());
+                any = Some(id.to_owned());
+            }
+            return;
+        }
         let Some(id) = string(&row, "uuid").filter(|id| {
             row["type"] == "user" && row["isSidechain"] != true && !rewound.contains(*id)
         }) else {
@@ -297,7 +291,24 @@ pub(crate) fn was_rewound(root: &Path, id: &str, target: &str) -> Result<bool> {
     let Some(path) = locate(root, id)? else {
         return Ok(false);
     };
-    Ok(rewound_rows(&path).map_err(io_error)?.contains(target))
+    let rewound = rewound_rows(&path).map_err(io_error)?;
+    let mut removed = rewound.contains(target);
+    let Some(file) = open_optional(&path)
+        .map_err(io_error)?
+        .filter(|_| !removed && !rewound.is_empty())
+    else {
+        return Ok(removed);
+    };
+    // A message that joined a running turn is stored in a row with another ID.
+    scan(file, |line| {
+        if !removed && is_queued_prompt(line) {
+            let row = serde_json::from_slice::<Value>(line).unwrap_or_default();
+            removed = queued_message(&row).is_some_and(|(id, _)| id == target)
+                && string(&row, "uuid").is_some_and(|id| rewound.contains(id));
+        }
+    })
+    .map_err(io_error)?;
+    Ok(removed)
 }
 
 fn read_sidechain_meta(path: &Path) -> io::Result<Value> {
@@ -322,8 +333,6 @@ struct HistoryTranscript {
 
 impl HistoryTranscript {
     fn read(&mut self, file: File, parent: Option<&str>) -> io::Result<()> {
-        static TASK: std::sync::LazyLock<memmem::Finder<'static>> =
-            std::sync::LazyLock::new(|| memmem::Finder::new(b"<task-notification>"));
         let mut events = Vec::new();
         let turn_at_open = self.timeline.turn.clone();
         self.timeline.turn = parent
@@ -336,8 +345,7 @@ impl HistoryTranscript {
                 }
             });
         scan(file, |line| {
-            let queued = TASK.find(line).is_some() && has_type(line, |kind| kind == b"attachment");
-            if !queued
+            if !is_queued_prompt(line)
                 && !has_type(line, |kind| {
                     matches!(kind, b"assistant" | b"user" | b"system" | b"result")
                 })
@@ -419,13 +427,22 @@ impl HistoryTranscript {
                     self.timeline
                         .message(&row, row_parent.as_deref(), &mut events)
                 }
-                Some("system") => self
-                    .timeline
-                    .notice(&row, row_parent.as_deref(), &mut events),
-                Some("result") if main => self.usage.result(&row),
+                Some("system") => {
+                    if main
+                        && matches!(
+                            string(&row, "subtype"),
+                            Some("compact_boundary" | "microcompact_boundary")
+                        )
+                    {
+                        self.usage.context.compacted(&row);
+                    }
+                    self.timeline
+                        .notice(&row, row_parent.as_deref(), &mut events);
+                }
+                Some("result") if main => self.usage.context.result(&row),
                 Some("attachment") => {
                     self.timeline
-                        .queued_notification(&row, row_parent.as_deref(), &mut events);
+                        .queued_prompt(&row, row_parent.as_deref(), &mut events);
                 }
                 _ => {}
             }
@@ -488,45 +505,18 @@ impl HistoryTranscript {
 struct HistoryUsage {
     by_message: HashMap<String, TokenUsage>,
     without_id: TokenUsage,
-    last: Option<TokenUsage>,
-    model: Option<String>,
+    context: Context,
 }
 
 impl HistoryUsage {
     fn assistant(&mut self, row: &Value, main: bool) {
-        let message = &row["message"];
-        let model = string(message, "model");
-        if row["isSynthetic"] == true || model.is_some_and(|model| model.starts_with('<')) {
+        let Some(usage) = self.context.assistant(row, main) else {
             return;
-        }
-        let raw = &message["usage"];
-        let mut usage = token_usage(raw);
-        if usage == TokenUsage::default() {
-            return;
-        }
-        if main {
-            usage.context_used = add_tokens(usage.input, usage.output);
-            usage.context_window = [raw, message, row]
-                .into_iter()
-                .find_map(context_window)
-                .or_else(|| model.and_then(|model| default_context_window(model, usage.input)));
-            self.last = Some(usage.clone());
-            self.model = model.map(str::to_owned);
-        }
-        if let Some(id) = string(message, "id") {
+        };
+        if let Some(id) = string(&row["message"], "id") {
             self.by_message.insert(id.into(), usage);
         } else {
             self.without_id = accumulate_usage(&self.without_id, &usage);
-        }
-    }
-
-    fn result(&mut self, row: &Value) {
-        let window = context_window(row).or_else(|| {
-            let model = self.model.as_deref()?;
-            context_window(&row["modelUsage"][model])
-        });
-        if let (Some(last), Some(window)) = (&mut self.last, window) {
-            last.context_window = Some(window);
         }
     }
 
@@ -538,48 +528,40 @@ impl HistoryUsage {
                 accumulate_usage(&total, usage)
             });
         let total = (total != TokenUsage::default()).then(|| {
-            total.context_window = self.last.as_ref().and_then(|last| last.context_window);
+            total.context_window = self
+                .context
+                .last
+                .as_ref()
+                .and_then(|last| last.context_window);
             total
         });
         ThreadUsage {
-            last_turn: self.last,
+            last_turn: self.context.last,
             total,
             ..ThreadUsage::default()
         }
     }
 }
 
-fn context_window(value: &Value) -> Option<u64> {
-    value["contextWindow"]
-        .as_u64()
-        .or_else(|| value["context_window"].as_u64())
-        .filter(|window| *window > 0)
-}
-
-fn default_context_window(model: &str, input: Option<u64>) -> Option<u64> {
-    match model {
-        "claude-opus-4-6" | "claude-sonnet-4-6" => {
-            Some(if input.is_some_and(|input| input > 200_000) {
-                1_000_000
-            } else {
-                200_000
-            })
+/// Read the same catalog metadata for a single changed file as for a full listing.
+pub fn read_session_record(path: &Path, id: &str) -> Result<Option<SessionRecord>> {
+    let Some(file) = open_optional(path).map_err(io_error)? else {
+        return Ok(None);
+    };
+    let (mut record, has_cut) = session_record(file, id, &HashSet::new()).map_err(io_error)?;
+    if has_cut {
+        let rewound = rewound_rows(path).map_err(io_error)?;
+        if !rewound.is_empty() {
+            let Some(file) = open_optional(path).map_err(io_error)? else {
+                return Ok(None);
+            };
+            (record, _) = session_record(file, id, &rewound).map_err(io_error)?;
         }
-        "claude-opus-4-6[1m]"
-        | "claude-sonnet-4-6[1m]"
-        | "claude-opus-4-7"
-        | "claude-opus-4-8"
-        | "claude-opus-5"
-        | "claude-opus-5-5"
-        | "claude-sonnet-5"
-        | "claude-sonnet-5-5"
-        | "claude-haiku-5-5"
-        | "claude-fable-5-2" => Some(1_000_000),
-        "claude-opus-4-5-20251101" | "claude-sonnet-4-5-20250929" | "claude-haiku-4-5-20251001" => {
-            Some(200_000)
-        }
-        _ => None,
     }
+    Ok(
+        (record.cwd.is_some() || record.preview.is_some() || record.created_at.is_some())
+            .then_some(record),
+    )
 }
 
 fn session_record(
@@ -609,8 +591,9 @@ fn session_record(
         internal: false,
     };
     let mut title = None;
+    let mut generated = None;
     let mut summary = None;
-    let mut fallback_prompt = None;
+    let mut last_prompt = None;
     let mut last_activity = None;
     let mut has_cut = false;
     scan(file, |line| {
@@ -620,8 +603,12 @@ fn session_record(
         if !has_type(line, |kind| match kind {
             b"custom-title" | b"ai-title" | b"summary" | b"relocated" => true,
             b"last-prompt" => true,
-            b"user" => record.preview.is_none(),
-            b"assistant" => record.model.is_none(),
+            b"user" | b"assistant" => {
+                (kind == b"user" && record.preview.is_none())
+                    || (kind == b"assistant" && record.model.is_none())
+                    || (record.parent_native_id.is_none()
+                        && memmem::find(line, b"\"parentSessionId\"").is_some())
+            }
             _ => false,
         }) {
             return;
@@ -635,15 +622,15 @@ fn session_record(
         match string(&row, "type") {
             Some("custom-title") => title = nonempty(&row, "customTitle").or(title.take()),
             Some("ai-title") if rewound.is_empty() => {
-                summary = nonempty(&row, "aiTitle").or(summary.take())
+                generated = nonempty(&row, "aiTitle").or(generated.take())
             }
             Some("summary") if rewound.is_empty() => {
                 summary = nonempty(&row, "summary").or(summary.take())
             }
             Some("last-prompt") => {
                 has_cut |= row["rewound"] == true && row["cutUuid"].is_string();
-                if rewound.is_empty() && fallback_prompt.is_none() {
-                    fallback_prompt = nonempty(&row, "lastPrompt");
+                if rewound.is_empty() {
+                    last_prompt = nonempty(&row, "lastPrompt").or(last_prompt.take());
                 }
             }
             Some("relocated") => {
@@ -657,6 +644,9 @@ fn session_record(
                     .take()
                     .or_else(|| string(&row, "cwd").map(PathBuf::from));
                 record.created_at = record.created_at.or_else(|| timestamp(&row));
+                if record.parent_native_id.is_none() {
+                    record.parent_native_id = nonempty(&row, "parentSessionId");
+                }
                 if record.origin.is_none() {
                     record.origin = nonempty(&row, "entrypoint");
                 }
@@ -679,9 +669,13 @@ fn session_record(
         record.updated_at = last_activity;
     }
     record.source = source(record.origin.as_deref());
-    record.preview = record.preview.or(fallback_prompt);
+    if record.preview.is_none() {
+        record.preview.clone_from(&last_prompt);
+    }
     record.title = title
+        .or(generated)
         .or(summary)
+        .or(last_prompt)
         .or_else(|| {
             record.preview.as_ref().map(|preview| {
                 preview
@@ -733,6 +727,7 @@ fn nonempty(row: &Value, key: &str) -> Option<String> {
 
 fn source(label: Option<&str>) -> ThreadSource {
     match label {
+        Some("lunee") => ThreadSource::Lunee,
         Some("cli") => ThreadSource::Cli,
         Some("sdk-cli" | "sdk-ts" | "sdk-py" | "print") => ThreadSource::Exec,
         Some("claude-desktop" | "claude-desktop-3p" | "local-agent" | "cowork") => {
@@ -817,6 +812,12 @@ fn scan(file: File, mut row: impl FnMut(&[u8])) -> io::Result<()> {
     }
 }
 
+fn is_queued_prompt(line: &[u8]) -> bool {
+    static QUEUED: std::sync::LazyLock<memmem::Finder<'static>> =
+        std::sync::LazyLock::new(|| memmem::Finder::new(b"\"queued_command\""));
+    QUEUED.find(line).is_some() && has_type(line, |kind| kind == b"attachment")
+}
+
 fn has_type(mut line: &[u8], matches: impl Fn(&[u8]) -> bool) -> bool {
     let kind = |tail: &[u8]| {
         let Some(value) = trim_start(tail).strip_prefix(b":") else {
@@ -855,7 +856,9 @@ fn trim_start(bytes: &[u8]) -> &[u8] {
 mod tests {
     use super::*;
     use serde_json::json;
-    use lunee_proto::{ItemKind, NoticeLevel, StopReason, ToolCall, ToolContent, ToolStatus};
+    use lunee_proto::{
+        ItemKind, NoticeLevel, StopReason, ToolCall, ToolContent, ToolStatus, TurnRun,
+    };
 
     fn read_fixture(rows: &str) -> Transcript {
         let root = tempfile::tempdir().unwrap();
@@ -863,7 +866,7 @@ mod tests {
         let project = root.path().join("project");
         fs::create_dir(&project).unwrap();
         fs::write(project.join(format!("{id}.jsonl")), rows).unwrap();
-        read(root.path(), id).unwrap()
+        read(root.path(), id, Windows::default()).unwrap()
     }
 
     #[test]
@@ -945,9 +948,48 @@ mod tests {
                     stop_reason: StopReason::EndTurn,
                     usage: None,
                     duration_ms: None,
+                    run: TurnRun::default(),
                 }
             );
         }
+    }
+
+    #[test]
+    fn a_turn_tells_what_it_ran_with() {
+        let transcript = read_fixture(
+            r#"{"type":"user","uuid":"one","timestamp":"2026-11-23T00:00:00.000Z","message":{"content":"First"}}
+{"type":"assistant","uuid":"one-a","timestamp":"2026-11-23T00:00:03.000Z","effort":"high","thinkingDurationMs":1200,"message":{"id":"m1","model":"claude-opus-5-6","content":[{"type":"thinking","thinking":"Hm"}]}}
+{"type":"assistant","uuid":"side","isSidechain":true,"effort":"low","thinkingDurationMs":9000,"message":{"id":"m2","model":"claude-haiku-5-5","content":[{"type":"text","text":"Aside"}]}}
+{"type":"assistant","uuid":"one-b","timestamp":"2026-11-23T00:00:05.000Z","effort":"high","thinkingDurationMs":300,"message":{"id":"m3","model":"claude-opus-5-6","content":[{"type":"text","text":"Done"}]}}
+{"type":"user","uuid":"two","timestamp":"2026-11-23T00:01:00.000Z","message":{"content":"Second"}}
+{"type":"assistant","uuid":"two-a","timestamp":"2026-11-23T00:01:02.000Z","message":{"id":"m4","model":"claude-sonnet-5-6","content":[{"type":"text","text":"Started"}]}}
+{"type":"user","timestamp":"2026-11-23T01:00:00.000Z","message":{"content":"<task-notification><task-id>t</task-id><status>completed</status><summary>Done</summary></task-notification>"}}
+{"type":"assistant","uuid":"two-b","timestamp":"2026-11-23T01:00:04.000Z","message":{"id":"m5","model":"<synthetic>","content":[{"type":"text","text":"Finished"}]}}
+"#,
+        );
+        let ends: Vec<_> = transcript
+            .items
+            .into_iter()
+            .filter_map(|item| match item.kind {
+                ItemKind::TurnEnd {
+                    duration_ms, run, ..
+                } => Some((duration_ms, run)),
+                _ => None,
+            })
+            .collect();
+        let run = |model: &str, effort: Option<&str>, thinking_ms| TurnRun {
+            model: Some(model.into()),
+            effort: effort.map(Into::into),
+            thinking_ms,
+        };
+        assert_eq!(
+            ends,
+            [
+                (Some(5000), run("claude-opus-5-6", Some("high"), Some(1500))),
+                // The hour before a background task woke Claude again is not working time.
+                (None, run("claude-sonnet-5-6", None, None)),
+            ]
+        );
     }
 
     fn user(id: &str, parent: Option<&str>, text: &str) -> Value {
@@ -983,6 +1025,63 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn resume_title_uses_the_latest_value_at_the_highest_priority() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("project");
+        fs::create_dir(&project).unwrap();
+        let path = project.join("01a07c95-7d45-7983-a759-ad414c92947e.jsonl");
+        let mut rows = String::new();
+        for (row, expected) in [
+            (user("one", None, "Opening"), "Opening"),
+            (
+                json!({"type":"last-prompt","lastPrompt":"Earlier"}),
+                "Earlier",
+            ),
+            (
+                json!({"type":"last-prompt","lastPrompt":"Latest"}),
+                "Latest",
+            ),
+            (json!({"type":"summary","summary":"Summary"}), "Summary"),
+            (
+                json!({"type":"ai-title","aiTitle":"Generated"}),
+                "Generated",
+            ),
+            (json!({"type":"summary","summary":"Later"}), "Generated"),
+            (json!({"type":"ai-title","aiTitle":"Revised"}), "Revised"),
+            (json!({"type":"custom-title","customTitle":"Mine"}), "Mine"),
+            (json!({"type":"ai-title","aiTitle":"Late"}), "Mine"),
+            (json!({"type":"custom-title","customTitle":" "}), "Mine"),
+            (
+                json!({"type":"custom-title","customTitle":"Child","isSidechain":true}),
+                "Mine",
+            ),
+        ] {
+            rows.push_str(&format!("{row}\n"));
+            fs::write(&path, &rows).unwrap();
+            let catalog = list(root.path()).unwrap();
+            assert_eq!(catalog[0].title, expected);
+            assert_eq!(catalog[0].preview.as_deref(), Some("Opening"));
+        }
+    }
+
+    #[test]
+    fn title_metadata_preserves_late_parent_links_and_message_time() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("session.jsonl");
+        let rows = [
+            user("one", None, "Opening"),
+            answer("reply", "one", "Response"),
+            json!({"type":"user","parentSessionId":"parent","timestamp":"2026-01-01T00:00:00.000Z"}),
+            json!({"type":"ai-title","aiTitle":"Generated"}),
+        ];
+        fs::write(&path, rows.map(|row| row.to_string()).join("\n")).unwrap();
+        let record = read_session_record(&path, "session").unwrap().unwrap();
+        assert_eq!(record.parent_native_id.as_deref(), Some("parent"));
+        assert_eq!(record.updated_at, 1_767_225_600_000);
+        assert_eq!(record.title, "Generated");
     }
 
     #[test]
@@ -1078,6 +1177,77 @@ mod tests {
     }
 
     #[test]
+    fn a_message_that_joined_a_running_turn_stays_in_the_transcript() {
+        let id = "01a07c95-7d45-7983-a759-ad414c92947e";
+        let queued = |id: &str, prompt: Value, extra: Value| {
+            let mut attachment =
+                json!({"type":"queued_command","prompt":prompt,"commandMode":"prompt"});
+            attachment
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            json!({"parentUuid":"output","attachment":attachment,"type":"attachment","uuid":id})
+        };
+        let rows = [
+            user("first", None, "First"),
+            json!({"type":"assistant","uuid":"call","parentUuid":"first","message":{"content":[
+                {"type":"tool_use","id":"wait","name":"Bash","input":{"command":"sleep 5"}}]}}),
+            json!({"type":"user","uuid":"output","parentUuid":"call","message":{"content":[
+                {"type":"tool_result","tool_use_id":"wait","content":"Done"}]}}),
+            queued(
+                "peer",
+                json!("From a peer"),
+                json!({"origin":{"kind":"peer"}}),
+            ),
+            queued("meta", json!("Not typed"), json!({"isMeta":true})),
+            queued(
+                "row",
+                json!([{"type":"text","text":"Also this"}]),
+                json!({"source_uuid":"sent"}),
+            ),
+            answer("answer", "row", "Both done"),
+        ];
+        let transcript = read_rows(&rows);
+        assert_eq!(texts(&transcript), ["First", "Also this", "Both done"]);
+        let kinds: Vec<_> = transcript
+            .items
+            .iter()
+            .map(|item| (item.id.as_str(), item.turn_id.as_deref()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("first", Some("first")),
+                ("wait", Some("first")),
+                ("sent", Some("first")),
+                ("api-answer:0", Some("first")),
+                ("turn:answer", Some("answer")),
+            ]
+        );
+
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("project");
+        fs::create_dir(&project).unwrap();
+        let write = |rows: &[Value]| {
+            let rows: Vec<_> = rows.iter().map(Value::to_string).collect();
+            fs::write(project.join(format!("{id}.jsonl")), rows.join("\n")).unwrap();
+        };
+        write(&rows);
+        assert_eq!(latest_user_rows(root.path(), id).unwrap(), ["sent"]);
+        assert!(!was_rewound(root.path(), id, "sent").unwrap());
+        let mut rows = rows.to_vec();
+        rows.push(cut("row"));
+        write(&rows);
+        assert!(was_rewound(root.path(), id, "sent").unwrap());
+        assert!(!was_rewound(root.path(), id, "first").unwrap());
+        assert_eq!(
+            latest_user_rows(root.path(), id).unwrap(),
+            ["first", "output"]
+        );
+        assert_eq!(texts(&read_rows(&rows)), ["First"]);
+    }
+
+    #[test]
     fn a_cut_before_compaction_removes_the_compacted_part_too() {
         let transcript = read_rows(&[
             user("one", None, "First"),
@@ -1114,7 +1284,7 @@ mod tests {
             json!({"type":"assistant","uuid":"side","isSidechain":true,"message":{"content":[{"type":"text","text":"Side child"}]}}).to_string(),
         )
         .unwrap();
-        let transcript = read(root.path(), id).unwrap();
+        let transcript = read(root.path(), id, Windows::default()).unwrap();
         assert_eq!(texts(&transcript), ["First", "First answer"]);
         assert!(!transcript
             .items
@@ -1371,7 +1541,7 @@ mod tests {
         assert_eq!(record.updated_at, start + 2_500);
         assert_eq!(record.created_at, Some(start));
         assert_eq!(record.source, ThreadSource::Desktop);
-        let transcript = read(root.path(), id).unwrap();
+        let transcript = read(root.path(), id, Windows::default()).unwrap();
         assert!(!transcript
             .items
             .iter()
@@ -1379,6 +1549,113 @@ mod tests {
         assert!(transcript.items.iter().any(
             |item| matches!(&item.kind, ItemKind::AgentMessage { text, .. } if text == "Pear.")
         ));
+    }
+
+    #[test]
+    fn a_recorded_api_error_reads_as_one_failed_turn() {
+        let transcript = read_fixture(
+            r#"{"type":"user","uuid":"prompt","message":{"content":"Hi"}}
+{"type":"assistant","uuid":"synthetic","error":"authentication_failed","isApiErrorMessage":true,"message":{"id":"message","model":"<synthetic>","content":[{"type":"text","text":"Failed to authenticate"}]}}
+"#,
+        );
+        let kinds: Vec<_> = transcript.items.iter().map(|item| &item.kind).collect();
+        assert!(matches!(
+            kinds.as_slice(),
+            [
+                ItemKind::UserMessage { .. },
+                ItemKind::Notice { level: NoticeLevel::Error, text, .. },
+                ItemKind::TurnEnd { stop_reason: StopReason::Error, .. },
+            ] if text == "Failed to authenticate"
+        ));
+    }
+
+    #[tokio::test]
+    async fn restored_context_uses_model_settings_and_reported_windows() {
+        use lunee_agent_api::Agent;
+        let root = tempfile::tempdir().unwrap();
+        let projects = root.path().join("projects");
+        let project = projects.join("project");
+        fs::create_dir_all(&project).unwrap();
+        let id = "01a07c95-7d45-7983-a759-ad414c92947e";
+        let path = project.join(format!("{id}.jsonl"));
+        let row = r#"{"type":"assistant","message":{"model":"custom","usage":{"cache_read_input_tokens":40,"input_tokens":5,"output_tokens":3}}}"#;
+        fs::write(&path, row).unwrap();
+        let agent = crate::ClaudeAgent::from_spec(None, projects);
+        for (value, expected) in [("0", None), ("bad", None), ("1000000", Some(1_000_000))] {
+            fs::write(
+                root.path().join("settings.json"),
+                json!({"env":{"CLAUDE_CODE_MAX_CONTEXT_TOKENS":value}}).to_string(),
+            )
+            .unwrap();
+            let usage = agent.read(id, None).await.unwrap().usage;
+            assert_eq!(usage.last_turn.as_ref().unwrap().context_used, Some(48));
+            assert_eq!(usage.last_turn.unwrap().context_window, expected);
+            assert_eq!(usage.total.unwrap().context_window, expected);
+        }
+        let settings = json!({
+            "env":{"CLAUDE_CODE_MAX_CONTEXT_TOKENS":"1000000"},
+            "modelSettings":{"provider/custom":{"autoCompactWindow":500000},
+                             "provider/custom-small":{"autoCompactWindow":250000}}
+        });
+        fs::write(root.path().join("settings.json"), settings.to_string()).unwrap();
+        let row = r#"{"type":"assistant","message":{"model":"provider/custom-small","usage":{"input_tokens":45000}}}"#;
+        let result =
+            r#"{"type":"result","modelUsage":{"provider/custom-small":{"contextWindow":1000000}}}"#;
+        for (rows, expected) in [
+            (row.to_owned(), 250_000),
+            (
+                format!("{row}\n{}", result.replace("1000000", "180000")),
+                180_000,
+            ),
+            (format!("{row}\n{result}"), 250_000),
+            (format!("{row}\n{result}\n{row}"), 250_000),
+            (
+                format!("{row}\n{result}\n{}", row.replace("-small", "")),
+                500_000,
+            ),
+            (row.replace("provider/", "other/"), 1_000_000),
+            (
+                row.replace("provider/custom-small", "claude-sonnet-4-6"),
+                200_000,
+            ),
+        ] {
+            fs::write(&path, rows).unwrap();
+            let usage = agent.read(id, None).await.unwrap().usage;
+            let last = usage.last_turn.unwrap();
+            assert_eq!(last.context_used, Some(45_000));
+            assert_eq!(last.context_window, Some(expected));
+            assert_eq!(usage.total.unwrap().context_window, Some(expected));
+        }
+    }
+
+    #[test]
+    fn reopening_after_compaction_uses_post_tokens_without_changing_totals() {
+        let rows = r#"{"type":"assistant","message":{"model":"custom","usage":{"input_tokens":230000,"contextWindow":250000}}}
+{"type":"system","subtype":"compact_boundary","compactMetadata":{"postTokens":20000}}
+{"type":"system","subtype":"compact_boundary","isSidechain":true,"compactMetadata":{"postTokens":1}}
+{"type":"system","subtype":"microcompact_boundary","compact_metadata":{"pre_tokens":22222}}
+"#;
+        let usage = read_fixture(rows).usage;
+        let last = usage.last_turn.unwrap();
+        assert_eq!(last.context_used, Some(20_000));
+        assert_eq!(last.context_window, Some(250_000));
+        assert_eq!(usage.total.unwrap().input, Some(230_000));
+    }
+
+    #[test]
+    fn retains_reported_window_only_for_matching_model() {
+        let rows = r#"{"type":"assistant","message":{"model":"custom","usage":{"input_tokens":5}}}
+{"type":"result","modelUsage":{"custom":{"contextWindow":250000},"aux":{"contextWindow":500}}}
+{"type":"assistant","message":{"model":"custom","usage":{"input_tokens":9,"contextWindow":0}}}
+"#;
+        let usage = read_fixture(rows).usage;
+        assert_eq!(usage.last_turn.unwrap().context_used, Some(9));
+        assert_eq!(usage.total.unwrap().context_window, Some(250_000));
+        let other = read_fixture(&format!(
+            "{rows}{}\n",
+            r#"{"type":"assistant","message":{"model":"unknown","usage":{"input_tokens":20}}}"#
+        ));
+        assert_eq!(other.usage.last_turn.unwrap().context_window, None);
     }
 
     #[test]

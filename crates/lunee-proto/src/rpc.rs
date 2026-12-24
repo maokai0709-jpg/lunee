@@ -43,6 +43,8 @@ pub enum ErrorCode {
     /// Processes started by the thread are still running; retry with `force` to end them.
     BackgroundWork,
     DeliveryUnknown,
+    /// The user took the message back before it reached the agent.
+    Cancelled,
     Internal,
 }
 
@@ -393,6 +395,9 @@ pub struct ThreadOpenParams {
     pub thread_id: String,
     /// How many of the newest items to return. Default 200.
     pub limit: Option<u32>,
+    /// Leave out the bodies of finished tool calls (`ToolContent::Omitted`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collapsed: Option<bool>,
 }
 
 /// Opening a thread also subscribes the connection to its `thread.event`s after `seq`.
@@ -411,6 +416,9 @@ pub struct ThreadOpenResult {
     pub usage: ThreadUsage,
     #[serde(default)]
     pub queue: Vec<QueuedMessage>,
+    /// Oldest first.
+    #[serde(default)]
+    pub side_answers: Vec<SideAnswer>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -442,6 +450,9 @@ pub struct ThreadItemsParams {
     #[ts(optional, type = "number")]
     pub after: Option<u64>,
     pub limit: Option<u32>,
+    /// Leave out the bodies of finished tool calls (`ToolContent::Omitted`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collapsed: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -450,6 +461,21 @@ pub struct ThreadItemsParams {
 pub struct ThreadItemsResult {
     pub items: Vec<Item>,
     pub has_more: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ThreadItemParams {
+    pub thread_id: String,
+    pub item_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ThreadItemResult {
+    pub item: Item,
 }
 
 /// Find within one thread, including history the client has not loaded.
@@ -556,6 +582,22 @@ pub struct ThreadSendParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub recover_only: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ThreadCancelSendParams {
+    /// The `clientMessageId` of a `threads.start` or `threads.send` still waiting for its answer.
+    pub client_message_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ThreadCancelSendResult {
+    /// False when the message already went to the agent or no such request is waiting.
+    pub cancelled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -857,6 +899,8 @@ pub struct WorktreeInfo {
     pub is_main: bool,
     pub is_current: bool,
     pub detached: bool,
+    // False when the folder is gone while Git still has it registered.
+    pub exists: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1572,6 +1616,16 @@ pub enum NotificationMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
+pub enum NotificationSound {
+    #[default]
+    Glass,
+    Classic,
+    Marimba,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
 pub enum BadgeScope {
     #[default]
     Attention,
@@ -1592,6 +1646,7 @@ pub enum BadgeClearMode {
 #[ts(export)]
 pub struct NotificationSettings {
     pub mode: NotificationMode,
+    pub sound: NotificationSound,
     pub on_complete: bool,
     pub on_input: bool,
     pub on_error: bool,
@@ -1605,6 +1660,7 @@ impl Default for NotificationSettings {
     fn default() -> Self {
         Self {
             mode: NotificationMode::Notifications,
+            sound: NotificationSound::Glass,
             on_complete: true,
             on_input: true,
             on_error: true,
@@ -1835,6 +1891,20 @@ pub struct VoiceCleanupResult {
     pub fallback_reason: Option<String>,
 }
 
+// --- attachments -------------------------------------------------------------------------------
+
+/// An image kept for a draft of the device that added it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Attachment {
+    /// Sent as the `uri` of an image block, `lunee-attachment:<id>`.
+    pub id: String,
+    pub mime_type: String,
+    #[ts(type = "number")]
+    pub size_bytes: u64,
+}
+
 // --- storage -----------------------------------------------------------------------------------
 
 /// A folder Lunee writes to on the machine running the core.
@@ -1874,6 +1944,8 @@ pub enum StoragePartKind {
     Index,
     /// Recent wire logs and Lunee's own log, kept for a week within a size limit.
     Diagnostics,
+    /// Images attached to drafts that have not been sent.
+    Attachments,
     /// The desktop window's web storage and cache.
     Browser,
     /// Settings, pairings and the rest.

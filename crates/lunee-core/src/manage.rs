@@ -729,16 +729,19 @@ mod tests {
             .update_settings(serde_json::json!({"autoTitle": true}), |_, _| Ok(()))
             .unwrap();
         let (summary, _thread) = core
-            .start(lunee_proto::rpc::ThreadStartParams {
-                agent_id: "codex".into(),
-                cwd: String::new(),
-                content: vec![lunee_proto::ContentBlock::Text {
-                    text: "Inspect auth timeout".into(),
-                }],
-                options: BTreeMap::new(),
-                client_message_id: None,
-                recover_only: None,
-            })
+            .start(
+                lunee_proto::rpc::ThreadStartParams {
+                    agent_id: "codex".into(),
+                    cwd: String::new(),
+                    content: vec![lunee_proto::ContentBlock::Text {
+                        text: "Inspect auth timeout".into(),
+                    }],
+                    options: BTreeMap::new(),
+                    client_message_id: None,
+                    recover_only: None,
+                },
+                Default::default(),
+            )
             .await
             .unwrap();
         assert_eq!(summary.id, "codex:started");

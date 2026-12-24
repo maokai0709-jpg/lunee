@@ -9,6 +9,7 @@ import {
   FolderOpenIcon,
   GitForkIcon,
   LockIcon,
+  MessageCircleQuestionMarkIcon,
   MoreHorizontalIcon,
   PanelRightIcon,
   PencilIcon,
@@ -16,15 +17,13 @@ import {
   PinOffIcon,
   ScrollTextIcon,
   SquareArrowOutUpRightIcon,
-  SquarePenIcon,
   SquareTerminalIcon,
-  UnplugIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ContentBlock, ThreadSummary } from "~/api/types";
+import type { ThreadSummary } from "~/api/types";
 import { useT } from "~/i18n";
-import { basename, tildePath } from "~/lib/format";
-import { copyThreadAsMarkdown, exportThreadAsMarkdown } from "~/lib/exportThread";
+import { tildePath } from "~/lib/format";
+import { exportThreadAsMarkdown } from "~/lib/exportThread";
 import { formatShortcut, useBinding } from "~/lib/keyboard";
 import { cn, copyText } from "~/lib/utils";
 import { type OpenThread, actions, canAskSide, useIsLocalDesktop, useStore } from "~/state/store";
@@ -34,8 +33,8 @@ import { AgentIcon } from "../AgentIcon";
 import { DeleteThreadDialog } from "../DeleteThreadDialog";
 import { RightDrawer } from "../RightDrawer";
 import { MobileSidebarButton } from "../Shell";
-import { isQuickChatFolder, isScratchOrTempPath } from "../sidebar/Sidebar";
-import { ThreadDeleteMenuItem, ThreadResumeMenuItem, toggleThreadArchive } from "../ThreadMenuActions";
+import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
+import { ThreadConnectionMenuItem, ThreadCopyMarkdownMenuItem, ThreadDeleteMenuItem, ThreadResumeMenuItem, ThreadUnreadMenuItem, toggleThreadArchive } from "../ThreadMenuActions";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, Tip } from "../ui/overlay";
 import { Badge, Spinner } from "../ui/primitives";
@@ -293,6 +292,28 @@ function SubSessionsPill({ summary }: { summary: ThreadSummary }) {
   );
 }
 
+function SidePill({ threadId }: { threadId: string }) {
+  const t = useT();
+  const count = useStore((s) => (s.open[threadId]?.sideAnswers.length ?? 0) + (s.sideQuestions[threadId]?.length ?? 0));
+  const pending = useStore((s) => !!s.sideQuestions[threadId]?.some((entry) => entry.error === null));
+  const active = useStore((s) => s.rightDrawer?.kind === "side");
+  if (count === 0) return null;
+  return (
+    <Tip label={t("side.pill", { n: count })}>
+      <Button
+        size="xs"
+        variant="ghost-muted"
+        aria-pressed={active}
+        aria-label={t("side.pill", { n: count })}
+        className={cn("tabular-nums", active && "bg-accent text-foreground")}
+        onClick={() => (active ? actions.closeDrawer() : actions.openSideDrawer())}
+      >
+        {pending ? <Spinner className="size-3 text-info-foreground" /> : <MessageCircleQuestionMarkIcon />}
+        {count}
+      </Button>
+    </Tip>
+  );
+}
 function OpenMenu({ cwd }: { cwd: string }) {
   const t = useT();
   return (
@@ -329,10 +350,6 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
   const app = useStore((s) => s.app);
   const projects = useStore((s) => s.projects);
   const parent = useStore((s) => (summary.parent ? s.threads[summary.parent.threadId] : undefined));
-  const projectName = useStore((s) => {
-    const cwd = summary.cwd?.replace(/[\\/]+$/, "").toLowerCase();
-    return cwd ? s.projects.find((project) => project.path.replace(/[\\/]+$/, "").toLowerCase() === cwd)?.name : undefined;
-  });
   const local = useIsLocalDesktop();
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -342,7 +359,6 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
   const quickChat = isQuickChatFolder(cwd, projects, app);
   const idle = summary.status === "idle" || summary.status === "error";
   const source = summary.source !== "lunee" ? t("thread.from", { source: sourceLabel(summary, agent?.name, t) }) : null;
-  const projectLabel = cwd ? (quickChat ? t("sidebar.quickChats") : (projectName ?? basename(cwd))) : null;
 
   useEffect(() => {
     if (cwd && !quickChat && idle) {
@@ -372,6 +388,7 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
           </Tip>
         ) : null}
         {summary.archived ? <Badge variant="secondary">{t("sidebar.archived")}</Badge> : null}
+        <SidePill threadId={threadId} />
         <SubSessionsPill summary={summary} />
         <Tip label="右侧面板（文件 / Git / 终端）">
           <Button
@@ -401,16 +418,11 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
               {summary.pinned ? <PinOffIcon /> : <PinIcon />}
               {summary.pinned ? t("thread.unpin") : t("thread.pin")}
             </MenuItem>
+            <ThreadUnreadMenuItem thread={summary} />
             <MenuItem onClick={() => toggleThreadArchive(summary, t)}>
               {summary.archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
               {summary.archived ? t("thread.unarchive") : t("thread.archive")}
             </MenuItem>
-            {cwd && !quickChat ? (
-              <MenuItem onClick={() => actions.navigate({ view: "new", projectPath: cwd, agentId: null })}>
-                <SquarePenIcon />
-                <span className="min-w-0 truncate">{t("sidebar.newThreadIn", { name: projectLabel ?? basename(cwd) })}</span>
-              </MenuItem>
-            ) : null}
             <ThreadResumeMenuItem thread={summary} cwd={cwd} />
             {agent?.capabilities.fork.whole && summary.resumable ? (
               <MenuItem disabled={!idle} onClick={() => void actions.forkThread(threadId)}>
@@ -432,16 +444,7 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
             <MenuSeparator />
             {thread && thread.items.length > 0 ? (
               <>
-                <MenuItem
-                  onClick={() => {
-                    void copyThreadAsMarkdown(summary, agent?.name ?? summary.agentId)
-                      .then((ok) => ok && toast.success(t("common.copied")))
-                      .catch((error) => toast.error(errorMessage(error)));
-                  }}
-                >
-                  <CopyIcon />
-                  {t("thread.copyMarkdown")}
-                </MenuItem>
+                <ThreadCopyMarkdownMenuItem thread={summary} />
                 <MenuItem
                   onClick={() => {
                     void exportThreadAsMarkdown(summary, agent?.name ?? summary.agentId).catch((error) => toast.error(errorMessage(error)));
@@ -463,13 +466,7 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
                 {t("open.copyPath")}
               </MenuItem>
             ) : null}
-            <MenuItem
-              disabled={!summary.live}
-              onClick={() => void actions.detach(threadId).then((done) => done && toast.info(t("thread.detached")))}
-            >
-              <UnplugIcon />
-              {t("thread.detach")}
-            </MenuItem>
+            <ThreadConnectionMenuItem thread={summary} />
             <ThreadDeleteMenuItem thread={summary} onDelete={() => setDeleting(true)} />
             {cwd || source ? (
               <>
@@ -558,7 +555,7 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
           : thread.commands,
     [pendingSwitch, targetCached, sideQuestion, thread.commands, t],
   );
-  const needsSignIn = activeAgent && (signIn || activeAgent.auth.state === "required") && activeAgent.auth.methods.length > 0;
+  const needsSignIn = activeAgent && (signIn || activeAgent.auth.state === "required");
   const realProjectCwd =
     summary.cwd && !isScratchOrTempPath(summary.cwd) && !isQuickChatFolder(summary.cwd, projects, app) ? summary.cwd : null;
 
@@ -646,6 +643,10 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
           rememberAgentOption(summary.agentId, realProjectCwd, option, value, undefined, activeModel, bypassMemoryScope);
         });
       }}
+      onSideQuestion={sideQuestion ? (question) => {
+        actions.openSideDrawer();
+        if (question) actions.askSide(summary.id, question);
+      } : undefined}
       onSubmit={async (content) => {
         if (pendingSwitch) {
           const targetOptions: Record<string, string> = { ...pendingSwitch.overrides };
@@ -660,13 +661,6 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
             throw error;
           });
           setPendingSwitch(null);
-          return;
-        }
-        const question = sideQuestion ? sideQuestionOf(content) : null;
-        if (question !== null) {
-          if (content.some((block) => block.type === "image")) throw new Error(t("side.textOnly"));
-          actions.openSideDrawer();
-          if (question) actions.askSide(summary.id, question);
           return;
         }
         await actions.send(summary.id, content).catch((error: unknown) => {
@@ -686,12 +680,6 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
     />
     </>
   );
-}
-
-/** The question behind `/btw`, or null for any other message. */
-function sideQuestionOf(content: ContentBlock[]) {
-  const text = content.find((block) => block.type === "text")?.text ?? "";
-  return /^\/btw(?=\s|$)\s*([\s\S]*)$/.exec(text.trim())?.[1] ?? null;
 }
 
 function needsAuth(error: unknown) {

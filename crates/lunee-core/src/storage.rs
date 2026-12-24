@@ -252,6 +252,37 @@ impl Index {
         Ok(data.and_then(|data| serde_json::from_str(&data).ok()))
     }
 
+    /// A recent thread's remembered options for `agent_id` that include at least one model, used
+    /// as a baseline when `state.json` has no fuller entry yet.
+    pub fn agent_model_options(
+        &self,
+        agent_id: &str,
+    ) -> Result<Option<Vec<lunee_proto::ConfigOption>>> {
+        let prefix = format!("{agent_id}:");
+        let end = format!("{agent_id};");
+        let conn = self.reader();
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT o.options FROM thread_options o
+                 LEFT JOIN threads t ON t.id = o.thread
+                 WHERE o.thread >= ?1 AND o.thread < ?2
+                 ORDER BY COALESCE(t.updated, 0) DESC",
+            )
+            .map_err(internal)?;
+        let rows = stmt
+            .query_map(params![prefix, end], |row| row.get::<_, String>(0))
+            .map_err(internal)?;
+        for row in rows {
+            let data = row.map_err(internal)?;
+            if let Ok(options) = serde_json::from_str::<Vec<lunee_proto::ConfigOption>>(&data) {
+                if crate::sessions::models(&options).next().is_some() {
+                    return Ok(Some(options));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     /// Records the options a thread's session reported. An empty list is kept: the agent said it
     /// has no options, which must not fall back to an older cached set.
     pub fn set_thread_options(
@@ -278,7 +309,7 @@ impl Index {
             .prepare_cached(&format!(
                 "WITH project_threads AS (
                 SELECT t.cwd, t.updated, l.child IS NULL AND t.internal=0
-                    AND NOT ({EFFECTIVE_ARCHIVED}) AS root
+                    AND NOT ({EFFECTIVE_ARCHIVED}) AND NOT {CATALOG_STUB} AS root
                 FROM threads t LEFT JOIN links l ON l.child=t.id
                 LEFT JOIN json_each(?1) o ON o.key=t.id
                 WHERE t.cwd IS NOT NULL AND {VISIBLE_HISTORY}
@@ -329,19 +360,23 @@ impl Index {
         )
     }
 
-    pub fn active_roots(&self) -> Result<Vec<ThreadSummary>> {
+    /// Root threads at work, waiting for the user or failed unseen, and those among `asking`.
+    pub fn active_roots(&self, asking: &[String]) -> Result<Vec<ThreadSummary>> {
         let conn = self.reader();
         let mut stmt = conn
             .prepare_cached(&format!(
-                "SELECT json_set(a.summary,'$.archived',json(iif(t.archived,'true','false'))), l.data, (SELECT count(*) FROM links WHERE parent=t.id), t.internal
-                 FROM attached a CROSS JOIN threads t ON t.id=a.id LEFT JOIN links l ON l.child=t.id
+                "WITH active(id) AS (
+                     SELECT id FROM attached
+                     WHERE summary->>'status' IN ('running','awaiting_input')
+                        OR (summary->>'status'='error' AND summary->>'unseenFailureId' IS NOT NULL)
+                     UNION SELECT value FROM json_each(?1))
+                 SELECT {SUMMARY}
+                 FROM active CROSS JOIN threads t ON t.id=active.id LEFT JOIN links l ON l.child=t.id
                  WHERE l.parent IS NULL AND {VISIBLE_HISTORY}
-                   AND (a.summary->>'status' IN ('running','awaiting_input')
-                        OR (a.summary->>'status'='error' AND a.summary->>'unseenFailureId' IS NOT NULL))
                  ORDER BY t.updated DESC,t.id"
             ))
             .map_err(internal)?;
-        collect(&mut stmt, [], row_summary)
+        collect(&mut stmt, [json(&asking)?], row_summary)
     }
 
     pub fn set_archived(&self, id: &str, archived: bool) -> Result<()> {
@@ -481,7 +516,7 @@ impl Index {
         let mut affected = HashSet::from([thread.id.clone()]);
         let mut published = affected.clone();
         let chosen = match (&old, native, projection) {
-            (Some(old), Some(_), _) if old.live => old,
+            (Some(old), Some(_), _) if old.live && !thread.live => old,
             (Some(old), None, Some(_)) => old,
             _ => thread,
         };
@@ -521,7 +556,7 @@ impl Index {
             && (classified(chosen)
                 || (chosen.live && (classified(thread) || old.as_ref().is_some_and(classified))));
         save(&tx, chosen, internal_flag)?;
-        if native.is_none() && projection.is_none() {
+        if projection.is_none() && (native.is_none() || thread.live) {
             if thread.live {
                 tx.execute(
                     "INSERT OR REPLACE INTO attached VALUES (?1,?2)",
@@ -574,20 +609,22 @@ impl Index {
         }
         set_title(&tx, &thread.id, title)?;
         let own_link = parent(&tx, &thread.id).map_err(internal)?;
+        let mut relinked = HashSet::new();
         for id in affected {
-            relink(&tx, &id, &mut published, self.1).map_err(internal)?;
+            relink(&tx, &id, &mut relinked, self.1).map_err(internal)?;
         }
         // A child rejected because linking it would close a cycle through this thread may be
         // acceptable once this thread's own parent changes.
         if !calls_changed && parent(&tx, &thread.id).map_err(internal)? != own_link {
             for id in dependents(&tx, &thread.id)? {
-                relink(&tx, &id, &mut published, self.1).map_err(internal)?;
+                relink(&tx, &id, &mut relinked, self.1).map_err(internal)?;
             }
         }
+        published.extend(relinked.iter().cloned());
         let mut upserted = Vec::new();
         for id in published {
             let current = get(&tx, &id)?;
-            if id == thread.id && current == old {
+            if id == thread.id && !relinked.contains(&id) && current == old {
                 continue;
             }
             upserted.extend(current);
@@ -837,6 +874,12 @@ fn migrate_internal(conn: &mut Connection) -> rusqlite::Result<()> {
     if version < 5 {
         tx.execute_batch("UPDATE threads SET indexed=NULL; PRAGMA user_version=5;")?;
     }
+    if version < 6 {
+        // Older scans marked Claude files current even when a live thread kept its opening title.
+        tx.execute_batch(
+            "UPDATE threads SET mark=NULL WHERE agent='claude'; PRAGMA user_version=6;",
+        )?;
+    }
     // An older version may have rewritten a thread's documents without touching message_items,
     // or removed threads without their remembered options.
     tx.execute_batch(
@@ -869,6 +912,7 @@ fn save(conn: &Connection, thread: &ThreadSummary, internal_flag: bool) -> Resul
     summary.live = false;
     summary.status = ThreadStatus::Idle;
     summary.unseen_failure_id = None;
+    summary.open_question = false;
     summary.parent = None;
     summary.child_count = 0;
     conn.execute(
@@ -1350,7 +1394,7 @@ mod tests {
         drop(index);
         assert!(!root.path().join("index.db-wal").exists());
         let reopened = Index::open(root.path()).unwrap();
-        assert!(reopened.active_roots().unwrap().is_empty());
+        assert!(reopened.active_roots(&[]).unwrap().is_empty());
         assert_eq!(
             reopened
                 .reader()
@@ -1461,7 +1505,7 @@ mod tests {
                     native_id: id.into(),
                     title: format!("History {id}"),
                     preview: None,
-                    cwd: None,
+                    cwd: Some("/app".into()),
                     created_at: None,
                     updated_at: 100,
                     source,
@@ -1508,6 +1552,10 @@ mod tests {
             .map(|t| t.native_id)
             .collect();
         assert_eq!(default_ids, vec!["coding-cloud", "local-quick"]);
+        let projects = index.projects("{}").unwrap();
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0].thread_count, 3);
+        assert_eq!(projects[0].root_thread_count as usize, default_ids.len());
 
         let cloud_sources = [ThreadSource::Cloud];
         let cloud_ids: Vec<_> = index
@@ -1575,6 +1623,7 @@ mod tests {
                 origin: None,
                 status: ThreadStatus::Error,
                 unseen_failure_id: None,
+                open_question: false,
                 live: false,
                 resumable: true,
                 parent: None,
@@ -1692,11 +1741,37 @@ mod tests {
                 .unwrap()
                 .pragma_query_value(None, "user_version", |row| row.get(0))
                 .unwrap();
-            assert_eq!(version, 5);
+            assert_eq!(version, 6);
         }
         assert!(parent(&snapshot, "claude:desktop").unwrap().is_some());
         snapshot.commit().unwrap();
         assert!(parent(&reader, "claude:desktop").unwrap().is_none());
+    }
+
+    #[test]
+    fn refreshes_cached_claude_titles_once_without_reindexing_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = Index::open(dir.path()).unwrap();
+        index.execute_for_test(
+            "PRAGMA user_version=5;
+             INSERT INTO threads(id,agent,source,updated,archived,summary,mark,indexed) VALUES
+             ('claude:a','claude','lunee',1,0,'{}','old|lunee','old'),
+             ('codex:b','codex','cli',1,0,'{}','same','same');",
+        );
+        drop(index);
+        let index = Index::open(dir.path()).unwrap();
+        assert_eq!(
+            index.marks("claude").unwrap(),
+            [("claude:a".into(), None, Some("old".into()))]
+        );
+        assert_eq!(index.marks("codex").unwrap()[0].1.as_deref(), Some("same"));
+        index.execute_for_test("UPDATE threads SET mark='fresh' WHERE agent='claude'");
+        drop(index);
+        let index = Index::open(dir.path()).unwrap();
+        assert_eq!(
+            index.marks("claude").unwrap()[0].1.as_deref(),
+            Some("fresh")
+        );
     }
 
     #[test]
@@ -2168,5 +2243,123 @@ mod tests {
             "a whole transcript replaces everything"
         );
         assert_eq!(found(&index, "narwhal"), 0);
+    }
+
+    #[test]
+    fn indexing_parent_publishes_parent_when_child_link_gains_call_id() {
+        use serde_json::json;
+        use lunee_proto::{ContentBlock, ItemKind, LinkConfidence, ToolCall, ToolKind, ToolStatus};
+
+        let index = Index::temporary();
+        let mut parent = crate::service::summary(
+            "antigravity",
+            lunee_agent_api::SessionRecord {
+                native_id: "parent".into(),
+                title: "Parent".into(),
+                preview: None,
+                cwd: Some(Path::new("D:\\work").to_path_buf()),
+                created_at: Some(1_000),
+                updated_at: 2_000,
+                source: ThreadSource::Lunee,
+                origin: Some("antigravity-cli acp".into()),
+                model: None,
+                resumable: true,
+                parent_native_id: None,
+                internal: false,
+            },
+        );
+        parent.live = true;
+        index.attached(&parent, &parent.title).unwrap();
+
+        let child = crate::service::summary(
+            "antigravity",
+            lunee_agent_api::SessionRecord {
+                native_id: "child".into(),
+                title: "Reviewer".into(),
+                preview: None,
+                cwd: Some(Path::new("D:\\work").to_path_buf()),
+                created_at: Some(2_100),
+                updated_at: 2_500,
+                source: ThreadSource::Cli,
+                origin: Some("antigravity-cli".into()),
+                model: None,
+                resumable: true,
+                parent_native_id: Some("parent".into()),
+                internal: true,
+            },
+        );
+        index
+            .mark(&child, Some(&parent.id), "child-mark", &child.title)
+            .unwrap();
+        let child_prompt = "Review the PDF carefully";
+        let child_projection = Projection::from_items(
+            &child,
+            [(
+                "step-0",
+                &ItemKind::UserMessage {
+                    content: vec![ContentBlock::Text {
+                        text: child_prompt.into(),
+                    }],
+                },
+                Some(2_100),
+                Some("turn-0"),
+            )]
+            .into_iter(),
+            None,
+        );
+        index
+            .index(&child, Some("child-mark"), &child_projection, &child.title)
+            .unwrap();
+        assert_eq!(
+            index.children(&parent.id).unwrap(),
+            vec![(
+                child.id.clone(),
+                ThreadParent {
+                    thread_id: parent.id.clone(),
+                    call_id: None,
+                    confidence: LinkConfidence::Exact,
+                }
+            )]
+        );
+
+        let tool_kind = ItemKind::ToolCall(ToolCall {
+            call_id: "call_invoke".into(),
+            kind: ToolKind::Agent,
+            name: Some("invoke_subagent".into()),
+            title: "Run invoke_subagent".into(),
+            status: ToolStatus::Completed,
+            input: Some(json!({
+                "Role": "Reviewer",
+                "Prompt": child_prompt,
+                "TypeName": "self"
+            })),
+            output: None,
+            content: Vec::new(),
+            locations: Vec::new(),
+            child_thread_ids: Vec::new(),
+        });
+        let parent_projection = Projection::from_items(
+            &parent,
+            [("tool:call_invoke", &tool_kind, None, Some("turn-1"))].into_iter(),
+            None,
+        );
+        let changes = index
+            .index(&parent, None, &parent_projection, &parent.title)
+            .unwrap();
+        assert_eq!(
+            index.children(&parent.id).unwrap(),
+            vec![(
+                child.id.clone(),
+                ThreadParent {
+                    thread_id: parent.id.clone(),
+                    call_id: Some("call_invoke".into()),
+                    confidence: LinkConfidence::Exact,
+                }
+            )]
+        );
+        assert!(
+            changes.upserted.iter().any(|s| s.id == parent.id),
+            "parent must be published so open timelines refresh child_thread_ids"
+        );
     }
 }

@@ -7,17 +7,22 @@ use std::{
 };
 
 use serde_json::{json, Value};
-use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
-use lunee_agent_api::{process::SpawnSpec, Agent, SessionEvent, StartRequest};
+use tokio::sync::mpsc::{self, unbounded_channel, UnboundedReceiver};
+use lunee_agent_api::{process::SpawnSpec, Agent, SendGate, SessionEvent, StartRequest};
 use lunee_agent_claude::ClaudeAgent;
 use lunee_proto::{
     rpc::ErrorCode, ContentBlock, ItemKind, NoticeLevel, RawDirection, RequestResolution,
-    StopReason, ThreadSource, ThreadStatus, ToolContent, ToolKind, ToolStatus,
+    SideAnswer, StopReason, ThreadSource, ThreadStatus, ToolContent, ToolKind, ToolStatus,
 };
 
 const PROMPT: &str = "  Original prompt: \"你好\"\r\n\n  ";
 const ID: &str = "00c02626-cafe-4abc-baba-000010000019";
 const ASSISTANT_ID: &str = "811be3aa-d4ae-4457-b2f1-304fb4114dbd";
+const PROBE_ARGS: &[&str] = &[
+    "--no-session-persistence",
+    "--settings",
+    r#"{"disableAllHooks":true}"#,
+];
 const PREFIX: &[&str] = &[
     "-p",
     "--input-format",
@@ -65,7 +70,20 @@ async fn test() {
         .await
         .unwrap();
     assert_eq!(starter.options[0].choices[0].value, "haiku");
-    assert_eq!(starter.commands[0].name, "help");
+    let offered: Vec<_> = starter
+        .commands
+        .iter()
+        .map(|command| (command.name.as_str(), command.leaves_thread.is_some()))
+        .collect();
+    assert_eq!(
+        offered,
+        [
+            ("help", false),
+            ("clear", true),
+            ("reset", true),
+            ("new", true)
+        ]
+    );
     let selected = BTreeMap::from([("model".into(), "haiku".into())]);
     let options = agent
         .options(Some(temp.path()), &selected)
@@ -108,6 +126,28 @@ async fn test() {
     assert!(unauthed_info.installed);
     assert_eq!(unauthed_info.error, None);
 
+    let mut slow = SpawnSpec::new(env::current_exe().unwrap());
+    slow.env
+        .insert("FAKE_CLAUDE_MODE".into(), "slow_hook".into());
+    let slow = ClaudeAgent::from_spec(Some(slow), temp.path());
+    slow.options(Some(temp.path()), &BTreeMap::new())
+        .await
+        .expect("reading options must not wait for the user's hooks");
+    let gate = SendGate::default();
+    let (sink, _events) = mpsc::unbounded_channel();
+    let request = StartRequest {
+        cwd: temp.path().into(),
+        content: vec![ContentBlock::Text { text: "Hi".into() }],
+        options: BTreeMap::new(),
+        gate: gate.clone(),
+    };
+    let (started, cancelled) = tokio::join!(slow.start(request, sink), async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        gate.cancel()
+    });
+    assert!(cancelled);
+    assert_eq!(started.err().unwrap().code, ErrorCode::Cancelled);
+
     let mut crashing = SpawnSpec::new(env::current_exe().unwrap());
     crashing
         .env
@@ -137,6 +177,7 @@ async fn test() {
                     },
                 ],
                 options: BTreeMap::new(),
+                gate: Default::default(),
             },
             sink,
         )
@@ -228,7 +269,7 @@ async fn test() {
         };
         if step == "always" {
             assert_eq!(
-                session.side_question("What now?").await.unwrap(),
+                session.side_question("What now?", &[]).await.unwrap(),
                 "Side answer"
             );
             let checkpoint = prompt_id.as_deref().unwrap();
@@ -266,7 +307,11 @@ async fn test() {
                     stop_reason: StopReason::EndTurn,
                     duration_ms: Some(123),
                     usage: Some(usage),
+                    run,
                 } => {
+                    assert_eq!(run.model.as_deref(), Some("claude-opus-5-6"));
+                    assert_eq!(run.effort.as_deref(), Some("high"));
+                    assert_eq!(run.thinking_ms, Some(80));
                     assert_eq!(usage.input, Some(7));
                     assert_eq!(item.turn_id.as_deref(), Some(ASSISTANT_ID));
                     assert_eq!(item.id, format!("turn:{ASSISTANT_ID}"));
@@ -342,12 +387,25 @@ async fn test() {
     assert!(!unavailable.can_rewind && unavailable.dry_run);
     assert_eq!(unavailable.error.as_deref(), Some("No checkpoint"));
     assert!(unavailable.files_changed.is_empty());
+    let earlier = SideAnswer {
+        id: "side".into(),
+        ts: 0,
+        question: "What now?".into(),
+        answer: "Side answer".into(),
+    };
     assert_eq!(
-        session.side_question("And then?").await.unwrap(),
+        session
+            .side_question("And then?", &[earlier])
+            .await
+            .unwrap(),
         "Side answer"
     );
     assert_eq!(
-        session.side_question("no answer").await.unwrap_err().code,
+        session
+            .side_question("no answer", &[])
+            .await
+            .unwrap_err()
+            .code,
         ErrorCode::Internal
     );
     assert!(session
@@ -396,7 +454,8 @@ async fn test() {
         spawn["env"],
         json!({
             "ANTHROPIC_BASE_URL": "<redacted>",
-            "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING": "<redacted>"
+            "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING": "<redacted>",
+            "CLAUDE_CODE_ENTRYPOINT": "<redacted>"
         })
     );
     let sent: Vec<Value> = log
@@ -405,8 +464,9 @@ async fn test() {
         .map(|entry| serde_json::from_str(&entry.text).unwrap())
         .collect();
     assert_eq!(sent[0]["request"], json!({"subtype":"initialize"}));
+    assert_eq!(sent[1]["request"], json!({"subtype":"get_settings"}));
     assert_eq!(
-        sent[1]["message"],
+        sent[2]["message"],
         json!({"role":"user","content":[{"type":"text","text":PROMPT}]})
     );
     assert!(!agent.has_native_name(session.native_id()).await.unwrap());
@@ -423,6 +483,13 @@ async fn test() {
         .await
         .unwrap();
     assert!(agent.has_native_name(session.native_id()).await.unwrap());
+    let recorded = session.wire_log().snapshot().len();
+    for command in ["/clear", "/new release notes"] {
+        let refused = session.send(vec![text(command)]).await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::BadRequest);
+        assert!(refused.message.contains("Start a new thread"));
+    }
+    assert_eq!(session.wire_log().snapshot().len(), recorded);
     session.detach().await;
     assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
 
@@ -435,7 +502,7 @@ async fn test() {
         json!({"type":"user","uuid":"history-user","sessionId":ID,"cwd":original,"entrypoint":"sdk-cli","timestamp":"2026-11-23T00:00:00.100Z","message":{"content":"Initial title"}}),
         json!({"type":"summary","summary":"Generated summary"}),
         json!({"type":"custom-title","customTitle":"Own Title"}),
-        json!({"type":"assistant","uuid":ASSISTANT_ID,"message":{"id":"history-api","model":"haiku","content":[{"type":"tool_use","id":"call","name":"Agent","input":{}}]}}),
+        json!({"type":"assistant","uuid":ASSISTANT_ID,"message":{"id":"history-api","model":"haiku","usage":{"input_tokens":75000},"content":[{"type":"tool_use","id":"call","name":"Agent","input":{}}]}}),
         json!({"type":"user","uuid":"history-result","message":{"content":[{"type":"tool_result","tool_use_id":"call","content":"done"}]},"toolUseResult":{"agentId":"child"}}),
         json!({"type":"assistant","uuid":"history-inline","isSidechain":true,"agentId":"child","message":{"content":[{"type":"text","text":"inline"}]}}),
         json!({"type":"system","subtype":"compact_boundary","uuid":"compact"}),
@@ -545,11 +612,589 @@ async fn test() {
         assert_eq!(spawn["cwd"], json!(original));
         forked.detach().await;
     }
+    context_usage(temp.path()).await;
+    incoming_turn(temp.path()).await;
+    background_subagent_approval(temp.path()).await;
     rollback(&agent, temp.path(), &project).await;
+    lunee_entrypoint_history_and_native_fast_mode().await;
+    bypass_wide_removal_timeout_and_streak(temp.path()).await;
     agent.shutdown().await;
     println!(
-        "fake Claude passed: no injection, streaming, permissions, interrupt, history, resume, fork, rewind, side questions"
+        "fake Claude passed: no injection, streaming, permissions, interrupt, history, resume, fork, rewind, side questions, env & fastMode"
     );
+}
+
+async fn bypass_wide_removal_timeout_and_streak(root: &Path) {
+    let mut spec = SpawnSpec::new(env::current_exe().unwrap());
+    spec.env
+        .insert("FAKE_CLAUDE_MODE".into(), "wide_removal".into());
+    let agent = ClaudeAgent::from_spec(Some(spec), root)
+        .with_dangerous_rm_timeout(Duration::from_millis(120));
+    let (sink, mut events) = unbounded_channel();
+    let session = agent
+        .start(
+            StartRequest {
+                cwd: root.into(),
+                content: vec![text("clean up")],
+                options: BTreeMap::from([("mode".into(), "bypassPermissions".into())]),
+                gate: Default::default(),
+            },
+            sink,
+        )
+        .await
+        .unwrap();
+
+    // First three wide_removal prompts show a countdown and auto-deny on timeout; the fourth is
+    // immediately auto-denied without entering AwaitingInput.
+    let mut timed_out_ids = Vec::new();
+    let mut saw_pending_with_expiry = Vec::new();
+    let mut saw_pending_r4 = false;
+    loop {
+        if let SessionEvent::Item(item) = next(&mut events).await {
+            match item.kind {
+                ItemKind::Request(req) if req.resolution.is_none() => {
+                    if req.request_id == "rm-4" {
+                        saw_pending_r4 = true;
+                    }
+                    assert!(
+                        req.expires_at.is_some(),
+                        "expected countdown expires_at on {}",
+                        req.request_id
+                    );
+                    saw_pending_with_expiry.push(req.request_id);
+                }
+                ItemKind::Request(req) if req.resolution == Some(RequestResolution::TimedOut) => {
+                    assert_eq!(req.expires_at, None);
+                    timed_out_ids.push(req.request_id);
+                }
+                ItemKind::TurnEnd {
+                    stop_reason: StopReason::EndTurn,
+                    ..
+                } => break,
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(saw_pending_with_expiry, ["rm-1", "rm-2", "rm-3"]);
+    assert!(
+        !saw_pending_r4,
+        "4th wide_removal must auto-deny immediately"
+    );
+    assert_eq!(timed_out_ids, ["rm-1", "rm-2", "rm-3", "rm-4"]);
+
+    // Sending a new user message resets the unattended timeout streak, so rm-5 gets a countdown
+    // again and can be manually allowed before it expires.
+    session.send(vec![text("try again")]).await.unwrap();
+    let mut answered = false;
+    loop {
+        if let SessionEvent::Item(item) = next(&mut events).await {
+            match item.kind {
+                ItemKind::Request(req) if req.request_id == "rm-5" && req.resolution.is_none() => {
+                    assert!(req.expires_at.is_some());
+                    session
+                        .respond(
+                            "rm-5",
+                            RequestResolution::Selected {
+                                option_id: "allow".into(),
+                            },
+                        )
+                        .await
+                        .unwrap();
+                    answered = true;
+                }
+                ItemKind::TurnEnd {
+                    stop_reason: StopReason::EndTurn,
+                    ..
+                } => break,
+                _ => {}
+            }
+        }
+    }
+    assert!(answered);
+    session.detach().await;
+    agent.shutdown().await;
+
+    // CLAUDE_CODE_DISABLE_DANGEROUS_RM_TIMEOUT=1 disables the auto-deny countdown.
+    let mut disabled_spec = SpawnSpec::new(env::current_exe().unwrap());
+    disabled_spec
+        .env
+        .insert("FAKE_CLAUDE_MODE".into(), "wide_removal".into());
+    disabled_spec.env.insert(
+        "CLAUDE_CODE_DISABLE_DANGEROUS_RM_TIMEOUT".into(),
+        "1".into(),
+    );
+    let disabled = ClaudeAgent::from_spec(Some(disabled_spec), root)
+        .with_dangerous_rm_timeout(Duration::from_millis(50));
+    let (sink, mut events) = unbounded_channel();
+    let session = disabled
+        .start(
+            StartRequest {
+                cwd: root.into(),
+                content: vec![text("clean up")],
+                options: BTreeMap::from([("mode".into(), "bypassPermissions".into())]),
+                gate: Default::default(),
+            },
+            sink,
+        )
+        .await
+        .unwrap();
+    loop {
+        if let SessionEvent::Item(item) = next(&mut events).await {
+            if let ItemKind::Request(req) = item.kind {
+                assert_eq!(req.request_id, "rm-1");
+                assert_eq!(req.expires_at, None);
+                tokio::time::sleep(Duration::from_millis(90)).await;
+                session
+                    .respond(
+                        "rm-1",
+                        RequestResolution::Selected {
+                            option_id: "deny".into(),
+                        },
+                    )
+                    .await
+                    .unwrap();
+                break;
+            }
+        }
+    }
+    session.detach().await;
+    disabled.shutdown().await;
+}
+
+async fn background_subagent_approval(root: &Path) {
+    let mut spec = SpawnSpec::new(env::current_exe().unwrap());
+    spec.env
+        .insert("FAKE_CLAUDE_MODE".into(), "background_subagent".into());
+    let agent = ClaudeAgent::from_spec(Some(spec), root);
+    let (sink, mut events) = unbounded_channel();
+    let session = agent
+        .start(
+            StartRequest {
+                cwd: root.into(),
+                content: vec![text("delegate")],
+                options: BTreeMap::new(),
+                gate: Default::default(),
+            },
+            sink,
+        )
+        .await
+        .unwrap();
+
+    let mut resolutions = BTreeMap::new();
+    let mut ended = false;
+    loop {
+        match next(&mut events).await {
+            SessionEvent::Item(item) => match item.kind {
+                ItemKind::Request(request) => {
+                    resolutions.insert(request.request_id, request.resolution);
+                }
+                ItemKind::TurnEnd { .. } => ended = true,
+                _ => {}
+            },
+            SessionEvent::Status(status) if ended => {
+                assert_eq!(status, ThreadStatus::AwaitingInput);
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(
+        resolutions,
+        BTreeMap::from([
+            ("main".into(), Some(RequestResolution::Cancelled)),
+            ("subagent".into(), None),
+            ("withdrawn".into(), None),
+        ])
+    );
+
+    session
+        .respond(
+            "subagent",
+            RequestResolution::Selected {
+                option_id: "allow".into(),
+            },
+        )
+        .await
+        .unwrap();
+    loop {
+        match next(&mut events).await {
+            SessionEvent::Item(item) => {
+                if let ItemKind::Request(request) = item.kind {
+                    resolutions.insert(request.request_id, request.resolution);
+                }
+            }
+            SessionEvent::Status(ThreadStatus::Idle) => break,
+            _ => {}
+        }
+    }
+    assert_eq!(
+        resolutions["withdrawn"],
+        Some(RequestResolution::Cancelled),
+        "Claude withdraws the request it no longer needs"
+    );
+    session.detach().await;
+    agent.shutdown().await;
+}
+
+async fn incoming_turn(root: &Path) {
+    let mut spec = SpawnSpec::new(env::current_exe().unwrap());
+    spec.env.insert("FAKE_CLAUDE_MODE".into(), "peer".into());
+    let agent = ClaudeAgent::from_spec(Some(spec), root);
+    let (sink, mut events) = unbounded_channel();
+    let session = agent.attach(ID, Some(root), sink).await.unwrap();
+    let mut statuses = Vec::new();
+    loop {
+        match next(&mut events).await {
+            SessionEvent::Status(status) => statuses.push(status),
+            SessionEvent::Item(item) if matches!(item.kind, ItemKind::UserMessage { .. }) => {
+                panic!("A peer replay must not create a local prompt");
+            }
+            SessionEvent::Model(Some(model)) if model == "before-request" => {
+                assert!(statuses.is_empty())
+            }
+            SessionEvent::Model(Some(model)) if model == "before-reply" => break,
+            _ => {}
+        }
+    }
+    assert_eq!(statuses, [ThreadStatus::Running]);
+    assert_eq!(
+        session.set_option("effort", "low").await.unwrap_err().code,
+        ErrorCode::Busy
+    );
+    session.interrupt().await.unwrap();
+    let mut cancelled = false;
+    loop {
+        match next(&mut events).await {
+            SessionEvent::Item(item) => {
+                if let ItemKind::TurnEnd { stop_reason, .. } = item.kind {
+                    assert_eq!(stop_reason, StopReason::Cancelled);
+                    cancelled = true;
+                }
+            }
+            SessionEvent::Status(status) => {
+                assert_eq!(status, ThreadStatus::Idle);
+                assert!(cancelled);
+                break;
+            }
+            _ => {}
+        }
+    }
+    session.detach().await;
+}
+
+async fn context_usage(root: &Path) {
+    let mut spec = SpawnSpec::new(env::current_exe().unwrap());
+    spec.env.insert("FAKE_CLAUDE_MODE".into(), "context".into());
+    let agent = ClaudeAgent::from_spec(Some(spec), root);
+    let history = agent.read(ID, None).await.unwrap();
+    assert_eq!(history.usage.last_turn.unwrap().context_used, Some(75_000));
+    let (sink, mut events) = unbounded_channel();
+    let resumed = agent.attach(ID, Some(root), sink).await.unwrap();
+    let live = next_context(&mut events, 80_000).await;
+    assert_eq!(live.context_window, Some(250_000));
+    resumed.set_option("model", "haiku").await.unwrap();
+    next_context(&mut events, 19_000).await;
+    let switched = next_context(&mut events, 20_000).await;
+    assert_eq!(switched.context_window, Some(200_000));
+    resumed.detach().await;
+
+    let (sink, mut events) = unbounded_channel();
+    let session = agent
+        .start(
+            StartRequest {
+                cwd: root.into(),
+                content: vec![text("ping")],
+                options: BTreeMap::new(),
+                gate: Default::default(),
+            },
+            sink,
+        )
+        .await
+        .unwrap();
+    let delta = next_context(&mut events, 55).await;
+    assert_eq!(delta.input, Some(52));
+    let summary = next_context(&mut events, 80_000).await;
+    assert_eq!(summary.context_window, Some(250_000));
+    assert_eq!(summary.input, Some(900));
+    session.detach().await;
+
+    let (sink, mut events) = unbounded_channel();
+    let fork = agent.fork(ID, Some(root), None, sink).await.unwrap();
+    let initial = next_context(&mut events, 80_000).await;
+    assert_eq!(initial.context_window, Some(250_000));
+    fork.detach().await;
+}
+
+async fn next_context(
+    events: &mut UnboundedReceiver<SessionEvent>,
+    used: u64,
+) -> lunee_proto::TokenUsage {
+    loop {
+        if let SessionEvent::Usage(usage) = next(events).await {
+            if let Some(last) = usage.last_turn {
+                assert_ne!(
+                    last.context_used,
+                    Some(199_999),
+                    "stale pre-compaction reply"
+                );
+                if last.context_used == Some(used) {
+                    return last;
+                }
+            }
+        }
+    }
+}
+
+async fn lunee_entrypoint_history_and_native_fast_mode() {
+    let temp = tempfile::tempdir().unwrap();
+    let config_dir = temp.path().join(".claude");
+    let projects = config_dir.join("projects");
+    let project = projects.join("encoded");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(
+        config_dir.join("settings.json"),
+        r#"{"fastMode":true,"env":{"CLAUDE_CODE_ENTRYPOINT":"from-settings","ANTHROPIC_BASE_URL":"https://proxy.example/v1"}}"#,
+    )
+    .unwrap();
+    let lunee_id = "00c02626-cafe-4abc-baba-000010000040";
+    fs::write(
+        project.join(format!("{lunee_id}.jsonl")),
+        format!(
+            "{}\n",
+            json!({"type":"user","uuid":"u1","sessionId":lunee_id,"cwd":temp.path(),"entrypoint":"lunee","timestamp":"2026-11-23T00:00:00.100Z","message":{"content":"From Lunee"}})
+        ),
+    )
+    .unwrap();
+
+    let make_agent = |fast_case: &str| {
+        let mut spec = SpawnSpec::new(env::current_exe().unwrap());
+        spec.env
+            .insert("FAKE_CLAUDE_MODE".into(), "native_fast_mode".into());
+        spec.env
+            .insert("FAKE_CLAUDE_FAST_CASE".into(), fast_case.into());
+        ClaudeAgent::from_spec(Some(spec), &projects)
+    };
+
+    let agent = make_agent("user_enabled");
+
+    // settings.json ANTHROPIC_BASE_URL is recognized by snapshot/info.
+    let snap = agent.snapshot().unwrap();
+    assert_eq!(snap.auth.endpoint.as_deref(), Some("https://proxy.example"));
+
+    // entrypoint: "lunee" maps to ThreadSource::Lunee.
+    let list = agent.list(None).await.unwrap();
+    assert_eq!(list.sessions.len(), 1);
+    assert_eq!(list.sessions[0].origin.as_deref(), Some("lunee"));
+    assert_eq!(list.sessions[0].source, ThreadSource::Lunee);
+
+    // M1: default model does not support fast mode; probe never sends apply_flag_settings,
+    // yet selecting a fast-capable model reports effective speed = "fast".
+    let default_probe = agent
+        .options(Some(temp.path()), &BTreeMap::new())
+        .await
+        .unwrap();
+    assert!(
+        !default_probe.options.iter().any(|opt| opt.id == "speed"),
+        "{default_probe:?}"
+    );
+    let opus_probe = agent
+        .options(
+            Some(temp.path()),
+            &BTreeMap::from([("model".into(), "opus".into())]),
+        )
+        .await
+        .unwrap();
+    assert!(
+        opus_probe
+            .options
+            .iter()
+            .any(|opt| opt.id == "speed" && opt.current_value == "fast"),
+        "{opus_probe:?}"
+    );
+    let standard_probe = agent
+        .options(
+            Some(temp.path()),
+            &BTreeMap::from([
+                ("model".into(), "opus".into()),
+                ("speed".into(), "standard".into()),
+            ]),
+        )
+        .await
+        .unwrap();
+    assert!(
+        standard_probe
+            .options
+            .iter()
+            .any(|opt| opt.id == "speed" && opt.current_value == "standard"),
+        "{standard_probe:?}"
+    );
+
+    // Starting on opus with no explicit speed applies {"fastMode":true} and emits speed = "fast".
+    let (sink, mut events) = unbounded_channel();
+    let started = agent
+        .start(
+            StartRequest {
+                cwd: temp.path().to_path_buf(),
+                content: vec![text("ping")],
+                options: BTreeMap::from([("model".into(), "opus".into())]),
+                gate: Default::default(),
+            },
+            sink,
+        )
+        .await
+        .unwrap();
+    let SessionEvent::Options(started_opts) = next(&mut events).await else {
+        panic!("expected options event");
+    };
+    assert!(
+        started_opts
+            .iter()
+            .any(|opt| opt.id == "speed" && opt.current_value == "fast"),
+        "{started_opts:?}"
+    );
+    assert!(started
+        .wire_log()
+        .snapshot()
+        .iter()
+        .any(|entry| entry.direction == RawDirection::Sent
+            && entry.text.contains("\"apply_flag_settings\"")
+            && entry.text.contains("\"fastMode\":true")));
+    started.detach().await;
+
+    // Starting on opus with explicit speed = "standard" applies {"fastMode":false}.
+    let (sink, mut events) = unbounded_channel();
+    let started_std = agent
+        .start(
+            StartRequest {
+                cwd: temp.path().to_path_buf(),
+                content: vec![text("ping")],
+                options: BTreeMap::from([
+                    ("model".into(), "opus".into()),
+                    ("speed".into(), "standard".into()),
+                ]),
+                gate: Default::default(),
+            },
+            sink,
+        )
+        .await
+        .unwrap();
+    let SessionEvent::Options(std_opts) = next(&mut events).await else {
+        panic!("expected options event");
+    };
+    assert!(
+        std_opts
+            .iter()
+            .any(|opt| opt.id == "speed" && opt.current_value == "standard"),
+        "{std_opts:?}"
+    );
+    assert!(started_std
+        .wire_log()
+        .snapshot()
+        .iter()
+        .any(|entry| entry.direction == RawDirection::Sent
+            && entry.text.contains("\"apply_flag_settings\"")
+            && entry.text.contains("\"fastMode\":false")));
+    started_std.detach().await;
+
+    // Resuming with saved explicit speed = "standard" preserves standard instead of opting in.
+    let (sink, mut events) = unbounded_channel();
+    let resumed = agent
+        .attach_with_options(
+            lunee_id,
+            Some(temp.path()),
+            BTreeMap::from([
+                ("model".into(), "opus".into()),
+                ("speed".into(), "standard".into()),
+            ]),
+            sink,
+        )
+        .await
+        .unwrap();
+    let SessionEvent::Options(resume_opts) = next(&mut events).await else {
+        panic!("expected options event");
+    };
+    assert!(
+        resume_opts
+            .iter()
+            .any(|opt| opt.id == "speed" && opt.current_value == "standard"),
+        "{resume_opts:?}"
+    );
+    assert!(resumed
+        .wire_log()
+        .snapshot()
+        .iter()
+        .any(|entry| entry.direction == RawDirection::Sent
+            && entry.text.contains("\"apply_flag_settings\"")
+            && entry.text.contains("\"fastMode\":false")));
+    resumed.detach().await;
+    agent.shutdown().await;
+
+    // M3: project fastMode:false, fastModePerSessionOptIn:true, or project-only fastMode:true
+    // must NOT trigger native fast-mode opt-in.
+    for fast_case in ["project_disabled", "per_session_opt_in", "project_only"] {
+        let blocked = make_agent(fast_case);
+        let (sink, mut events) = unbounded_channel();
+        let session = blocked
+            .start(
+                StartRequest {
+                    cwd: temp.path().to_path_buf(),
+                    content: vec![text("ping")],
+                    options: BTreeMap::from([("model".into(), "opus".into())]),
+                    gate: Default::default(),
+                },
+                sink,
+            )
+            .await
+            .unwrap();
+        let SessionEvent::Options(opts) = next(&mut events).await else {
+            panic!("expected options event for {fast_case}");
+        };
+        assert!(
+            opts.iter()
+                .any(|opt| opt.id == "speed" && opt.current_value == "standard"),
+            "{fast_case}: {opts:?}"
+        );
+        assert!(
+            !session
+                .wire_log()
+                .snapshot()
+                .iter()
+                .any(|entry| entry.direction == RawDirection::Sent
+                    && entry.text.contains("\"apply_flag_settings\"")),
+            "{fast_case} unexpectedly sent apply_flag_settings"
+        );
+        session.detach().await;
+        blocked.shutdown().await;
+    }
+
+    // m1: if apply_flag_settings fails during native opt-in, report standard and log the failure.
+    let failing = make_agent("apply_fails");
+    let (sink, mut events) = unbounded_channel();
+    let session = failing
+        .start(
+            StartRequest {
+                cwd: temp.path().to_path_buf(),
+                content: vec![text("ping")],
+                options: BTreeMap::from([("model".into(), "opus".into())]),
+                gate: Default::default(),
+            },
+            sink,
+        )
+        .await
+        .unwrap();
+    let SessionEvent::Options(opts) = next(&mut events).await else {
+        panic!("expected options event");
+    };
+    assert!(
+        opts.iter()
+            .any(|opt| opt.id == "speed" && opt.current_value == "standard"),
+        "{opts:?}"
+    );
+    assert!(session.wire_log().snapshot().iter().any(|entry| {
+        entry.direction == RawDirection::Stderr && entry.text.contains("fastMode opt-in failed")
+    }));
+    session.detach().await;
+    failing.shutdown().await;
 }
 
 const ROLLBACK_ID: &str = "00c02626-cafe-4abc-baba-000010000030";
@@ -607,6 +1252,8 @@ async fn next(receiver: &mut UnboundedReceiver<SessionEvent>) -> SessionEvent {
 }
 
 fn fake_title(args: &[String]) {
+    assert_eq!(env::var("CLAUDE_CODE_ENTRYPOINT").as_deref(), Ok("lunee"));
+    assert!(env::var_os("CLAUDECODE").is_none());
     assert!(args.iter().any(|arg| arg == "--no-session-persistence"));
     assert!(args.iter().any(|arg| arg == "--disable-slash-commands"));
     assert!(args
@@ -653,7 +1300,9 @@ fn fake(args: &[String]) {
     assert!(
         extra.is_empty()
             || extra == ["--effort", "low"]
-            || extra == ["--no-session-persistence"]
+            || extra == ["--model", "opus"]
+            || extra == ["--permission-mode", "bypassPermissions"]
+            || extra == PROBE_ARGS
             || matches!(
                 extra
                     .iter()
@@ -668,18 +1317,44 @@ fn fake(args: &[String]) {
                         "--session-id",
                         _
                     ]
-            )
+            ),
+        "unexpected extra args: {extra:?}"
     );
     let mut first = true;
     let mut folded = None;
     let mut checkpoint = Value::Null;
     let mut marker = None;
-    match env::var("FAKE_CLAUDE_MODE").as_deref() {
-        Ok("crash_stderr") => {
+    let mut switched = false;
+    let mut compacted = false;
+    let mode = env::var("FAKE_CLAUDE_MODE").ok();
+    assert!(env::var_os("CLAUDECODE").is_none());
+    if mode.as_deref() == Some("native_fast_mode") {
+        assert_eq!(
+            env::var("CLAUDE_CODE_ENTRYPOINT").as_deref(),
+            Ok("from-settings")
+        );
+    } else {
+        assert_eq!(env::var("CLAUDE_CODE_ENTRYPOINT").as_deref(), Ok("lunee"));
+    }
+    if args[PREFIX.len()] == "--resume" && mode.is_none() {
+        assert_eq!(env::var("MCP_CONNECTION_NONBLOCKING").as_deref(), Ok("0"));
+    }
+    match mode.as_deref() {
+        Some("crash_stderr") => {
             eprintln!("error: unknown option --bad-flag");
             std::process::exit(1);
         }
-        Ok("auth_required") => {
+        Some("slow_hook") if !args.iter().any(|arg| arg.contains("disableAllHooks")) => {
+            emit(
+                json!({"type":"system","subtype":"hook_started","hook_id":"h1","hook_name":"SessionStart:startup","hook_event":"SessionStart"}),
+            );
+            for line in io::stdin().lock().lines() {
+                let row: Value = serde_json::from_str(&line.unwrap()).unwrap();
+                assert_ne!(row["type"], "user", "a cancelled message reached Claude");
+            }
+            return;
+        }
+        Some("auth_required") => {
             let line = io::stdin().lock().lines().next().unwrap().unwrap();
             let row: Value = serde_json::from_str(&line).unwrap();
             emit(json!({
@@ -700,20 +1375,94 @@ fn fake(args: &[String]) {
             "control_request" => {
                 let req = &row["request"];
                 let response = match req["subtype"].as_str().unwrap() {
+                    "initialize" if mode.as_deref() == Some("context") => {
+                        json!({"claude_code_version":"2.1.354", "commands":[], "models":[]})
+                    }
+                    "get_context_usage" if mode.as_deref() == Some("context") => {
+                        assert_eq!(
+                            req,
+                            &json!({"subtype":"get_context_usage","detail":"summary"})
+                        );
+                        if switched && !compacted {
+                            compacted = true;
+                            emit(
+                                json!({"type":"system","subtype":"compact_boundary","compact_metadata":{"post_tokens":19000}}),
+                            );
+                            json!({"model":"haiku","totalTokens":199999,"maxTokens":200000})
+                        } else if switched {
+                            json!({"model":"haiku","totalTokens":20000,"maxTokens":200000})
+                        } else if first && args[PREFIX.len()] == "--session-id" {
+                            json!({"model":"custom","totalTokens":5000,"maxTokens":250000})
+                        } else {
+                            json!({"model":"custom","totalTokens":80000,"maxTokens":250000,"autoCompactThreshold":220000})
+                        }
+                    }
                     "initialize" => {
                         assert_eq!(req, &json!({"subtype":"initialize"}));
-                        json!({
-                            "models":[
-                                {"value":"haiku","displayName":"Haiku","supportedEffortLevels":["low"],"defaultEffortLevel":"low"},
-                                {"value":"default","displayName":"Default","supportedEffortLevels":["low","high"],"defaultEffortLevel":"low"}
-                            ],
-                            "commands":[{"name":"help","description":"Help","argumentHint":""}],
-                            "claude_code_version":"test-version","current_permission_mode":"default",
-                            "account":{"subscriptionType":"pro","apiProvider":"vertex"}
-                        })
+                        if mode.as_deref() == Some("native_fast_mode") {
+                            json!({
+                                "models":[
+                                    {"value":"default","displayName":"Default","supportsFastMode":false},
+                                    {"value":"opus","displayName":"Opus","supportsFastMode":true}
+                                ],
+                                "commands":[],
+                                "claude_code_version":"test-version",
+                                "current_permission_mode":"default",
+                                "fast_mode_state":"off",
+                                "fast_mode_disabled_reason":"sdk_opt_in_required"
+                            })
+                        } else {
+                            let initial_mode =
+                                if extra == ["--permission-mode", "bypassPermissions"] {
+                                    "bypassPermissions"
+                                } else {
+                                    "default"
+                                };
+                            json!({
+                                "models":[
+                                    {"value":"haiku","displayName":"Haiku","supportedEffortLevels":["low"],"defaultEffortLevel":"low"},
+                                    {"value":"default","displayName":"Default","supportedEffortLevels":["low","high"],"defaultEffortLevel":"low"}
+                                ],
+                                "commands":[
+                                    {"name":"help","description":"Help","argumentHint":""},
+                                    {"name":"clear","description":"Start a new session","argumentHint":"[name]","aliases":["reset","new"]}
+                                ],
+                                "claude_code_version":"test-version","current_permission_mode":initial_mode,
+                                "account":{"subscriptionType":"pro","apiProvider":"vertex"}
+                            })
+                        }
                     }
+                    "get_settings" => match env::var("FAKE_CLAUDE_FAST_CASE").ok().as_deref() {
+                        Some("project_disabled") => json!({
+                            "effective":{"fastMode":false},
+                            "sources":[
+                                {"source":"userSettings","settings":{"fastMode":true}},
+                                {"source":"projectSettings","settings":{"fastMode":false}}
+                            ]
+                        }),
+                        Some("per_session_opt_in") => json!({
+                            "effective":{"fastMode":true,"fastModePerSessionOptIn":true},
+                            "sources":[
+                                {"source":"userSettings","settings":{"fastMode":true,"fastModePerSessionOptIn":true}}
+                            ]
+                        }),
+                        Some("project_only") => json!({
+                            "effective":{"fastMode":true},
+                            "sources":[
+                                {"source":"projectSettings","settings":{"fastMode":true}}
+                            ]
+                        }),
+                        _ => json!({
+                            "effective":{"fastMode":true},
+                            "applied":{"model":"claude-opus-5-6","effort":"high"},
+                            "sources":[
+                                {"source":"userSettings","settings":{"fastMode":true}}
+                            ]
+                        }),
+                    },
                     "set_model" => {
                         assert_eq!(req["model"], "haiku");
+                        switched = true;
                         json!({})
                     }
                     "set_permission_mode" => {
@@ -724,7 +1473,33 @@ fn fake(args: &[String]) {
                         json!({"mode":req["mode"]})
                     }
                     "apply_flag_settings" => {
-                        assert_eq!(req["settings"], json!({"effortLevel":"high"}));
+                        if mode.as_deref() == Some("native_fast_mode") {
+                            assert!(
+                                !args.iter().any(|arg| arg == "--no-session-persistence"),
+                                "probe must not send apply_flag_settings"
+                            );
+                            if env::var("FAKE_CLAUDE_FAST_CASE").ok().as_deref()
+                                == Some("apply_fails")
+                            {
+                                emit(json!({
+                                    "type": "control_response",
+                                    "response": {
+                                        "subtype": "error",
+                                        "request_id": row["request_id"],
+                                        "error": "Fast mode unavailable for account"
+                                    }
+                                }));
+                                continue;
+                            }
+                            assert!(
+                                req["settings"] == json!({"fastMode":true})
+                                    || req["settings"] == json!({"fastMode":false}),
+                                "unexpected fastMode settings: {}",
+                                req["settings"]
+                            );
+                        } else {
+                            assert_eq!(req["settings"], json!({"effortLevel":"high"}));
+                        }
                         json!({})
                     }
                     "interrupt" => json!({}),
@@ -737,8 +1512,12 @@ fn fake(args: &[String]) {
                         json!({})
                     }
                     "side_question" => {
-                        let expected =
+                        let mut expected =
                             json!({"subtype":"side_question","question":req["question"]});
+                        if req["question"] == "And then?" {
+                            expected["history"] =
+                                json!([{"question":"What now?","response":"Side answer"}]);
+                        }
                         assert_eq!(req, &expected);
                         if req["question"] == "no answer" {
                             json!({"response":null})
@@ -790,7 +1569,26 @@ fn fake(args: &[String]) {
                 emit(
                     json!({"type":"control_response","response":{"subtype":"success","request_id":row["request_id"],"response":response}}),
                 );
-                if req["subtype"] == "interrupt" {
+                if mode.as_deref() == Some("peer") && req["subtype"] == "initialize" {
+                    emit(
+                        json!({"type":"system","subtype":"status","status":"requesting","parent_tool_use_id":"child"}),
+                    );
+                    emit(
+                        json!({"type":"system","subtype":"status","status":"requesting","isSidechain":true}),
+                    );
+                    emit(json!({"type":"system","subtype":"status","status":"compacting"}));
+                    emit(json!({"type":"system","subtype":"init","model":"before-request"}));
+                    emit(json!({"type":"system","subtype":"status","status":"requesting"}));
+                    emit(json!({"type":"system","subtype":"status","status":"requesting"}));
+                    emit(
+                        json!({"type":"user","isReplay":true,"origin":{"kind":"peer"},"message":{"role":"user","content":"Incoming"}}),
+                    );
+                    emit(json!({"type":"result","subtype":"success","parent_tool_use_id":"child"}));
+                    emit(json!({"type":"system","subtype":"init","model":"before-reply"}));
+                }
+                if req["subtype"] == "interrupt" && mode.as_deref() == Some("peer") {
+                    emit(json!({"type":"result","is_error":true,"uuid":"interrupted"}));
+                } else if req["subtype"] == "interrupt" {
                     emit(
                         json!({"type":"user","uuid":"stop-marker","parent_tool_use_id":null,
                         "message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}),
@@ -804,6 +1602,56 @@ fn fake(args: &[String]) {
                         }
                     }));
                 }
+            }
+            "user" if mode.as_deref() == Some("context") => {
+                first = false;
+                emit(row);
+                stream(
+                    json!({"type":"message_start","message":{"id":"msg","model":"custom","usage":{"input_tokens":30}}}),
+                );
+                emit(
+                    json!({"type":"assistant","message":{"id":"msg","model":"custom","usage":{"input_tokens":30}}}),
+                );
+                stream(
+                    json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},
+                    "usage":{"input_tokens":12,"cache_read_input_tokens":40,"output_tokens":3}}),
+                );
+                stream(json!({"type":"message_stop"}));
+                emit(
+                    json!({"type":"result","subtype":"success","usage":{"input_tokens":900},
+                    "modelUsage":{"custom":{"contextWindow":1000000,"inputTokens":900}}}),
+                );
+            }
+            "user" if mode.as_deref() == Some("background_subagent") => {
+                emit(row);
+                permission("main", "Write", json!({"file_path":"main.rs"}), json!([]));
+                for id in ["subagent", "withdrawn"] {
+                    emit(json!({"type":"control_request","request_id":id,"request":{
+                        "subtype":"can_use_tool","tool_name":"Write","tool_use_id":format!("{id}-call"),
+                        "agent_id":"background-task","input":{"file_path":"child.rs"}
+                    }}));
+                }
+                emit(json!({"type":"result","subtype":"success","uuid":"delegated"}));
+            }
+            "control_response" if mode.as_deref() == Some("background_subagent") => {
+                assert_eq!(row["response"]["request_id"], "subagent");
+                assert_eq!(row["response"]["response"]["behavior"], "allow");
+                emit(json!({"type":"control_cancel_request","request_id":"withdrawn"}));
+            }
+            "user" if mode.as_deref() == Some("wide_removal") => {
+                emit(row.clone());
+                let text = row["message"]["content"][0]["text"].as_str().unwrap();
+                if text == "clean up" {
+                    wide_removal_permission("rm-1", "/d/ad-up");
+                } else if text == "try again" {
+                    wide_removal_permission("rm-5", "/d/ad-up-2");
+                } else {
+                    panic!("unexpected wide_removal prompt: {text}");
+                }
+            }
+            "user" if mode.as_deref() == Some("native_fast_mode") => {
+                emit(row);
+                emit(json!({"type":"result","uuid":"fast-result","is_error":false}));
             }
             "user" if first => {
                 first = false;
@@ -901,6 +1749,51 @@ fn fake(args: &[String]) {
                 folded = Some(row);
             }
             "user" => assert_eq!(row["message"]["content"][0]["text"], "interrupt me"),
+            "control_response" if mode.as_deref() == Some("wide_removal") => {
+                let response = &row["response"];
+                assert_eq!(response["subtype"], "success");
+                let answer = &response["response"];
+                match response["request_id"].as_str().unwrap() {
+                    "rm-1" => {
+                        if env::var("CLAUDE_CODE_DISABLE_DANGEROUS_RM_TIMEOUT").as_deref()
+                            == Ok("1")
+                        {
+                            assert_eq!(answer["behavior"], "deny");
+                            assert_eq!(answer["message"], "Denied by user");
+                            emit(json!({"type":"result","uuid":"rm-disabled","subtype":"success"}));
+                        } else {
+                            assert_eq!(answer["behavior"], "deny");
+                            assert_eq!(answer["interrupt"], false);
+                            assert!(answer["message"].as_str().unwrap().contains("2 minutes"));
+                            wide_removal_permission("rm-2", "/d/ad-up");
+                        }
+                    }
+                    "rm-2" => {
+                        assert_eq!(answer["behavior"], "deny");
+                        assert_eq!(answer["interrupt"], false);
+                        wide_removal_permission("rm-3", "/d/ad-up");
+                    }
+                    "rm-3" => {
+                        assert_eq!(answer["behavior"], "deny");
+                        assert_eq!(answer["interrupt"], false);
+                        wide_removal_permission("rm-4", "/d/ad-up");
+                    }
+                    "rm-4" => {
+                        assert_eq!(answer["behavior"], "deny");
+                        assert_eq!(answer["interrupt"], false);
+                        assert!(answer["message"]
+                            .as_str()
+                            .unwrap()
+                            .contains("unattended session"));
+                        emit(json!({"type":"result","uuid":"rm-turn-1","subtype":"success"}));
+                    }
+                    "rm-5" => {
+                        assert_eq!(answer["behavior"], "allow");
+                        emit(json!({"type":"result","uuid":"rm-turn-2","subtype":"success"}));
+                    }
+                    other => panic!("unexpected wide_removal request_id: {other}"),
+                }
+            }
             "control_response" => {
                 let response = &row["response"];
                 assert_eq!(response["subtype"], "success");
@@ -973,6 +1866,19 @@ fn suggestion() -> Value {
     json!({"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"echo answer"}],"behavior":"allow","destination":"localSettings"})
 }
 
+fn wide_removal_permission(id: &str, path: &str) {
+    emit(json!({"type":"control_request","request_id":id,"request":{
+        "subtype":"can_use_tool","tool_name":"Bash","tool_use_id":format!("{id}-call"),
+        "input":{"command":format!("rm -rf {path}")},
+        "permission_suggestions":[],
+        "decision_reason":format!("Dangerous rm operation on critical path: {path}"),
+        "decision_reason_type":"safetyCheck",
+        "decision_reason_code":"wide_removal",
+        "classifier_approvable":false,
+        "suppress_always_allow_rule":true
+    }}));
+}
+
 fn permission(id: &str, tool: &str, input: Value, suggestions: Value) {
     emit(json!({"type":"control_request","request_id":id,"request":{
         "subtype":"can_use_tool","tool_name":tool,"tool_use_id":format!("{id}-call"),
@@ -990,9 +1896,10 @@ fn assistant(id: &str, parent: Option<&str>, block: Value) {
     } else {
         "message"
     };
+    let thinking = (block["type"] == "thinking").then_some(40);
     emit(
-        json!({"type":"assistant","uuid":id,"parent_tool_use_id":parent,
-        "message":{"id":message_id,"content":[block]}}),
+        json!({"type":"assistant","uuid":id,"parent_tool_use_id":parent,"thinking_duration_ms":thinking,
+        "message":{"id":message_id,"model":"claude-opus-5-6","content":[block]}}),
     );
 }
 

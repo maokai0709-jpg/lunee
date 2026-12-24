@@ -7,7 +7,7 @@ use serde_json::{json, Map, Value};
 use lunee_agent_api::{ItemDraft, SessionEvent};
 use lunee_proto::{
     ContentBlock, ItemKind, NoticeLevel, StopReason, ToolCall, ToolContent, ToolKind, ToolLocation,
-    ToolStatus,
+    ToolStatus, TurnRun,
 };
 
 use crate::string;
@@ -17,6 +17,9 @@ pub(crate) struct Timeline {
     pub turn: Option<String>,
     last_assistant_uuid: Option<String>,
     last_assistant_ts: Option<i64>,
+    /// When the turn's message was recorded. Unknown once anything else may have woken Claude.
+    started_at: Option<i64>,
+    run: TurnRun,
     historical: bool,
     notice_sequence: usize,
     calls: HashMap<String, Call>,
@@ -26,6 +29,8 @@ pub(crate) struct Timeline {
     interrupted: bool,
     /// Background task ids and the calls that started them.
     tasks: HashMap<String, String>,
+    /// The API error Claude Code reported in place of this turn's answer.
+    api_error: Option<String>,
 }
 
 struct Call {
@@ -73,9 +78,40 @@ impl Timeline {
         std::mem::take(&mut self.interrupted)
     }
 
+    pub fn take_api_error(&mut self) -> Option<String> {
+        self.api_error.take()
+    }
+
+    pub fn take_run(&mut self) -> TurnRun {
+        std::mem::take(&mut self.run)
+    }
+
+    fn observe_run(&mut self, row: &Value) {
+        // Claude Code writes some replies itself, as `<synthetic>`.
+        if let Some(model) =
+            string(&row["message"], "model").filter(|model| !model.starts_with('<'))
+        {
+            self.run.model = Some(model.into());
+        }
+        if let Some(effort) = string(row, "effort") {
+            self.run.effort = Some(effort.into());
+        }
+        if let Some(thinking) = ["thinking_duration_ms", "thinkingDurationMs"]
+            .into_iter()
+            .find_map(|key| row[key].as_u64())
+        {
+            self.run.thinking_ms = Some(self.run.thinking_ms.unwrap_or_default() + thinking);
+        }
+    }
+
     pub fn finish_history_turn(&mut self, events: &mut Vec<SessionEvent>) {
         let ts = self.last_assistant_ts;
+        let duration_ms = ts
+            .zip(self.started_at.take())
+            .and_then(|(end, start)| u64::try_from(end.checked_sub(start)?).ok());
+        let run = self.take_run();
         let interrupted = self.take_interrupted();
+        let failed = self.take_api_error().is_some();
         let uuid = self
             .take_last_assistant_uuid()
             .or_else(|| self.turn.clone().filter(|_| interrupted));
@@ -87,11 +123,14 @@ impl Timeline {
                 kind: ItemKind::TurnEnd {
                     stop_reason: if interrupted {
                         StopReason::Cancelled
+                    } else if failed {
+                        StopReason::Error
                     } else {
                         StopReason::EndTurn
                     },
                     usage: None,
-                    duration_ms: None,
+                    duration_ms,
+                    run,
                 },
             }));
         }
@@ -137,6 +176,33 @@ impl Timeline {
                 self.last_assistant_ts = ts;
             }
             let message_id = string(message, "id").unwrap_or(id);
+            if api_error_message(row) {
+                let text = content
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|block| block["type"] == "text")
+                    .filter_map(|block| block["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if !text.trim().is_empty() {
+                    let kind = ItemKind::Notice {
+                        level: NoticeLevel::Error,
+                        text: text.clone(),
+                        detail: None,
+                    };
+                    let draft = self.draft(format!("{message_id}:0"), ts, kind);
+                    self.emit(draft, parent, events);
+                }
+                if parent.is_none() {
+                    self.api_error = Some(text);
+                }
+                return;
+            }
+            if parent.is_none() {
+                self.api_error = None;
+                self.observe_run(row);
+            }
             let mut index = row["apiBlockIndex"]
                 .as_u64()
                 .map(|index| index as usize)
@@ -198,8 +264,10 @@ impl Timeline {
             } else {
                 self.take_last_assistant_uuid();
                 self.interrupted = false;
+                self.api_error = None;
             }
             self.turn = Some(id.into());
+            self.started_at = ts;
         }
         self.emit(
             self.draft(id.to_owned(), ts, ItemKind::UserMessage { content }),
@@ -316,6 +384,9 @@ impl Timeline {
         ts: Option<i64>,
         events: &mut Vec<SessionEvent>,
     ) {
+        if parent.is_none() && !matches!(injected, InjectedUser::Interrupted) {
+            self.started_at = None;
+        }
         let (id, level, text, detail) = match injected {
             InjectedUser::Task(body) => {
                 let detail: Map<String, Value> =
@@ -417,20 +488,27 @@ impl Timeline {
         (id, level, text)
     }
 
-    /// Notifications that arrived during a turn are stored as queued prompts.
-    pub fn queued_notification(
+    /// Notifications and messages that joined a running turn are stored as queued prompts.
+    pub fn queued_prompt(
         &mut self,
         row: &Value,
         parent: Option<&str>,
         events: &mut Vec<SessionEvent>,
     ) {
+        let ts = timestamp(row);
+        if let Some((id, content)) = queued_message(row) {
+            if self.users.insert(id.into()) {
+                let draft = self.draft(id.into(), ts, ItemKind::UserMessage { content });
+                self.emit(draft, parent, events);
+            }
+            return;
+        }
         let prompt = &row["attachment"]["prompt"];
         if row["attachment"]["type"] != "queued_command" {
             return;
         }
         if let Some(task @ InjectedUser::Task(_)) = injected_user(prompt, &user_content(prompt)) {
-            let (id, ts) = (string(row, "uuid"), timestamp(row));
-            self.injected_notice(task, id, parent, ts, events);
+            self.injected_notice(task, string(row, "uuid"), parent, ts, events);
         }
     }
 
@@ -733,6 +811,11 @@ impl Timeline {
     }
 }
 
+/// An answer Claude Code made up from a failed API call rather than one the model wrote.
+pub(crate) fn api_error_message(row: &Value) -> bool {
+    row["is_api_error_message"] == true || row["isApiErrorMessage"] == true
+}
+
 pub(crate) fn synthetic_user(row: &Value) -> bool {
     [
         "isSynthetic",
@@ -742,6 +825,24 @@ pub(crate) fn synthetic_user(row: &Value) -> bool {
     ]
     .iter()
     .any(|key| row[*key] == true)
+}
+
+/// The user's message that joined a running turn, with the ID it was sent under. Claude Code keeps
+/// no `user` row for it.
+pub(crate) fn queued_message(row: &Value) -> Option<(&str, Vec<ContentBlock>)> {
+    let queued = &row["attachment"];
+    if queued["type"] != "queued_command"
+        || !matches!(string(queued, "commandMode"), None | Some("prompt"))
+        || !matches!(string(&queued["origin"], "kind"), None | Some("human"))
+        || synthetic_user(queued)
+        || synthetic_user(row)
+    {
+        return None;
+    }
+    let id = string(queued, "source_uuid").or_else(|| string(row, "uuid"))?;
+    let content = user_content(&queued["prompt"]);
+    (!content.is_empty() && injected_user(&queued["prompt"], &content).is_none())
+        .then_some((id, content))
 }
 
 pub(crate) enum InjectedUser {

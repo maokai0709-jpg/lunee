@@ -1,27 +1,35 @@
-import { ContextRingButton, ContextWindowPicker, useEffectiveContextWindow } from "./ContextControls";
+import { ContextRingButton, ContextWindowPicker } from "./ContextControls";
 import { AlertTriangleIcon, AppWindowIcon, InfoIcon, FileIcon, ImagePlusIcon, PlusIcon, PuzzleIcon, SlashIcon, SlidersHorizontalIcon, SparklesIcon, XIcon } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { client } from "~/api/client";
 import type { AgentInfo, ConfigOption, ContentBlock, MentionKind, MentionTarget, QueuedMessage, SlashCommand, ThreadUsage } from "~/api/types";
 import { useT } from "~/i18n";
 import { extractContextTerms } from "~/lib/audioRecorder";
-import { basename } from "~/lib/format";
+import { basename, contextLevel } from "~/lib/format";
 import { getDesktopChrome, listenFileDrops, pickSystemFiles } from "~/lib/desktopChrome";
 import { sendsMessage } from "~/lib/keyboard";
 import { insertBlock } from "~/lib/quote";
 import { cn } from "~/lib/utils";
 import { usePrefs } from "~/state/prefs";
-import { type DraftAttachment, actions, emptyDraft, nextAttachmentId, useStore } from "~/state/store";
-import { errorMessage, toast } from "~/state/toast";
+import type { DraftAttachment } from "~/state/draftStorage";
+import { actions, emptyDraft, isSending, nextAttachmentId, shownOutgoing, useStore } from "~/state/store";
+import { addAttachment, AttachmentError, IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_MESSAGE_IMAGE_BYTES, removeAttachment } from "~/api/attachments";
+import { toast } from "~/state/toast";
 import { Menu, MenuItem, MenuItemHint, MenuPopup, MenuTrigger, Popover, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
-import { OptionPicker, composerControlClass, isDangerChoice } from "./OptionPicker";
+import { OptionPicker, composerControlClass } from "./OptionPicker";
 import { ModelPicker } from "./ModelPicker";
 import { isGroupedModelList } from "./modelGroups";
+import { isDangerChoice, optionText } from "./optionChoices";
 import { RateLimitBadge, rateLimitSource } from "./RateLimits";
 import { type TranscriptSpan, VoiceButton } from "./VoiceButton";
 import { useComposerFit } from "./composerFit";
-import { unlistedCommand } from "./slashCommand";
+import { threadLeavingCommand, unlistedCommand } from "./slashCommand";
+
+/** The question behind `/btw`, or null for any other message. */
+function sideQuestionOf(text: string) {
+  return /^\/btw(?=\s|$)\s*([\s\S]*)$/.exec(text.trim())?.[1] ?? null;
+}
 
 /** `@` offers files and the agent's own mention targets, such as Codex skills. */
 type Trigger = { kind: "mention" | "command"; query: string; start: number; end: number };
@@ -84,19 +92,6 @@ const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
 
 function isImageFile(file: File) {
   return file.type.startsWith("image/") || (file.type === "" && IMAGE_NAME.test(file.name));
-}
-
-function readImage(file: File): Promise<Omit<DraftAttachment, "id">> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error);
-    reader.onload = () => {
-      const result = String(reader.result);
-      const inferred = /^data:(image\/[\w.+-]+)/.exec(result)?.[1];
-      resolve({ mimeType: file.type || inferred || "image/png", data: result.slice(result.indexOf(",") + 1), url: result });
-    };
-    reader.readAsDataURL(file);
-  });
 }
 
 /** Orders composer options into fixed canonical slots across every agent:
@@ -201,6 +196,8 @@ export interface ComposerProps {
   commands: SlashCommand[];
   onOptionChange: (optionId: string, value: string) => void;
   onSubmit: (content: ContentBlock[]) => Promise<void>;
+  /** Takes `/btw` messages, which never become part of the conversation. */
+  onSideQuestion?: (question: string) => void;
   onStop?: () => void;
   queue?: QueuedMessage[];
   onCancelQueued?: (queueId: string) => void;
@@ -222,24 +219,44 @@ export interface ComposerProps {
 
 export function Composer(props: ComposerProps) {
   const t = useT();
-  const { text: draft, attachments, mentioned } = useStore((s) => s.drafts[props.draftKey] ?? emptyDraft);
+  const { text: draft, attachments } = useStore((s) => s.drafts[props.draftKey] ?? emptyDraft);
   const [trigger, setTrigger] = useState<Trigger | null>(null);
   const [highlightKey, setHighlightKey] = useState<string | null>(null);
   const [files, setFiles] = useState<{ cwd: string; paths: string[] }>({ cwd: "", paths: [] });
   const fileRequest = useRef(0);
   const [targets, setTargets] = useState<{ key: string; list: MentionTarget[] }>({ key: "", list: [] });
-  const [sending, setSending] = useState(false);
+  const sending = useStore((s) => isSending(s, props.draftKey));
+  const cancellable = useStore((s) => s.connection === "open" && isSending(s, props.draftKey) && !!shownOutgoing(s, props.draftKey));
   const [dragging, setDragging] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const caretRef = useRef<{ draftKey: string; start: number; end: number } | null>(null);
 
   const setDraft = (text: string) => actions.updateDraft(props.draftKey, (current) => ({ ...current, text }));
-  const appendAttachments = (images: Omit<DraftAttachment, "id">[]) => {
-    if (!images.length) return;
-    const added = images.map((image) => ({ ...image, id: nextAttachmentId() }));
-    actions.updateDraft(props.draftKey, (current) => ({ ...current, attachments: [...current.attachments, ...added] }));
+  /** Attaches the images that still fit in one message and returns the ones that do not. */
+  const appendAttachments = <T extends Omit<DraftAttachment, "id">>(images: T[]) => {
+    let total = (useStore.getState().drafts[props.draftKey]?.attachments ?? []).reduce((sum, image) => sum + image.size, 0);
+    const added: DraftAttachment[] = [];
+    const rejected: T[] = [];
+    for (const image of images) {
+      if (image.size > MAX_IMAGE_BYTES || total + image.size > MAX_MESSAGE_IMAGE_BYTES) {
+        rejected.push(image);
+        continue;
+      }
+      total += image.size;
+      added.push({ ...image, id: nextAttachmentId() });
+    }
+    if (added.length) {
+      actions.updateDraft(props.draftKey, (current) => ({ ...current, attachments: [...current.attachments, ...added] }));
+      actions.uploadAttachments(added);
+    }
+    return rejected;
   };
+
+  const connection = useStore((s) => s.connection);
+  useEffect(() => {
+    for (const attachment of attachments) void actions.loadAttachment(attachment);
+  }, [attachments, connection]);
 
   useEffect(() => {
     caretRef.current = null;
@@ -391,7 +408,7 @@ export function Composer(props: ComposerProps) {
     if (trigger.kind === "command") {
       const query = trigger.query.toLowerCase();
       return props.commands
-        .filter((command) => command.name.toLowerCase().includes(query))
+        .filter((command) => !command.leavesThread && command.name.toLowerCase().includes(query))
         .map((command) => ({
           key: `command:${command.name}`,
           kind: "command",
@@ -490,22 +507,27 @@ export function Composer(props: ComposerProps) {
 
   const addPaths = async (paths: string[]) => {
     const images = props.imageInput ? paths.filter((path) => IMAGE_NAME.test(path)) : [];
-    const read = await Promise.all(
-      images.map((path) =>
-        client()
-          .request("workspace.readFile", { cwd: "", path })
-          .then((result) => (result.content.kind === "image" ? { path, content: result.content } : null))
-          .catch(() => null),
-      ),
+    let tooLarge = false;
+    const handled = new Set<string>();
+    const added = await Promise.all(
+      images.map(async (path) => {
+        try {
+          const { id, mimeType, sizeBytes } = await addAttachment(path);
+          handled.add(path);
+          return [{ mimeType, size: sizeBytes, ref: id, url: "" }];
+        } catch (error) {
+          if (error instanceof AttachmentError && error.reason === "tooLarge") {
+            handled.add(path);
+            tooLarge = true;
+          }
+          return [];
+        }
+      }),
     );
-    const inline = read.flatMap((entry) => (entry ? [entry] : []));
-    appendAttachments(inline.map(({ content }) => ({
-      mimeType: content.mimeType,
-      data: content.base64,
-      url: `data:${content.mimeType};base64,${content.base64}`,
-    })));
-    const inlined = new Set(inline.map((entry) => entry.path));
-    mentionPaths(paths.filter((path) => !inlined.has(path)));
+    const rejected = appendAttachments(added.flat());
+    for (const { ref } of rejected) void removeAttachment(ref).catch(() => undefined);
+    if (tooLarge || rejected.length) toast.error(t("composer.imageTooLarge"));
+    mentionPaths(paths.filter((path) => !handled.has(path)));
   };
 
   const attach = () => {
@@ -532,7 +554,7 @@ export function Composer(props: ComposerProps) {
     );
   }, [props.readOnly]);
 
-  const addFiles = async (list: FileList | File[]) => {
+  const addFiles = (list: FileList | File[]) => {
     const all = [...list];
     const images = all.filter(isImageFile);
     if (images.length < all.length) toast.info(t("composer.filesNeedDesktop"));
@@ -541,56 +563,41 @@ export function Composer(props: ComposerProps) {
       toast.info(t("composer.noImages", { agent: props.agentName }));
       return;
     }
-    try {
-      appendAttachments(await Promise.all(images.map(readImage)));
-    } catch {
-      toast.error(t("composer.attachFailed"));
-    }
+    const supported = images.filter((file) => file.type === "" || IMAGE_TYPES.includes(file.type));
+    if (supported.length < images.length) toast.error(t("composer.imageType"));
+    const rejected = appendAttachments(supported.map((file) => ({
+      mimeType: file.type,
+      size: file.size,
+      blob: file,
+      url: URL.createObjectURL(file),
+    })));
+    for (const { url } of rejected) URL.revokeObjectURL(url);
+    if (rejected.length) toast.error(t("composer.imageTooLarge"));
   };
 
   const hasContent = draft.trim().length > 0 || attachments.length > 0;
-  const canSend = hasContent && !props.readOnly && !props.sendBlocked && !sending;
+  const leavingCommand = props.readOnly ? null : threadLeavingCommand(draft, props.commands);
+  const canSend = hasContent && !props.readOnly && !props.sendBlocked && !leavingCommand && !sending;
   const unconfirmed = useStore((s) => !!s.unconfirmedDrafts[props.draftKey]);
   const draftNotice = useStore((s) => s.draftNotices[props.draftKey]);
   const unknownCommand = props.readOnly ? null : unlistedCommand(draft, props.commands, attachments.length);
   const completingCommand = trigger?.kind === "command" && suggestions.length > 0 &&
     !suggestions.some((item) => item.label.toLowerCase() === "/" + unknownCommand?.toLowerCase());
 
-  const submit = async () => {
+  const submit = () => {
     if (!canSend) return;
-    const text = draft;
-    const content: ContentBlock[] = [];
-    if (text.trim()) content.push({ type: "text", text });
-    for (const image of attachments) content.push({ type: "image", mimeType: image.mimeType, data: image.data, uri: null });
-    for (const path of mentioned) if (text.includes(`@${path}`)) content.push({ type: "file", path, name: basename(path) });
-    setSending(true);
-    try {
-      await props.onSubmit(content);
-      actions.updateDraft(props.draftKey, (current) => {
-        const keptAttachments = current.attachments.filter((attachment) => !attachments.includes(attachment));
-        if (current.text === text) {
-          if (caretRef.current?.draftKey === props.draftKey) {
-            caretRef.current = { draftKey: props.draftKey, start: 0, end: 0 };
-          }
-          return { text: "", attachments: keptAttachments, mentioned: [] };
-        }
-        if (text && current.text.startsWith(text)) {
-          const remainder = current.text.slice(text.length).replace(/^\s+/, "");
-          const removed = current.text.length - remainder.length;
-          if (caretRef.current?.draftKey === props.draftKey) {
-            const start = Math.max(0, caretRef.current.start - removed);
-            const end = Math.max(start, caretRef.current.end - removed);
-            caretRef.current = { draftKey: props.draftKey, start, end };
-          }
-          return { text: remainder, attachments: keptAttachments, mentioned: [] };
-        }
-        return { text: current.text, attachments: keptAttachments, mentioned: current.mentioned };
-      });
-    } catch (error) {
-      toast.error(errorMessage(error));
-    } finally {
-      setSending(false);
+    const question = props.onSideQuestion ? sideQuestionOf(draft) : null;
+    if (question !== null && attachments.length > 0) {
+      toast.error(t("side.textOnly"));
+      return;
     }
+    if (caretRef.current?.draftKey === props.draftKey) caretRef.current = { draftKey: props.draftKey, start: 0, end: 0 };
+    if (question === null) {
+      void actions.sendDraft(props.draftKey, props.onSubmit);
+      return;
+    }
+    actions.updateDraft(props.draftKey, () => emptyDraft);
+    props.onSideQuestion?.(question);
   };
 
   const visibleOptions = useMemo(
@@ -620,14 +627,12 @@ export function Composer(props: ComposerProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [overflowKey]);
   const iconProbe = primary.find((option) => option.category !== "model") ?? primary[0];
-  const showStop = !!props.running && !!props.onStop;
-  const contextUsed = props.usage?.lastTurn?.contextUsed ?? props.usage?.lastTurn?.input ?? 0;
-  const { effectiveWindow: contextWindow } = useEffectiveContextWindow({
-    threadId: props.threadId,
-    agentId: props.agent?.id ?? null,
-    options: props.options,
-    usage: props.usage,
-  });
+  const stop = cancellable
+    ? { label: t("composer.cancelSend"), run: () => void actions.cancelSend(props.draftKey) }
+    : props.running && props.onStop
+      ? { label: t("composer.stop"), run: props.onStop }
+      : null;
+  const context = contextLevel(props.usage?.lastTurn);
   const showContext = usePrefs((s) => s.composerShowContext);
   const showLimits = usePrefs((s) => s.composerShowLimits);
   const limits = useMemo(() => rateLimitSource(props.usage, props.agent), [props.usage, props.agent]);
@@ -659,7 +664,7 @@ export function Composer(props: ComposerProps) {
             disabled={sending || !!props.sendBlocked}
             onClick={() => {
               actions.confirmVerbatimResend(props.draftKey);
-              void submit();
+              submit();
             }}
             className="shrink-0 cursor-pointer rounded-md border border-border/80 bg-background/80 px-2 py-0.5 font-medium text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-50"
           >
@@ -675,11 +680,13 @@ export function Composer(props: ComposerProps) {
           </button>
         </div>
       ) : null}
-      {unknownCommand && !completingCommand ? (
+      {leavingCommand || (unknownCommand && !completingCommand) ? (
         <div role="status" className="mb-1.5 flex items-center gap-2 rounded-lg border border-border/70 bg-card/75 px-2.5 py-1 text-xs text-muted-foreground">
           <InfoIcon className="size-3.5 shrink-0" />
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-            {t("composer.unlistedCommand", { command: `/${unknownCommand}`, agent: props.agentName })}
+            {leavingCommand
+              ? t("composer.leavesThread", { command: `/${leavingCommand}` })
+              : t("composer.unlistedCommand", { command: `/${unknownCommand}`, agent: props.agentName })}
           </span>
         </div>
       ) : null}
@@ -704,7 +711,7 @@ export function Composer(props: ComposerProps) {
               key={entry.id}
               className="flex items-center gap-2 rounded-lg border border-border/70 bg-card/75 px-2.5 py-1 text-xs text-muted-foreground"
             >
-              <span className="shrink-0 font-medium text-foreground/80">{t("composer.queued")}</span>
+              <span className="shrink-0 font-medium text-foreground/80">{t(props.running ? "composer.queued" : "composer.queueHeld")}</span>
               <span className="min-w-0 flex-1 truncate">{queuedPreview(entry.content)}</span>
               {props.onCancelQueued ? (
                 <Tip label={t("composer.editQueued")}>
@@ -789,14 +796,19 @@ export function Composer(props: ComposerProps) {
           <div className="flex flex-wrap gap-2 px-3 pt-3">
             {attachments.map((attachment) => (
               <div key={attachment.id} className="group/attachment relative">
-                <button
-                  type="button"
-                  aria-label={t("image.expand")}
-                  onClick={() => actions.openLightbox({ src: attachment.url, alt: t("item.image") })}
-                  className="block cursor-zoom-in rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <img src={attachment.url} alt="" className="size-14 rounded-lg border object-cover" />
-                </button>
+                {attachment.url ? (
+                  <button
+                    type="button"
+                    aria-label={t("image.expand")}
+                    aria-busy={!attachment.ref}
+                    onClick={() => actions.openLightbox({ src: attachment.url, alt: t("item.image") })}
+                    className="block cursor-zoom-in rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <img src={attachment.url} alt="" className={cn("size-14 rounded-lg border object-cover", !attachment.ref && "opacity-60")} />
+                  </button>
+                ) : (
+                  <div role="img" aria-label={t("item.image")} className="size-14 rounded-lg border bg-muted" />
+                )}
                 <button
                   type="button"
                   aria-label={t("composer.removeAttachment")}
@@ -883,12 +895,12 @@ export function Composer(props: ComposerProps) {
             }
             if (sendsMessage(event, usePrefs.getState().sendKey, draft)) {
               event.preventDefault();
-              void submit();
+              submit();
             }
           }}
-          className="block max-h-[calc(var(--lunee-viewport-height,100dvh)*0.4)] min-h-[3.25rem] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-base leading-relaxed text-foreground outline-none placeholder:text-placeholder disabled:cursor-not-allowed sm:text-sm"
+          className="block max-h-[calc(var(--lunee-viewport-height,100dvh)*0.4)] min-h-[46px] w-full resize-none bg-transparent px-4 pt-4 pb-1 text-base leading-[1.4] text-foreground outline-none placeholder:text-placeholder disabled:cursor-not-allowed sm:text-sm"
         />
-        <div className="flex items-end gap-1.5 px-2 pt-1 pb-2">
+        <div className="flex items-end gap-1.5 px-4 pt-2 pb-3">
           <div className="flex min-w-0 flex-1 items-center gap-x-0.5">
             <Menu>
               <Tip label={t("composer.add")}>
@@ -949,12 +961,13 @@ export function Composer(props: ComposerProps) {
                       <SlidersHorizontalIcon />
                     </PopoverTrigger>
                   </Tip>
-                  <PopoverPopup side="top" align="start" className="w-80 p-1.5">
+                  <PopoverPopup side="top" align="start" className="w-80 max-w-[calc(100vw-2rem)] p-1.5">
                     {overflow.map((option) => (
-                      <div key={option.id} className="flex min-w-0 items-center justify-between gap-3 rounded-md ps-2">
-                        <span className="min-w-0 truncate text-sm text-muted-foreground" title={option.description ?? option.name}>
-                          {option.name}
+                      <div key={option.id} className="flex min-w-0 flex-wrap items-center gap-x-3 rounded-md ps-2">
+                        <span className="min-w-0 text-sm text-muted-foreground" title={optionText(t, option.description ?? option.name)}>
+                          {optionText(t, option.name)}
                         </span>
+                        <div className="ms-auto flex min-w-0 max-w-full">
                         {isGroupedModelList(option) ? (
                           <ModelPicker option={option} disabled={props.readOnly} onChange={(value) => props.onOptionChange(option.id, value)} />
                         ) : (
@@ -963,8 +976,10 @@ export function Composer(props: ComposerProps) {
                             defaultValue={props.defaultOptions?.[option.id]}
                             disabled={props.readOnly}
                             onChange={(value) => props.onOptionChange(option.id, value)}
+                            fullWidth
                           />
                         )}
+                        </div>
                       </div>
                     ))}
                   </PopoverPopup>
@@ -998,6 +1013,7 @@ export function Composer(props: ComposerProps) {
           <input
             ref={fileInputRef}
             type="file"
+            accept={IMAGE_TYPES.join(",")}
             multiple
             hidden
             onChange={(event) => {
@@ -1007,30 +1023,30 @@ export function Composer(props: ComposerProps) {
           />
           <div className="flex shrink-0 items-center gap-1.5">
             {showContext ? (
-              <ContextRingButton used={contextUsed} window={contextWindow} usage={props.usage} />
+              <ContextRingButton used={context?.tokens?.used ?? 0} window={context?.tokens?.window ?? 0} usage={props.usage} />
             ) : null}
             {!props.readOnly && window.isSecureContext ? (
-              <VoiceButton disabled={sending} contextTerms={voiceContextTerms} onTranscript={insertTranscript} />
+              <VoiceButton contextTerms={voiceContextTerms} onTranscript={insertTranscript} />
             ) : null}
-            {showStop ? (
-              <Tip label={t("composer.stop")}>
+            {stop ? (
+              <Tip label={stop.label}>
                 <button
                   type="button"
-                  aria-label={t("composer.stop")}
-                  onClick={props.onStop}
+                  aria-label={stop.label}
+                  onClick={stop.run}
                   className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-[0_1px_rgb(255_255_255/16%)] transition-colors hover:bg-destructive sm:size-8"
                 >
                   {stopIcon}
                 </button>
               </Tip>
             ) : null}
-            {!showStop || hasContent ? (
+            {!stop || hasContent ? (
               <Tip label={props.sendBlocked ?? (props.running ? (props.midTurnInput ? t("composer.steer") : t("composer.queue")) : t("composer.send"))}>
                 <button
                   type="button"
                   aria-label={t("composer.send")}
                   disabled={!canSend}
-                  onClick={() => void submit()}
+                  onClick={() => submit()}
                   className="relative flex size-9 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs shadow-message-action/24 transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] enabled:hover:scale-105 enabled:hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none sm:size-8"
                 >
                   {sending ? (
@@ -1065,4 +1081,3 @@ const stopIcon = (
     <rect x="2" y="2" width="8" height="8" rx="1.5" />
   </svg>
 );
-

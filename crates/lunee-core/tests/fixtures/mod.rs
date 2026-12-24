@@ -18,6 +18,7 @@ pub(crate) struct Fake {
     pub cwd: PathBuf,
     pub prompts: Arc<Mutex<Vec<Vec<ContentBlock>>>>,
     pub attaches: AtomicUsize,
+    pub hold_attach: AtomicBool,
     pub detaches: Arc<AtomicUsize>,
     pub shutdowns: AtomicUsize,
     pub background: Arc<AtomicBool>,
@@ -71,6 +72,7 @@ impl Agent for Fake {
                 image_input: true,
                 history_edit: self.history_edit_capabilities(),
                 side_question: true,
+                side_question_history: true,
                 mention_targets: true,
                 session_management: SessionManagement {
                     delete: true,
@@ -155,6 +157,7 @@ impl Agent for Fake {
             )],
             commands: vec![SlashCommand {
                 native: None,
+                leaves_thread: None,
                 name: "help".into(),
                 description: None,
                 input_hint: None,
@@ -324,6 +327,9 @@ impl Agent for Fake {
         _: Option<&Path>,
         sink: EventSink,
     ) -> Result<Arc<dyn Session>> {
+        while self.hold_attach.load(Ordering::Relaxed) {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         self.attaches.fetch_add(1, Ordering::Relaxed);
         Ok(Arc::new(self.session(id, sink)))
     }
@@ -404,9 +410,17 @@ impl FakeSession {
         self.event(SessionEvent::Item(draft(id, kind)));
     }
 
+    /// Items of later turns get ids of their own, so they follow the turn like a real agent's.
+    fn turn_item(&self, id: &str) -> String {
+        match self.prompts.lock().unwrap().len() {
+            0 | 1 => id.into(),
+            turn => format!("{id}-{turn}"),
+        }
+    }
+
     fn request_permission(&self) {
         self.item(
-            "permission",
+            &self.turn_item("permission"),
             ItemKind::Request(InteractionRequest {
                 request_id: "permission".into(),
                 call_id: None,
@@ -426,6 +440,8 @@ impl FakeSession {
                         },
                     ],
                 },
+                blocking: true,
+                expires_at: None,
                 resolution: None,
             }),
         );
@@ -453,6 +469,7 @@ impl FakeSession {
                 stop_reason,
                 usage: None,
                 duration_ms: None,
+                run: lunee_proto::TurnRun::default(),
             },
         );
     }
@@ -492,7 +509,7 @@ impl Session for FakeSession {
     }
 
     async fn interrupt(&self) -> Result<()> {
-        self.end("interrupt", StopReason::Cancelled);
+        self.end(&self.turn_item("interrupt"), StopReason::Cancelled);
         Ok(())
     }
 
@@ -513,15 +530,16 @@ impl Session for FakeSession {
                 request.resolution = Some(resolution.clone());
             }
         }
+        let end = self.turn_item("end");
         self.item(
-            "message",
+            &self.turn_item("message"),
             ItemKind::AgentMessage {
                 text: "Fake stream".into(),
                 streaming: false,
             },
         );
         self.item(
-            "end",
+            &end,
             ItemKind::TurnEnd {
                 stop_reason: StopReason::EndTurn,
                 usage: Some(TokenUsage {
@@ -530,18 +548,20 @@ impl Session for FakeSession {
                     ..Default::default()
                 }),
                 duration_ms: Some(4_000),
+                run: lunee_proto::TurnRun::default(),
             },
         );
         for _ in 0..2 {
             self.event(SessionEvent::TurnConfirmed {
-                end_item_id: "end".into(),
+                end_item_id: end.clone(),
             });
         }
         Ok(())
     }
 
-    async fn side_question(&self, question: &str) -> Result<String> {
-        Ok(format!("Side answer: {question}"))
+    async fn side_question(&self, question: &str, earlier: &[SideAnswer]) -> Result<String> {
+        let earlier: Vec<_> = earlier.iter().map(|side| side.question.as_str()).collect();
+        Ok(format!("Side answer: {question} after {earlier:?}"))
     }
 
     async fn detach(&self) {

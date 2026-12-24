@@ -596,6 +596,7 @@ fn config_option(value: &Value) -> Option<ConfigOption> {
 pub fn command(value: &Value) -> Option<SlashCommand> {
     Some(SlashCommand {
         native: None,
+        leaves_thread: None,
         name: string(value, "name")?,
         description: string(value, "description"),
         input_hint: string(&value["input"], "hint"),
@@ -641,6 +642,9 @@ pub fn patch_tool(tool: &mut ToolCall, value: &Value) {
         string(value, "name").or_else(|| string(&value["_meta"], "cognition.ai/inferenceToolName"))
     {
         tool.name = Some(name);
+    }
+    if tool.kind == ToolKind::Other && tool.name.as_deref() == Some("invoke_subagent") {
+        tool.kind = ToolKind::Agent;
     }
     if let Some(status) = value["status"].as_str() {
         tool.status = match status {
@@ -900,5 +904,40 @@ mod tests {
         assert_eq!(options.len(), 1);
         assert_eq!(options[0].current_value, "bypass");
         assert_eq!(options[0].choices.len(), 2);
+    }
+
+    #[test]
+    fn invoke_subagent_with_other_kind_maps_to_agent() {
+        let mut tool = new_tool("call_1".into());
+        patch_tool(
+            &mut tool,
+            &json!({
+                "toolCallId": "call_1",
+                "name": "invoke_subagent",
+                "kind": "other",
+                "title": "Run invoke_subagent",
+                "status": "in_progress",
+                "rawInput": {
+                    "Role": "Reviewer",
+                    "Prompt": "Review the report",
+                    "TypeName": "self"
+                }
+            }),
+        );
+        assert_eq!(tool.kind, ToolKind::Agent);
+        assert_eq!(tool.name.as_deref(), Some("invoke_subagent"));
+
+        // A follow-up update repeating `kind: "other"` keeps `ToolKind::Agent`.
+        patch_tool(
+            &mut tool,
+            &json!({
+                "toolCallId": "call_1",
+                "name": "invoke_subagent",
+                "kind": "other",
+                "status": "completed"
+            }),
+        );
+        assert_eq!(tool.kind, ToolKind::Agent);
+        assert_eq!(tool.status, ToolStatus::Completed);
     }
 }

@@ -33,6 +33,7 @@ import type {
   BadgeScope,
   NotificationMode,
   NotificationSettings,
+  NotificationSound,
   Pairing,
   Settings,
   StorageKind,
@@ -64,6 +65,7 @@ import {
 import {
   hasPopup,
   hasSound,
+  NOTIFICATION_SOUNDS,
   playNotificationChime,
   resolvedNotificationSettings,
   unlockNotificationAudio,
@@ -109,6 +111,7 @@ import { type SettingsSection, actions, useCanManageHost, useIsLocalDesktop, use
 import { errorMessage, toast } from "~/state/toast";
 import { AgentIcon } from "../AgentIcon";
 import { FolderBrowser } from "../FolderBrowser";
+import { parseEnv, useAgentDraft } from "./agentDraft";
 import { CustomAgents } from "./CustomAgents";
 import { SignInMethods } from "../SignIn";
 import { formatVoiceSize, voiceModelDescription, voiceModelLabel, voiceProgressLabel } from "../chat/VoiceButton";
@@ -431,15 +434,7 @@ function AgentCard({
   const [open, setOpen] = useState(false);
   const canManage = useCanManageHost();
   const current: AgentSettings = settings ?? { enabled: false, binaryPath: null, extraArgs: [], env: {} };
-  const [binary, setBinary] = useState(current.binaryPath ?? "");
-  const [args, setArgs] = useState(current.extraArgs.join("\n"));
-  const [env, setEnv] = useState(Object.entries(current.env).map(([k, v]) => `${k}=${v}`).join("\n"));
-
-  useEffect(() => {
-    setBinary(current.binaryPath ?? "");
-    setArgs(current.extraArgs.join("\n"));
-    setEnv(Object.entries(current.env).map(([k, v]) => `${k}=${v}`).join("\n"));
-  }, [settings]);
+  const { binary, setBinary, args, setArgs, env, setEnv } = useAgentDraft(current);
 
   const provider = agent.auth.provider;
   const authBadge = provider && agent.auth.state !== "required" ? (
@@ -454,18 +449,13 @@ function AgentCard({
     ) : null;
 
   const save = () => {
-    const envMap: Record<string, string> = {};
-    for (const line of env.split("\n")) {
-      const index = line.indexOf("=");
-      if (index > 0) envMap[line.slice(0, index).trim()] = line.slice(index + 1);
-    }
     void onSave({
       agents: {
         [agent.id]: {
           enabled: current.enabled,
           binaryPath: binary.trim() || null,
           extraArgs: args.split("\n").map((a) => a.trim()).filter(Boolean),
-          env: envMap,
+          env: parseEnv(env),
         },
       },
     });
@@ -1867,9 +1857,10 @@ function GeneralSection() {
   const { embeddedCore } = useDesktopChrome();
   const canManage = useCanManageHost();
   const [idle, setIdle] = useState<string>("");
+  const savedIdle = settings?.idleReleaseMinutes;
   useEffect(() => {
-    if (settings) setIdle(String(settings.idleReleaseMinutes));
-  }, [settings]);
+    if (savedIdle !== undefined) setIdle(String(savedIdle));
+  }, [savedIdle]);
   return (
     <section>
       <SectionTitle title={t("settings.general")} />
@@ -2377,14 +2368,23 @@ function NotificationsSection() {
   const alertsOff = notif.mode === "off";
   const modes: NotificationMode[] = ["off", "notifications", "sound", "notifications_and_sound"];
   const modeLabel = (mode: NotificationMode) => t(`settings.notificationsMode.${mode}`);
+  const soundLabel = (sound: NotificationSound) => t(`settings.notificationsSound.${sound}`);
   const patchNotif = (patch: Partial<NotificationSettings>) => void update({ notifications: patch });
+  const playSample = async (sound: NotificationSound) => {
+    const result = await playNotificationChime("complete", sound);
+    if (result === "failed") toast.error(t("settings.notificationsTestSoundFailed"));
+    return result;
+  };
   const testAlert = () => {
-    unlockNotificationAudio();
     if (alertsOff) {
       toast.info(t("settings.notificationsTestOff"));
       return;
     }
-    if (hasSound(notif.mode)) void playNotificationChime("complete");
+    if (hasSound(notif.mode)) {
+      void playSample(notif.sound).then((result) => {
+        if (result === "scheduled" && notif.mode === "sound") toast.success(t("settings.notificationsTestSound"));
+      });
+    }
     if (hasPopup(notif.mode)) {
       if (!remoteClient) {
         void client()
@@ -2396,8 +2396,6 @@ function NotificationsSection() {
       } else {
         toast.info(t("settings.notificationsTestHost"));
       }
-    } else if (notif.mode === "sound") {
-      toast.success(t("settings.notificationsTestSound"));
     }
   };
   return (
@@ -2442,6 +2440,32 @@ function NotificationsSection() {
             </MenuPopup>
           </Menu>
         </Row>
+        {hasSound(notif.mode) ? (
+          <Row label={t("settings.notificationsSound")}>
+            <Menu>
+              <MenuTrigger disabled={disabled} render={<Button size="sm" variant="outline" className="min-w-40 justify-between" />}>
+                <span className="truncate">{soundLabel(notif.sound)}</span>
+                <ChevronDownIcon className="size-3.5 opacity-70" />
+              </MenuTrigger>
+              <MenuPopup align="end" className="w-48">
+                <MenuRadioGroup
+                  value={notif.sound}
+                  onValueChange={(next) => {
+                    const sound = next as NotificationSound;
+                    void playSample(sound);
+                    patchNotif({ sound });
+                  }}
+                >
+                  {NOTIFICATION_SOUNDS.map((sound) => (
+                    <MenuRadioItem key={sound} value={sound} closeOnClick={false}>
+                      {soundLabel(sound)}
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+              </MenuPopup>
+            </Menu>
+          </Row>
+        ) : null}
         {!alertsOff ? (
           <Row label={t("settings.notificationsBackgroundOnly")} hint={t("settings.notificationsBackgroundOnlyHint")}>
             <Switch
@@ -2643,6 +2667,8 @@ function StorageSection() {
                     </>
                   ) : part.kind === "index" ? (
                     <span>{t("storage.indexHint")}</span>
+                  ) : part.kind === "attachments" ? (
+                    <span>{t("storage.attachmentsHint")}</span>
                   ) : null}
                 </span>
               ))}
@@ -2672,6 +2698,7 @@ function StorageSection() {
 const STORAGE_PARTS = {
   index: "storage.index",
   diagnostics: "storage.diagnostics",
+  attachments: "storage.attachments",
   browser: "storage.browser",
   other: "storage.other",
 } as const satisfies Record<StoragePartKind, string>;

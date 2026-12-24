@@ -21,13 +21,15 @@ import {
   SquarePenIcon,
   SquareTerminalIcon,
   SunIcon,
+  PlugIcon,
   UnplugIcon,
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { client } from "~/api/client";
 import type { SearchHit, ThreadSummary } from "~/api/types";
 import { ensureLocale, loadedTranslations, useT } from "~/i18n";
-import { copyThreadAsMarkdown, exportThreadAsMarkdown } from "~/lib/exportThread";
+import { exportThreadAsMarkdown } from "~/lib/exportThread";
+import { canAttach, copyThreadMarkdown } from "./ThreadMenuActions";
 import { relativeTime, samePath } from "~/lib/format";
 import { binding, formatShortcut } from "~/lib/keyboard";
 import { cn } from "~/lib/utils";
@@ -37,7 +39,7 @@ import { actions, hiddenProjectKeys, isCatalogStub, isExcludedCodexThread, useHi
 import { errorMessage, toast } from "~/state/toast";
 import { AgentIcon } from "./AgentIcon";
 import { ThemeSwatchDot, themeDisplayName, usePreviewMode } from "./settings/ThemeStudio";
-import { isQuickChatFolder } from "./sidebar/Sidebar";
+import { isQuickChatFolder } from "~/lib/quickChats";
 import { Kbd, Spinner } from "./ui/primitives";
 
 const THEME_WORDS = [
@@ -345,9 +347,7 @@ export function CommandPalette() {
                     keywords: "copy markdown transcript conversation 复制 对话 导出",
                     run: () => {
                       close();
-                      void copyThreadAsMarkdown(activeSummary, activeAgent?.name ?? activeSummary.agentId)
-                        .then((ok) => ok && toast.success(t("common.copied")))
-                        .catch((error) => toast.error(errorMessage(error)));
+                      copyThreadMarkdown(activeSummary, activeAgent?.name ?? activeSummary.agentId, t);
                     },
                   },
                   {
@@ -394,6 +394,20 @@ export function CommandPalette() {
                     run: () => {
                       close();
                       void actions.openExternal(activeCwd, "folder");
+                    },
+                  },
+                ]
+              : []),
+            ...(canAttach(activeSummary)
+              ? [
+                  {
+                    key: "attach",
+                    icon: <PlugIcon className="size-4 text-muted-foreground" />,
+                    title: t("thread.attach"),
+                    keywords: "attach resume connect",
+                    run: () => {
+                      close();
+                      void actions.attach(activeThreadId);
                     },
                   },
                 ]

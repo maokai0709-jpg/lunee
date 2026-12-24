@@ -32,19 +32,19 @@ import {
   SettingsIcon,
   SquarePenIcon,
   SquareTerminalIcon,
-  UnplugIcon,
   XIcon,
 } from "lucide-react";
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState , useSyncExternalStore } from "react";
-import type { AppInfo, Project, ThreadSummary } from "~/api/types";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { Project, ThreadSummary } from "~/api/types";
 import { useT } from "~/i18n";
 import { normalizePathKey as normalize, relativeTime } from "~/lib/format";
+import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
 import { ariaShortcut, formatShortcut, useBinding } from "~/lib/keyboard";
 import { cn, copyText } from "~/lib/utils";
 import { RpcFailure } from "~/api/protocol";
 import { type SidebarScope, getPrefs, getTabGroups, savePrefs, setSidebarGroupOpen, setSidebarScope, THREAD_SOURCES, usePrefs } from "~/state/prefs";
 import { findGroupRoot, getChildTabIds, getGroupActiveTab, getGroupTabs, getPendingArchiveVersion, isPendingArchive, subscribePendingArchive } from "~/state/tabGroups";
-import { actions, hasUnseenFailure, hiddenProjectKeys, isCatalogStub, needsThreadAttention, useCanManageHost, useIsLocalDesktop, useStore } from "~/state/store";
+import { actions, hasUnseenFailure, hiddenProjectKeys, isCatalogStub, needsThreadAttention, threadAttention, useCanManageHost, useIsLocalDesktop, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { AgentIcon } from "../AgentIcon";
 import { UsageOverviewButton } from "../chat/RateLimits";
@@ -53,7 +53,7 @@ import { FolderBrowser } from "../FolderBrowser";
 import { useNow } from "../hooks";
 import { ProjectMonogram } from "../ProjectMonogram";
 import { RenameDialog } from "../RenameDialog";
-import { ThreadDeleteMenuItem, ThreadResumeMenuItem, toggleThreadArchive } from "../ThreadMenuActions";
+import { ThreadConnectionMenuItem, ThreadCopyMarkdownMenuItem, ThreadDeleteMenuItem, ThreadResumeMenuItem, ThreadUnreadMenuItem, toggleThreadArchive } from "../ThreadMenuActions";
 import { Button } from "../ui/button";
 import {
   ContextMenu,
@@ -82,19 +82,19 @@ const QUICK_KEY = "\u0000quick";
 const rowBase =
   "group/sidebar-row relative flex w-full cursor-pointer select-none items-center gap-2.5 overflow-hidden rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
+const ATTENTION = {
+  running: { Icon: LoaderCircleIcon, className: "text-info-foreground", spin: true, label: "status.running" },
+  input: { Icon: MessageCircleQuestionIcon, className: "text-warning-foreground", spin: false, label: "status.awaiting_input" },
+  error: { Icon: CircleAlertIcon, className: "text-error-foreground", spin: false, label: "status.error" },
+} as const;
+
 /** The word appears only when the row has room to spare, so a status never squeezes the title. */
 function StatusLabel({ thread, iconOnly }: { thread: ThreadSummary; iconOnly?: boolean }) {
   const t = useT();
-  const status =
-    thread.status === "running"
-      ? { Icon: LoaderCircleIcon, className: "text-info-foreground", spin: true }
-      : thread.status === "awaiting_input"
-        ? { Icon: MessageCircleQuestionIcon, className: "text-warning-foreground", spin: false }
-        : hasUnseenFailure(thread)
-          ? { Icon: CircleAlertIcon, className: "text-error-foreground", spin: false }
-          : null;
-  if (!status || thread.status === "idle") return null;
-  const label = t(`status.${thread.status}`);
+  const attention = threadAttention(thread);
+  if (!attention) return null;
+  const status = ATTENTION[attention];
+  const label = t(status.label);
   return (
     <span className={cn("inline-flex items-center gap-1 text-xs font-medium", status.className)} title={label}>
       <status.Icon className={cn("size-3.5", status.spin && "animate-spin")} aria-label={label} />
@@ -125,53 +125,6 @@ type SectionGroup = "older" | "missing" | "archived";
 
 const DAY = 86_400_000;
 
-/** Throwaway checkouts and temp folders: kept out of the main list unless something is happening there. */
-export function isScratchOrTempPath(path: string) {
-  const p = path.replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-  const base = p.split("/").at(-1) ?? "";
-  if (base.startsWith("tmp.") || base.startsWith("scratch-") || base.startsWith("temp-")) return true;
-  return (
-    /(^|\/)\.orchestra(\/|$)/.test(p) ||
-    /(^|\/)\.(?:lunee|vetro)(\/|$)/.test(p) ||
-    /(^|\/)temp(\/|$)/.test(p) ||
-    /^(\/private)?\/tmp(\/|$)/.test(p) ||
-    /^\/var\/folders\//.test(p)
-  );
-}
-
-const QUICK_CHAT_PATHS = [
-  /(?:^|[\\/])Documents[\\/]Codex[\\/]\d{4}-\d{2}-\d{2}(?:[\\/]|$)/i,
-  /(?:^|[\\/])\.codex[\\/]worktrees[\\/]/i,
-  /(?:^|[\\/])Claude-Data[\\/].*[\\/]scratch-workspaces[\\/]/i,
-  /(?:^|[\\/])\.(?:lunee|vetro)[\\/]scratch(?:[\\/]|$)/i,
-];
-
-/** Folders an agent's desktop app or Lunee creates for a one-off quick chat, and the home folder
- * agents fall back to when no project was chosen. */
-function isQuickChatPath(path: string | null, app?: Pick<AppInfo, "quickChatDirs" | "homeDir"> | null) {
-  if (!path || !path.trim()) return true;
-  if (QUICK_CHAT_PATHS.some((pattern) => pattern.test(path))) return true;
-  if (app && normalize(path) === normalize(app.homeDir)) return true;
-  const clean = (value: string) => value.replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-  const target = clean(path);
-  return (app?.quickChatDirs ?? []).some((dir) => {
-    const root = clean(dir);
-    return target === root || target.startsWith(`${root}/`);
-  });
-}
-
-/** Threads in quick chat folders are listed flat under Quick chats instead of as one-thread
- * projects, unless the user pinned, hid or added that folder, which keeps it a project. */
-export function isQuickChatFolder(
-  path: string | null,
-  projects: readonly Pick<Project, "path" | "pinned" | "hidden" | "added">[],
-  app?: Pick<AppInfo, "quickChatDirs" | "homeDir"> | null,
-) {
-  if (!isQuickChatPath(path, app)) return false;
-  const key = normalize(path);
-  return !projects.some((project) => (project.pinned || project.hidden || project.added) && normalize(project.path) === key);
-}
-
 function basename(path: string | null) {
   return (path ?? "").split(/[\\/]/).filter(Boolean).at(-1) ?? "";
 }
@@ -190,12 +143,9 @@ function copy(text: string, t: ReturnType<typeof useT>) {
 function ThreadMenuItems({ thread }: { thread: ThreadSummary }) {
   const t = useT();
   const local = useIsLocalDesktop();
-  const app = useStore((s) => s.app);
   const rename = useContext(RenameContext);
   const remove = useContext(DeleteContext);
   const cwd = thread.cwd?.trim() ? thread.cwd : null;
-  const projects = useStore((s) => s.projects);
-  const quick = isQuickChatFolder(cwd, projects, app);
   const failureId = hasUnseenFailure(thread) ? thread.unseenFailureId : null;
   return (
     <>
@@ -213,29 +163,23 @@ function ThreadMenuItems({ thread }: { thread: ThreadSummary }) {
         {thread.pinned ? <PinOffIcon /> : <PinIcon />}
         {thread.pinned ? t("thread.unpin") : t("thread.pin")}
       </MenuItem>
+      <ThreadUnreadMenuItem thread={thread} />
       <MenuItem onClick={() => toggleThreadArchive(thread, t)}>
         {thread.archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
         {thread.archived ? t("thread.unarchive") : t("thread.archive")}
       </MenuItem>
-      {cwd && (!quick || local) ? (
+      {cwd && local ? (
         <>
           <MenuSeparator />
-          {!quick ? (
-            <MenuItem onClick={() => actions.navigate({ view: "new", projectPath: cwd, agentId: thread.agentId })}>
-              <SquarePenIcon />
-              <span className="min-w-0 truncate">{t("sidebar.newThreadIn", { name: basename(cwd) })}</span>
-            </MenuItem>
-          ) : null}
-          {local ? (
-            <MenuItem onClick={() => void actions.openExternal(cwd, "folder")}>
-              <FolderOpenIcon />
-              {t("open.folder")}
-            </MenuItem>
-          ) : null}
-          {local ? <ThreadResumeMenuItem thread={thread} cwd={cwd} /> : null}
+          <MenuItem onClick={() => void actions.openExternal(cwd, "folder")}>
+            <FolderOpenIcon />
+            {t("open.folder")}
+          </MenuItem>
+          <ThreadResumeMenuItem thread={thread} cwd={cwd} />
         </>
       ) : null}
       <MenuSeparator />
+      <ThreadCopyMarkdownMenuItem thread={thread} />
       <MenuItem onClick={() => copy(thread.nativeId, t)}>
         <CopyIcon />
         {t("thread.copyId")}
@@ -256,12 +200,7 @@ function ThreadMenuItems({ thread }: { thread: ThreadSummary }) {
         <ScrollTextIcon />
         {t("thread.rawLog")}
       </MenuItem>
-      {thread.live ? (
-        <MenuItem onClick={() => void actions.detach(thread.id).then((done) => done && toast.info(t("thread.detached")))}>
-          <UnplugIcon />
-          {t("thread.detach")}
-        </MenuItem>
-      ) : null}
+      <ThreadConnectionMenuItem thread={thread} />
       <ThreadDeleteMenuItem thread={thread} onDelete={remove} />
     </>
   );
@@ -307,6 +246,7 @@ const ThreadRow = memo(function ThreadRow({
   });
   const busy = needsThreadAttention(statusThread);
   const unread = useStore((s) => groupIds.some((id) => !!s.unreadCompleted[id]));
+  const attaching = useStore((s) => groupIds.some((id) => !!s.attaching[id]));
   const toggle = (event: React.SyntheticEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -384,7 +324,9 @@ const ThreadRow = memo(function ThreadRow({
           </span>
         ) : null}
         <span className="ml-auto flex h-6 shrink-0 items-center justify-end gap-1.5 tabular-nums text-secondary-label text-xs">
-          {busy ? (
+          {attaching ? (
+            <Spinner className="size-3.5 text-muted-foreground" aria-label={t("thread.attaching")} />
+          ) : busy ? (
             <StatusLabel thread={statusThread} iconOnly={!!context} />
           ) : (
             <>
@@ -1455,7 +1397,7 @@ export function SidebarContent() {
       const collapsed = !(explicit(project.path) ?? defaultExpanded);
       const attention = !collapsed
         ? null
-        : list.some((thread) => thread.status === "awaiting_input")
+        : list.some((thread) => threadAttention(thread) === "input")
           ? "bg-warning"
           : list.some(hasUnseenFailure)
             ? "bg-destructive"
@@ -1469,6 +1411,7 @@ export function SidebarContent() {
           (thread.status === "idle" || thread.status === "error") &&
           !thread.archived &&
           !thread.pinned &&
+          !thread.openQuestion &&
           !thread.internal,
       ).length;
       out.push({ kind: "project", key: `p:${project.path}`, project, suffix, count: list.length, archivable, collapsed, attention });
