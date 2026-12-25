@@ -1,7 +1,67 @@
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use lunee_agent_api::{AgentError, Result};
 use lunee_proto::rpc::{ErrorCode, ServerEvent, UpdateCheckResult, UpdateInstallResult};
+use serde::Deserialize;
+
+pub const RELEASES_API_LATEST: &str =
+    "https://api.github.com/repos/maokai0709-jpg/lunee/releases/latest";
+pub const RELEASES_API_TAG_BASE: &str =
+    "https://api.github.com/repos/maokai0709-jpg/lunee/releases/tags/";
+pub const RELEASE_TAG_URL: &str = "https://github.com/maokai0709-jpg/lunee/releases/tag/";
+
+#[derive(Debug, Deserialize)]
+struct GithubRelease {
+    tag_name: Option<String>,
+    html_url: Option<String>,
+    body: Option<String>,
+    published_at: Option<String>,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+}
+
+fn http_client() -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .user_agent(concat!("lunee/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|err| AgentError::new(ErrorCode::AgentUnavailable, format!("HTTP client error: {err}")))
+}
+
+fn parse_github_release(current_version: &str, release: &GithubRelease) -> UpdateCheckResult {
+    let empty = UpdateCheckResult {
+        current_version: current_version.to_owned(),
+        latest_version: None,
+        available: false,
+        can_auto_install: false,
+        release_url: None,
+        notes: None,
+        published_at: None,
+    };
+    if release.draft || release.prerelease {
+        return empty;
+    }
+    let Some(raw_tag) = release.tag_name.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    else {
+        return empty;
+    };
+    let latest = normalize_version(raw_tag);
+    let available = is_newer_version(current_version, latest);
+    UpdateCheckResult {
+        current_version: current_version.to_owned(),
+        latest_version: Some(latest.to_owned()),
+        available,
+        can_auto_install: false,
+        release_url: release
+            .html_url
+            .clone()
+            .or_else(|| Some(format!("{RELEASE_TAG_URL}{raw_tag}"))),
+        notes: release.body.as_deref().and_then(release_highlights),
+        published_at: release.published_at.clone(),
+    }
+}
 
 pub type UpdateFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
 
@@ -26,29 +86,92 @@ impl UpdateDriver for GithubReleasesUpdater {
         _publish: Arc<dyn Fn(ServerEvent) + Send + Sync>,
     ) -> UpdateFuture<'_, UpdateInstallResult> {
         Box::pin(async move {
-            Err(AgentError::new(
-                ErrorCode::AgentUnavailable,
-                "Update source is not configured.",
-            ))
+            let check = check_github_latest().await?;
+            if !check.available {
+                return Err(AgentError::new(
+                    ErrorCode::AgentUnavailable,
+                    "No newer release is available.",
+                ));
+            }
+            let url = check.release_url.ok_or_else(|| {
+                AgentError::new(ErrorCode::AgentUnavailable, "Release URL is missing.")
+            })?;
+            open::that_detached(&url).map_err(|err| {
+                AgentError::new(
+                    ErrorCode::AgentUnavailable,
+                    format!("Could not open download page: {err}"),
+                )
+            })?;
+            Ok(UpdateInstallResult {
+                restarting: false,
+                opened_external: true,
+            })
         })
     }
 }
 
 pub async fn check_github_latest() -> Result<UpdateCheckResult> {
-    Ok(UpdateCheckResult {
-        current_version: env!("CARGO_PKG_VERSION").to_owned(),
-        latest_version: None,
-        available: false,
-        can_auto_install: false,
-        release_url: None,
-        notes: None,
-        published_at: None,
-    })
+    let current = env!("CARGO_PKG_VERSION");
+    let response = http_client()?
+        .get(RELEASES_API_LATEST)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|err| {
+            AgentError::new(
+                ErrorCode::AgentUnavailable,
+                format!("Could not reach GitHub Releases: {err}"),
+            )
+        })?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(UpdateCheckResult {
+            current_version: current.to_owned(),
+            latest_version: None,
+            available: false,
+            can_auto_install: false,
+            release_url: None,
+            notes: None,
+            published_at: None,
+        });
+    }
+    if !response.status().is_success() {
+        return Err(AgentError::new(
+            ErrorCode::AgentUnavailable,
+            format!("GitHub Releases returned HTTP {}", response.status()),
+        ));
+    }
+    let release: GithubRelease = response.json().await.map_err(|err| {
+        AgentError::new(
+            ErrorCode::AgentUnavailable,
+            format!("Invalid GitHub Releases response: {err}"),
+        )
+    })?;
+    Ok(parse_github_release(current, &release))
 }
 
 /// The highlights of a published release, for updaters whose own feed carries no notes.
-/// Returns `None` while no update source is configured.
-pub async fn release_notes(_version: &str) -> Option<String> {
+pub async fn release_notes(version: &str) -> Option<String> {
+    let client = http_client().ok()?;
+    let normalized = normalize_version(version);
+    for tag in [format!("v{normalized}"), normalized.to_owned()] {
+        let Ok(response) = client
+            .get(format!("{RELEASES_API_TAG_BASE}{tag}"))
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .await
+        else {
+            continue;
+        };
+        if !response.status().is_success() {
+            continue;
+        }
+        let Ok(release) = response.json::<GithubRelease>().await else {
+            continue;
+        };
+        if let Some(notes) = release.body.as_deref().and_then(release_highlights) {
+            return Some(notes);
+        }
+    }
     None
 }
 
@@ -239,6 +362,39 @@ mod tests {
         assert!(!is_newer_version("0.3.0", "0.3.0-rc.1"));
         assert!(!is_newer_version("0.3.1", "0.3.0"));
         assert!(!is_newer_version("0.3.0", "not-a-version"));
+    }
+
+    #[test]
+    fn parse_github_release_checks_semver_and_notes() {
+        let newer = GithubRelease {
+            tag_name: Some("v0.2.0".to_owned()),
+            html_url: Some("https://github.com/o/r/releases/tag/v0.2.0".to_owned()),
+            body: Some("## What's changed\n- Faster startup.\n\n## Downloads\n- file".to_owned()),
+            published_at: Some("2026-12-25T00:00:00Z".to_owned()),
+            draft: false,
+            prerelease: false,
+        };
+        let parsed = parse_github_release("0.1.1", &newer);
+        assert!(parsed.available);
+        assert!(!parsed.can_auto_install);
+        assert_eq!(parsed.latest_version.as_deref(), Some("0.2.0"));
+        assert_eq!(parsed.notes.as_deref(), Some("- Faster startup."));
+
+        let same = GithubRelease {
+            tag_name: Some("v0.1.1".to_owned()),
+            ..newer
+        };
+        assert!(!parse_github_release("0.1.1", &same).available);
+
+        let draft = GithubRelease {
+            draft: true,
+            tag_name: Some("v0.9.0".to_owned()),
+            html_url: None,
+            body: None,
+            published_at: None,
+            prerelease: false,
+        };
+        assert!(!parse_github_release("0.1.1", &draft).available);
     }
 
     #[test]

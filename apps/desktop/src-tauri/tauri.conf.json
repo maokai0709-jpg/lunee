@@ -12,7 +12,9 @@
   "plugins": {
     "updater": {
       "pubkey": "",
-      "endpoints": [],
+      "endpoints": [
+        "https://github.com/maokai0709-jpg/lunee/releases/latest/download/latest.json"
+      ],
       "windows": {
         "installMode": "passive"
       }
