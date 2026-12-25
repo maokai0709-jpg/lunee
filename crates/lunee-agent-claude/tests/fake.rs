@@ -6,14 +6,14 @@ use std::{
     time::Duration,
 };
 
-use serde_json::{json, Value};
-use tokio::sync::mpsc::{self, unbounded_channel, UnboundedReceiver};
 use lunee_agent_api::{process::SpawnSpec, Agent, SendGate, SessionEvent, StartRequest};
 use lunee_agent_claude::ClaudeAgent;
 use lunee_proto::{
     rpc::ErrorCode, ContentBlock, ItemKind, NoticeLevel, RawDirection, RequestResolution,
     SideAnswer, StopReason, ThreadSource, ThreadStatus, ToolContent, ToolKind, ToolStatus,
 };
+use serde_json::{json, Value};
+use tokio::sync::mpsc::{self, unbounded_channel, UnboundedReceiver};
 
 const PROMPT: &str = "  Original prompt: \"你好\"\r\n\n  ";
 const ID: &str = "00c02626-cafe-4abc-baba-000010000019";

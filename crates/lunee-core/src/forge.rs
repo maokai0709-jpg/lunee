@@ -11,7 +11,11 @@ use crate::{bad_request, internal, workspace_git};
 
 const CLI_TIMEOUT: Duration = Duration::from_secs(20);
 
-async fn run_cli(cwd: &Path, bin: &str, args: &[&str]) -> Result<std::result::Result<String, (bool, String)>> {
+async fn run_cli(
+    cwd: &Path,
+    bin: &str,
+    args: &[&str],
+) -> Result<std::result::Result<String, (bool, String)>> {
     let mut cmd = tokio::process::Command::new(bin);
     cmd.current_dir(cwd)
         .args(args)
@@ -116,7 +120,8 @@ async fn github_status(cwd: &Path, remote_url: String) -> Result<ForgePrStatusRe
             });
         }
     };
-    let v: Value = serde_json::from_str(&raw).map_err(|e| internal(format!("Invalid gh JSON: {e}")))?;
+    let v: Value =
+        serde_json::from_str(&raw).map_err(|e| internal(format!("Invalid gh JSON: {e}")))?;
     let checks = v["statusCheckRollup"]
         .as_array()
         .map(|arr| {
@@ -148,7 +153,10 @@ async fn github_status(cwd: &Path, remote_url: String) -> Result<ForgePrStatusRe
                 .filter_map(|c| {
                     Some(ForgeComment {
                         id: c["id"].as_str().unwrap_or_default().to_owned(),
-                        author: c["author"]["login"].as_str().unwrap_or("unknown").to_owned(),
+                        author: c["author"]["login"]
+                            .as_str()
+                            .unwrap_or("unknown")
+                            .to_owned(),
                         body: c["body"].as_str()?.to_owned(),
                         path: None,
                         line: None,
@@ -177,7 +185,10 @@ async fn github_status(cwd: &Path, remote_url: String) -> Result<ForgePrStatusRe
             author: v["author"]["login"].as_str().map(str::to_owned),
             body: v["body"].as_str().map(str::to_owned),
             mergeable: v["mergeable"].as_str().map(str::to_owned),
-            review_decision: v["reviewDecision"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
+            review_decision: v["reviewDecision"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
             auto_merge: !v["autoMergeRequest"].is_null(),
             checks,
             comments,
@@ -226,7 +237,8 @@ async fn gitlab_status(cwd: &Path, remote_url: String) -> Result<ForgePrStatusRe
             });
         }
     };
-    let v: Value = serde_json::from_str(&raw).map_err(|e| internal(format!("Invalid glab JSON: {e}")))?;
+    let v: Value =
+        serde_json::from_str(&raw).map_err(|e| internal(format!("Invalid glab JSON: {e}")))?;
     Ok(ForgePrStatusResult {
         forge: Some("gitlab".into()),
         cli_available: true,
@@ -252,7 +264,10 @@ async fn gitlab_status(cwd: &Path, remote_url: String) -> Result<ForgePrStatusRe
     })
 }
 
-pub(crate) async fn create_pr(cwd: &Path, params: &ForgePrCreateParams) -> Result<ForgeActionResult> {
+pub(crate) async fn create_pr(
+    cwd: &Path,
+    params: &ForgePrCreateParams,
+) -> Result<ForgeActionResult> {
     let remote = workspace_git::remote_url(cwd)
         .await
         .ok_or_else(|| bad_request("Repository has no origin remote"))?;
@@ -278,7 +293,15 @@ pub(crate) async fn create_pr(cwd: &Path, params: &ForgePrCreateParams) -> Resul
             }
         }
         "gitlab" => {
-            let mut args = vec!["mr", "create", "--title", title, "--description", body, "--yes"];
+            let mut args = vec![
+                "mr",
+                "create",
+                "--title",
+                title,
+                "--description",
+                body,
+                "--yes",
+            ];
             if let Some(base) = params.base_ref.as_deref().filter(|s| !s.is_empty()) {
                 args.push("--target-branch");
                 args.push(base);
@@ -317,7 +340,13 @@ pub(crate) async fn merge_pr(cwd: &Path, params: &ForgePrMergeParams) -> Result<
                 args.push("--auto");
             }
             match run_cli(cwd, "gh", &args).await? {
-                Ok(out) => if out.trim().is_empty() { "Merged".into() } else { out.trim().to_owned() },
+                Ok(out) => {
+                    if out.trim().is_empty() {
+                        "Merged".into()
+                    } else {
+                        out.trim().to_owned()
+                    }
+                }
                 Err((_, e)) => return Err(bad_request(e)),
             }
         }
@@ -332,7 +361,13 @@ pub(crate) async fn merge_pr(cwd: &Path, params: &ForgePrMergeParams) -> Result<
                 args.push("--when-pipeline-succeeds");
             }
             match run_cli(cwd, "glab", &args).await? {
-                Ok(out) => if out.trim().is_empty() { "Merged".into() } else { out.trim().to_owned() },
+                Ok(out) => {
+                    if out.trim().is_empty() {
+                        "Merged".into()
+                    } else {
+                        out.trim().to_owned()
+                    }
+                }
                 Err((_, e)) => return Err(bad_request(e)),
             }
         }

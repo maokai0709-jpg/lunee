@@ -11,14 +11,14 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use serde::Deserialize;
-use serde_json::json;
-use tokio::sync::{watch, Mutex as AsyncMutex};
 use lunee_agent_api::{AgentError, Result};
 use lunee_proto::rpc::{
     AuthSession, ErrorCode, Pairing, RemoteDevice, RemoteSetParams, RemoteStatus, ServerEvent,
     TailscaleStatus,
 };
+use serde::Deserialize;
+use serde_json::json;
+use tokio::sync::{watch, Mutex as AsyncMutex};
 
 use super::{
     lan::{self, LanServer},

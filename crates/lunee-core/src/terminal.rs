@@ -81,7 +81,12 @@ impl TerminalManager {
         events: broadcast::Sender<Arc<ServerEvent>>,
     ) -> Result<TerminalCreateResult> {
         let available = Self::profiles().shells;
-        let shell = match params.shell.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let shell = match params
+            .shell
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             Some(requested) if available.iter().any(|s| s == requested) => requested.to_owned(),
             Some(_) => return Err(bad_request("Requested shell is not in available profiles")),
             None => available
@@ -209,13 +214,13 @@ impl TerminalManager {
                     .map(|status| status.exit_code() as i32);
                 // Only remove if this exact handle is still the active viewer for `out_id`.
                 let mut map = manager.sessions.lock().unwrap();
-                if map.get(&out_id).is_some_and(|cur| Arc::ptr_eq(cur, &handle)) {
+                if map
+                    .get(&out_id)
+                    .is_some_and(|cur| Arc::ptr_eq(cur, &handle))
+                {
                     map.remove(&out_id);
                     drop(map);
-                    let _ = events.send(Arc::new(ServerEvent::TerminalExit {
-                        id: out_id,
-                        code,
-                    }));
+                    let _ = events.send(Arc::new(ServerEvent::TerminalExit { id: out_id, code }));
                 }
             })
             .map_err(internal)?;

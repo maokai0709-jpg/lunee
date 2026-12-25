@@ -6,13 +6,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde_json::{json, Value};
-use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 use lunee_agent_api::{Agent, Session, SessionEvent, StartRequest};
 use lunee_agent_claude::ClaudeAgent;
 use lunee_proto::{
     ContentBlock, InteractionRequest, ItemKind, RawDirection, RequestResolution, StopReason,
 };
+use serde_json::{json, Value};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
 #[tokio::test]
 #[ignore = "Uses installed Claude Code and sends at most three short prompts to Haiku"]

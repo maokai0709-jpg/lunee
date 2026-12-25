@@ -222,9 +222,18 @@ fn read_load_avg() -> [f32; 3] {
         return [0.0, 0.0, 0.0];
     };
     let mut parts = text.split_whitespace();
-    let a = parts.next().and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
-    let b = parts.next().and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
-    let c = parts.next().and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
+    let a = parts
+        .next()
+        .and_then(|s| s.parse::<f32>().ok())
+        .unwrap_or(0.0);
+    let b = parts
+        .next()
+        .and_then(|s| s.parse::<f32>().ok())
+        .unwrap_or(0.0);
+    let c = parts
+        .next()
+        .and_then(|s| s.parse::<f32>().ok())
+        .unwrap_or(0.0);
     [a, b, c]
 }
 
@@ -304,7 +313,9 @@ fn read_mem_info() -> (u64, u64) {
     for line in text.lines() {
         let mut parts = line.split_whitespace();
         let Some(key) = parts.next() else { continue };
-        let Some(val) = parts.next().and_then(|v| v.parse::<u64>().ok()) else { continue };
+        let Some(val) = parts.next().and_then(|v| v.parse::<u64>().ok()) else {
+            continue;
+        };
         match key {
             "MemTotal:" => total_kib = val,
             "MemAvailable:" => avail_kib = Some(val),
@@ -316,7 +327,10 @@ fn read_mem_info() -> (u64, u64) {
     }
     let avail = avail_kib.unwrap_or_else(|| free_kib + buffers_kib + cached_kib);
     let used_kib = total_kib.saturating_sub(avail);
-    (used_kib.saturating_mul(1024), total_kib.saturating_mul(1024))
+    (
+        used_kib.saturating_mul(1024),
+        total_kib.saturating_mul(1024),
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -371,7 +385,9 @@ fn read_net_totals() -> Option<NetTotals> {
     let mut rx_bytes = 0u64;
     let mut tx_bytes = 0u64;
     for line in text.lines().skip(2) {
-        let Some((iface_raw, rest)) = line.split_once(':') else { continue };
+        let Some((iface_raw, rest)) = line.split_once(':') else {
+            continue;
+        };
         let iface = iface_raw.trim();
         if iface == "lo"
             || iface.starts_with("veth")
@@ -397,14 +413,7 @@ fn read_net_totals() -> Option<NetTotals> {
 
 #[cfg(target_os = "macos")]
 fn read_net_totals() -> Option<NetTotals> {
-    let mut mib = [
-        libc::CTL_NET,
-        libc::PF_ROUTE,
-        0,
-        0,
-        libc::NET_RT_IFLIST2,
-        0,
-    ];
+    let mut mib = [libc::CTL_NET, libc::PF_ROUTE, 0, 0, libc::NET_RT_IFLIST2, 0];
     let mut len: libc::size_t = 0;
     let rc = unsafe {
         libc::sysctl(
@@ -541,7 +550,8 @@ fn read_disk_mounts() -> Vec<DiskMountMetrics> {
         }
         let free_bytes = (stat.f_bfree as u64).saturating_mul(block_size);
         let used_bytes = total_bytes.saturating_sub(free_bytes);
-        let used_percent = ((used_bytes as f64 / total_bytes as f64) * 100.0).clamp(0.0, 100.0) as f32;
+        let used_percent =
+            ((used_bytes as f64 / total_bytes as f64) * 100.0).clamp(0.0, 100.0) as f32;
         mounts.push(DiskMountMetrics {
             mount_point,
             fs_type,

@@ -7,13 +7,13 @@ use std::{
     time::Duration,
 };
 
-use serde_json::{json, Value};
 use lunee_agent_api::{
     jsonrpc::{Error, Id, Incoming, Peer, RemoteError, Version},
     process::{Process, SpawnSpec, Stdout},
     WireLog,
 };
 use lunee_proto::{RawDirection, RawEntry};
+use serde_json::{json, Value};
 
 const LINE: &str = r#"{"text":"a \"quote\" and a backslash \\", "unicode":"例"}"#;
 

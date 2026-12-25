@@ -5,14 +5,14 @@ use std::{
     time::Duration,
 };
 
-use serde_json::{json, Value};
-use tokio::sync::mpsc;
 use lunee_agent_acp::{AcpAgent, DeleteCommand, SpawnSpec};
 use lunee_agent_api::{Agent, Session, SessionEvent, StartRequest, WireLog};
 use lunee_proto::{
     rpc::ErrorCode, ContentBlock, ItemKind, PermissionOptionKind, RawDirection, RequestBody,
     RequestResolution, StopReason,
 };
+use serde_json::{json, Value};
+use tokio::sync::mpsc;
 
 fn scratch(agent: &str) -> PathBuf {
     let root = env::var_os("LUNEE_ACP_TEST_ROOT")

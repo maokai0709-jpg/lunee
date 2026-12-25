@@ -1,8 +1,8 @@
+use lunee_agent_api::detection::{search_directories, usable};
 use std::{
     env,
     path::{Path, PathBuf},
 };
-use lunee_agent_api::detection::{search_directories, usable};
 
 const EXE: &str = if cfg!(windows) { "codex.exe" } else { "codex" };
 

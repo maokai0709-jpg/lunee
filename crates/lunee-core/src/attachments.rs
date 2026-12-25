@@ -9,9 +9,9 @@ use std::{
 };
 
 use base64::{engine::general_purpose::STANDARD, Engine};
-use sha2::{Digest, Sha256};
 use lunee_agent_api::Result;
 use lunee_proto::{rpc::Attachment, ContentBlock};
+use sha2::{Digest, Sha256};
 
 use crate::{
     bad_request,

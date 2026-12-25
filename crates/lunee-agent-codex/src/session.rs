@@ -3,8 +3,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use serde_json::{json, Value};
-use tokio::sync::Mutex as AsyncMutex;
 use lunee_agent_api::{
     async_trait, jsonrpc::Id, AgentError, EventSink, ItemDraft, Result, Session, SessionEvent,
     WireLog,
@@ -13,6 +11,8 @@ use lunee_proto::{
     rpc::ErrorCode, ConfigOption, ContentBlock, ItemKind, RateLimit, RequestResolution, SideAnswer,
     ThreadStatus, ThreadUsage, ToolContent,
 };
+use serde_json::{json, Value};
+use tokio::sync::Mutex as AsyncMutex;
 
 use crate::{
     bad_request,

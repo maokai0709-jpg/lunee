@@ -23,13 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: arm64
-            target: aarch64-apple-darwin
-            enabled: ${{ inputs.arch == 'arm64' || inputs.arch == 'both' }}
-          - name: x64
-            target: x86_64-apple-darwin
-            enabled: ${{ inputs.arch == 'x64' || inputs.arch == 'both' }}
+        include: ${{ fromJSON(inputs.arch == 'arm64' && '[{"name":"arm64","target":"aarch64-apple-darwin","enabled":true}]' || inputs.arch == 'x64' && '[{"name":"x64","target":"x86_64-apple-darwin","enabled":true}]' || '[{"name":"arm64","target":"aarch64-apple-darwin","enabled":true},{"name":"x64","target":"x86_64-apple-darwin","enabled":true}]') }}
     steps:
       - name: Skip unselected architecture
         if: matrix.enabled != true

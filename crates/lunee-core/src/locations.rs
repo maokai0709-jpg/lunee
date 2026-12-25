@@ -7,9 +7,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use serde::{Deserialize, Serialize};
 use lunee_agent_api::Result;
 use lunee_proto::rpc::{StorageFolder, StorageKind, StoragePart, StoragePartKind, StorageStatus};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     bad_request, files,

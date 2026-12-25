@@ -5,12 +5,12 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-use serde_json::{json, Value};
 use lunee_agent_api::{AgentError, Result, SessionRecord};
 use lunee_proto::{
     rpc::ErrorCode, ConfigCategory, ConfigChoice, ConfigOption, ContentBlock, SlashCommand,
     ThreadSource, ToolCall, ToolContent, ToolKind, ToolLocation, ToolStatus,
 };
+use serde_json::{json, Value};
 
 pub fn string(value: &Value, key: &str) -> Option<String> {
     value[key].as_str().map(str::to_owned)

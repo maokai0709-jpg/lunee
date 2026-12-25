@@ -18,6 +18,8 @@ use std::{
 
 use fixtures::Fake;
 use futures_util::{SinkExt, StreamExt};
+use lunee_agent_api::Agent;
+use lunee_core::{home::Home, registry::Registry, server::Server, Core};
 use serde_json::{json, Value};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -29,8 +31,6 @@ use tokio_tungstenite::{
     tungstenite::{client::IntoClientRequest, http::HeaderValue, Message},
     MaybeTlsStream, WebSocketStream,
 };
-use lunee_agent_api::Agent;
-use lunee_core::{home::Home, registry::Registry, server::Server, Core};
 
 const REMOTE_HOST: &str = "lunee.example.test:8443";
 const REMOTE_ORIGIN: &str = "https://lunee.example.test:8443";

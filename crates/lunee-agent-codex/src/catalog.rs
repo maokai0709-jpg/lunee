@@ -1,8 +1,8 @@
 use std::{collections::BTreeMap, path::Path};
 
-use serde_json::{json, Value};
 use lunee_agent_api::{AgentError, Result};
 use lunee_proto::{rpc::ErrorCode, ConfigCategory, ConfigChoice, ConfigOption};
+use serde_json::{json, Value};
 
 use crate::{
     bad_request,

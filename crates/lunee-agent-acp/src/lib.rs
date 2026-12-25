@@ -6,8 +6,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde_json::{json, Value};
-use tokio::sync::{Mutex as AsyncMutex, OnceCell};
 use lunee_agent_api::{
     async_trait, process::Process, Agent, AgentError, AgentOptions, EventSink, Result, Session,
     SessionPage, SessionWatch, StartRequest, Transcript, WireLog,
@@ -17,11 +15,13 @@ use lunee_proto::{
     AgentAuth, AgentCapabilities, AgentInfo, AgentKind, AuthMethod, AuthState, ConfigCategory,
     ConfigChoice, ConfigOption,
 };
+use serde_json::{json, Value};
+use tokio::sync::{Mutex as AsyncMutex, OnceCell};
 
 pub use commands::DeleteCommand;
+pub use lunee_agent_api::process::SpawnSpec;
 pub use mapping::ensure_antigravity_turbo_option;
 pub use quota::QuotaCommand;
-pub use lunee_agent_api::process::SpawnSpec;
 
 mod antigravity_history;
 mod codebuddy_history;
@@ -32,8 +32,8 @@ mod kiro_history;
 mod mapping;
 mod omp_history;
 mod qoder_history;
-mod qwen_history;
 mod quota;
+mod qwen_history;
 mod session;
 pub use session::{omp_approval_option, OMP_APPROVAL};
 mod wire;
@@ -450,7 +450,9 @@ impl AcpAgent {
             None
         };
         let runtime = self.runtime_with_prompt(Some(&cwd), runtime_prompt).await?;
-        let session_prompt = system_prompt.flatten().filter(|_| runtime.capabilities.antigravity_system_prompt_append);
+        let session_prompt = system_prompt
+            .flatten()
+            .filter(|_| runtime.capabilities.antigravity_system_prompt_append);
         mapping::prompt(&req.content, &cwd, runtime.capabilities.image)?;
         let mut choices = req.options;
         let permissions = runtime
@@ -937,7 +939,6 @@ impl Runtime {
     }
 }
 
-
 /// Grok reports its model catalogue in the `initialize` response under `_meta.modelState`,
 /// in the same shape as the session `models` field.
 fn model_state_option(state: &Value) -> Option<ConfigOption> {
@@ -1138,11 +1139,7 @@ fn parse_omp_models_json(stdout: &[u8]) -> Option<ConfigOption> {
     let data: Value = serde_json::from_slice(stdout).ok()?;
     let mut seen = std::collections::HashSet::new();
     let choices: Vec<ConfigChoice> = array(&data["models"])
-        .filter(|model| {
-            model["kind"]
-                .as_str()
-                .is_none_or(|kind| kind == "chat")
-        })
+        .filter(|model| model["kind"].as_str().is_none_or(|kind| kind == "chat"))
         .filter_map(|model| {
             let value = string(model, "selector").or_else(|| string(model, "id"))?;
             if value.is_empty() || !seen.insert(value.clone()) {
@@ -2399,7 +2396,10 @@ mod tests {
             normalize_credit_multiplier("x0.00 credits").as_deref(),
             Some("0x")
         );
-        assert_eq!(normalize_credit_multiplier("x0.53").as_deref(), Some("0.53x"));
+        assert_eq!(
+            normalize_credit_multiplier("x0.53").as_deref(),
+            Some("0.53x")
+        );
         assert_eq!(
             normalize_credit_multiplier("x0.7 credits").as_deref(),
             Some("0.7x")

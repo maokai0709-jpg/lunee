@@ -98,7 +98,8 @@ pub(crate) fn list_dir(cwd: &Path, params: &WorkspaceDirParams) -> Result<Worksp
     }
     let show_hidden = params.show_hidden.unwrap_or(false);
     let mut entries = Vec::new();
-    let rd = fs::read_dir(&target).map_err(|e| bad_request(format!("Could not read directory: {e}")))?;
+    let rd =
+        fs::read_dir(&target).map_err(|e| bad_request(format!("Could not read directory: {e}")))?;
     for item in rd {
         let Ok(entry) = item else { continue };
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -126,7 +127,11 @@ pub(crate) fn list_dir(cwd: &Path, params: &WorkspaceDirParams) -> Result<Worksp
             name,
             path: to_slash(&child_rel),
             is_dir: effective.is_dir(),
-            size_bytes: if effective.is_file() { effective.len() } else { 0 },
+            size_bytes: if effective.is_file() {
+                effective.len()
+            } else {
+                0
+            },
             modified_ms: modified_ms(&effective),
             is_symlink,
         });
@@ -146,7 +151,10 @@ pub(crate) fn list_dir(cwd: &Path, params: &WorkspaceDirParams) -> Result<Worksp
     })
 }
 
-pub(crate) fn write_file(cwd: &Path, params: &WorkspaceWriteParams) -> Result<WorkspaceWriteResult> {
+pub(crate) fn write_file(
+    cwd: &Path,
+    params: &WorkspaceWriteParams,
+) -> Result<WorkspaceWriteResult> {
     if params.content.len() > WRITE_LIMIT {
         return Err(bad_request("File exceeds 4 MB write limit"));
     }
@@ -174,7 +182,8 @@ pub(crate) fn write_file(cwd: &Path, params: &WorkspaceWriteParams) -> Result<Wo
         fs::create_dir_all(parent).map_err(internal)?;
     }
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(internal)?;
-    temp.write_all(params.content.as_bytes()).map_err(internal)?;
+    temp.write_all(params.content.as_bytes())
+        .map_err(internal)?;
     temp.flush().map_err(internal)?;
     temp.persist(&target).map_err(|e| internal(e.error))?;
     let meta = fs::metadata(&target).map_err(internal)?;
@@ -288,7 +297,8 @@ pub(crate) fn duplicate_entry(
     }
     let dst = resolve_checked(cwd, &candidate_rel)?;
     if src.is_dir() {
-        copy_dir_recursive(&src, &dst).map_err(|e| bad_request(format!("Duplicate failed: {e}")))?;
+        copy_dir_recursive(&src, &dst)
+            .map_err(|e| bad_request(format!("Duplicate failed: {e}")))?;
     } else {
         fs::copy(&src, &dst).map_err(|e| bad_request(format!("Duplicate failed: {e}")))?;
     }

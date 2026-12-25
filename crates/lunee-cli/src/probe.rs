@@ -5,13 +5,13 @@ use std::{
     sync::Arc,
 };
 
-use tokio::sync::mpsc;
 use lunee_agent_api::{Agent, Session, SessionEvent, StartRequest};
 use lunee_core::Core;
 use lunee_proto::{
     ContentBlock, InteractionRequest, ItemKind, PermissionOptionKind, RequestBody,
     RequestResolution, StopReason,
 };
+use tokio::sync::mpsc;
 
 use crate::{cwd, Result};
 

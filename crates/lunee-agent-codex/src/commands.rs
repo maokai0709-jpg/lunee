@@ -1,8 +1,8 @@
 //! Slash commands of Codex's own terminal UI that its app server offers as methods. Typing one
 //! runs that method on the thread, as the terminal UI does, instead of sending the text.
 
-use serde_json::{json, Value};
 use lunee_proto::{ContentBlock, SlashCommand};
+use serde_json::{json, Value};
 
 pub(crate) enum Command {
     /// `thread/compact/start`: summarize the conversation to free context.

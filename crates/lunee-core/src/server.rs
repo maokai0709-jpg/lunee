@@ -24,6 +24,8 @@ use axum::{
     Json, Router,
 };
 use futures_util::{stream, SinkExt, StreamExt};
+use lunee_agent_api::Result;
+use lunee_proto::rpc::{ErrorCode, HelloParams, RpcRequest, RpcResponse};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::{
@@ -31,8 +33,6 @@ use tokio::{
     net::TcpListener,
     sync::{broadcast, mpsc, watch, Semaphore},
 };
-use lunee_agent_api::Result;
-use lunee_proto::rpc::{ErrorCode, HelloParams, RpcRequest, RpcResponse};
 
 use crate::{attachments, internal, Core};
 
@@ -1066,8 +1066,8 @@ mod port_tests {
     #[tokio::test]
     async fn lagging_websocket_requests_resynchronization_without_closing() {
         use futures_util::{SinkExt, StreamExt};
-        use tokio_tungstenite::{connect_async, tungstenite};
         use lunee_proto::rpc::ServerEvent;
+        use tokio_tungstenite::{connect_async, tungstenite};
 
         let root = tempfile::tempdir().unwrap();
         let home = crate::home::Home::open(root.path().join(".lunee"), root.path().into()).unwrap();
@@ -1359,8 +1359,8 @@ mod port_tests {
     #[tokio::test]
     async fn burst_events_coalesce_resync_without_flooding() {
         use futures_util::{SinkExt, StreamExt};
-        use tokio_tungstenite::{connect_async, tungstenite};
         use lunee_proto::rpc::ServerEvent;
+        use tokio_tungstenite::{connect_async, tungstenite};
 
         let root = tempfile::tempdir().unwrap();
         let home = crate::home::Home::open(root.path().join(".lunee"), root.path().into()).unwrap();

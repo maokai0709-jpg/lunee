@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 
-use serde_json::{json, Map, Number, Value};
 use lunee_agent_api::{jsonrpc::RemoteError, AgentError, Result};
 use lunee_proto::{
     rpc::ErrorCode, InteractionRequest, PermissionOption, PermissionOptionKind, Question,
     QuestionChoice, RequestBody, RequestResolution,
 };
+use serde_json::{json, Map, Number, Value};
 
 use crate::mapping::{array, string};
 

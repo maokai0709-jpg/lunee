@@ -1,10 +1,10 @@
 use std::{collections::HashSet, fs, path::Path, sync::Mutex, time::Duration};
 
+use lunee_agent_api::{session_is_internal, Result};
+use lunee_proto::{rpc::SearchHit, ThreadParent, ThreadSource, ThreadStatus, ThreadSummary};
 use rusqlite::{
     params, Connection, ErrorCode, OptionalExtension, Row, Transaction, TransactionBehavior,
 };
-use lunee_agent_api::{session_is_internal, Result};
-use lunee_proto::{rpc::SearchHit, ThreadParent, ThreadSource, ThreadStatus, ThreadSummary};
 
 use crate::{
     history::Mark,
@@ -2247,8 +2247,8 @@ mod tests {
 
     #[test]
     fn indexing_parent_publishes_parent_when_child_link_gains_call_id() {
-        use serde_json::json;
         use lunee_proto::{ContentBlock, ItemKind, LinkConfidence, ToolCall, ToolKind, ToolStatus};
+        use serde_json::json;
 
         let index = Index::temporary();
         let mut parent = crate::service::summary(

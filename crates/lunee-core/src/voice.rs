@@ -12,8 +12,6 @@ use std::{
 
 use base64::Engine;
 use futures_util::StreamExt;
-use sha2::{Digest, Sha256};
-use tokio::sync::{Mutex as AsyncMutex, RwLock};
 use lunee_agent_api::{
     process::{Process, SpawnSpec},
     AgentError, Result, WireLog,
@@ -25,6 +23,8 @@ use lunee_proto::{
     },
     RawDirection, RawEntry,
 };
+use sha2::{Digest, Sha256};
+use tokio::sync::{Mutex as AsyncMutex, RwLock};
 
 use crate::{bad_request, internal, locations::Moved};
 

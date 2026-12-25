@@ -1,8 +1,4 @@
-use std::{
-    path::Path,
-    process::Stdio,
-    time::Duration,
-};
+use std::{path::Path, process::Stdio, time::Duration};
 
 use lunee_agent_api::Result;
 use lunee_proto::rpc::{
@@ -106,7 +102,17 @@ async fn repo_root(cwd: &Path) -> Result<std::path::PathBuf> {
 }
 
 pub(crate) async fn detect_base_ref(root: &Path, branch: Option<&str>) -> Option<String> {
-    if let Some(sym) = git_opt(root, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).await {
+    if let Some(sym) = git_opt(
+        root,
+        &[
+            "symbolic-ref",
+            "--quiet",
+            "--short",
+            "refs/remotes/origin/HEAD",
+        ],
+    )
+    .await
+    {
         if branch.is_none_or(|b| sym != format!("origin/{b}") && sym != b) {
             return Some(sym);
         }
@@ -115,7 +121,10 @@ pub(crate) async fn detect_base_ref(root: &Path, branch: Option<&str>) -> Option
         if branch == Some(candidate) {
             continue;
         }
-        if git_opt(root, &["rev-parse", "--verify", "--quiet", candidate]).await.is_some() {
+        if git_opt(root, &["rev-parse", "--verify", "--quiet", candidate])
+            .await
+            .is_some()
+        {
             return Some(candidate.to_owned());
         }
     }
@@ -199,7 +208,8 @@ fn apply_numstat(files: &mut [GitFileChange], bytes: &[u8]) {
         }
         let line = String::from_utf8_lossy(entry);
         let mut cols = line.splitn(3, '\t');
-        let (Some(add_s), Some(del_s), Some(path_s)) = (cols.next(), cols.next(), cols.next()) else {
+        let (Some(add_s), Some(del_s), Some(path_s)) = (cols.next(), cols.next(), cols.next())
+        else {
             continue;
         };
         let path = if path_s.is_empty() {
@@ -263,7 +273,12 @@ pub(crate) async fn status_rich(cwd: &Path) -> Result<GitStatusResult> {
 
     let v2 = git_exec(
         &root,
-        &["status", "--porcelain=v2", "--branch", "--ignore-submodules=dirty"],
+        &[
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "--ignore-submodules=dirty",
+        ],
         GIT_READ_TIMEOUT,
     )
     .await?;
@@ -291,7 +306,10 @@ pub(crate) async fn status_rich(cwd: &Path) -> Result<GitStatusResult> {
         (Vec::new(), 0)
     };
     if !files.is_empty() {
-        let base = if git_opt(&root, &["rev-parse", "--verify", "HEAD"]).await.is_some() {
+        let base = if git_opt(&root, &["rev-parse", "--verify", "HEAD"])
+            .await
+            .is_some()
+        {
             "HEAD".to_owned()
         } else {
             git_opt(&root, &["hash-object", "-t", "tree", "--stdin"])
@@ -354,7 +372,10 @@ pub(crate) async fn status_rich(cwd: &Path) -> Result<GitStatusResult> {
     })
 }
 
-pub(crate) async fn list_changes(cwd: &Path, params: &GitChangesParams) -> Result<GitChangesResult> {
+pub(crate) async fn list_changes(
+    cwd: &Path,
+    params: &GitChangesParams,
+) -> Result<GitChangesResult> {
     let root = repo_root(cwd).await?;
     let mode = params.mode.unwrap_or(GitDiffMode::Uncommitted);
     if mode == GitDiffMode::Uncommitted {
@@ -390,9 +411,23 @@ pub(crate) async fn list_changes(cwd: &Path, params: &GitChangesParams) -> Resul
         range.clone()
     };
     let ns_args = if mode == GitDiffMode::All {
-        vec!["diff", "--name-status", "-z", "--find-renames", &merge_base, "--"]
+        vec![
+            "diff",
+            "--name-status",
+            "-z",
+            "--find-renames",
+            &merge_base,
+            "--",
+        ]
     } else {
-        vec!["diff", "--name-status", "-z", "--find-renames", &range, "--"]
+        vec![
+            "diff",
+            "--name-status",
+            "-z",
+            "--find-renames",
+            &range,
+            "--",
+        ]
     };
     let ns_out = git_exec(&root, &ns_args, GIT_READ_TIMEOUT).await?;
     let mut files = if ns_out.status.success() {
@@ -401,7 +436,14 @@ pub(crate) async fn list_changes(cwd: &Path, params: &GitChangesParams) -> Resul
         Vec::new()
     };
     let num_args = if mode == GitDiffMode::All {
-        vec!["diff", "--numstat", "-z", "--find-renames", &merge_base, "--"]
+        vec![
+            "diff",
+            "--numstat",
+            "-z",
+            "--find-renames",
+            &merge_base,
+            "--",
+        ]
     } else {
         vec!["diff", "--numstat", "-z", "--find-renames", &range, "--"]
     };
@@ -420,12 +462,7 @@ pub(crate) async fn list_changes(cwd: &Path, params: &GitChangesParams) -> Resul
 pub(crate) async fn diff_extended(cwd: &Path, params: &GitDiffParams) -> Result<GitDiffResult> {
     let root = repo_root(cwd).await?;
     let path = validate_rel_file(&params.path)?;
-    let mut args = vec![
-        "diff",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--unified=3",
-    ];
+    let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--unified=3"];
     if params.hide_whitespace.unwrap_or(false) {
         args.push("-w");
     }
@@ -433,7 +470,11 @@ pub(crate) async fn diff_extended(cwd: &Path, params: &GitDiffParams) -> Result<
     let base_owned;
     if let Some(ref sha) = params.commit_sha {
         let sha = validate_ref(sha)?;
-        let ws_flag = if params.hide_whitespace.unwrap_or(false) { "-w" } else { "--unified=3" };
+        let ws_flag = if params.hide_whitespace.unwrap_or(false) {
+            "-w"
+        } else {
+            "--unified=3"
+        };
         let out = if params.compare_head.unwrap_or(false) {
             git_exec(
                 &root,
@@ -491,7 +532,10 @@ pub(crate) async fn diff_extended(cwd: &Path, params: &GitDiffParams) -> Result<
     } else {
         match mode {
             GitDiffMode::Uncommitted => {
-                if git_opt(&root, &["rev-parse", "--verify", "HEAD"]).await.is_some() {
+                if git_opt(&root, &["rev-parse", "--verify", "HEAD"])
+                    .await
+                    .is_some()
+                {
                     args.push("HEAD");
                 }
             }
@@ -580,7 +624,11 @@ pub(crate) async fn commits(
     let range = base.as_ref().map(|b| format!("{b}..HEAD"));
     let mut args = vec![
         "log",
-        if all_refs { "--max-count=120" } else { "--max-count=50" },
+        if all_refs {
+            "--max-count=120"
+        } else {
+            "--max-count=50"
+        },
         "--format=%H%x1f%h%x1f%s%x1f%an%x1f%ct%x1f%P%x1f%D",
     ];
     if all_refs {
@@ -660,7 +708,13 @@ fn worktree_path_for_branch(porcelain: &str, branch: &str) -> Option<(String, bo
 pub(crate) async fn delete_branch(cwd: &Path, branch: &str) -> Result<GitOpResult> {
     let root = repo_root(cwd).await?;
     let branch = validate_ref(branch)?;
-    if let Ok(wt_out) = git_exec(&root, &["worktree", "list", "--porcelain"], GIT_READ_TIMEOUT).await {
+    if let Ok(wt_out) = git_exec(
+        &root,
+        &["worktree", "list", "--porcelain"],
+        GIT_READ_TIMEOUT,
+    )
+    .await
+    {
         if wt_out.status.success() {
             let text = String::from_utf8_lossy(&wt_out.stdout);
             if let Some((wt_path, is_main)) = worktree_path_for_branch(&text, &branch) {
@@ -689,50 +743,49 @@ pub(crate) async fn delete_branch(cwd: &Path, branch: &str) -> Result<GitOpResul
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn delete_branch_removes_clean_linked_worktree_first() {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = dir.path().join("repo");
-        let wt = dir.path().join("wt-feature");
-        std::fs::create_dir_all(&repo).unwrap();
-        git_ok(&repo, &["init", "-b", "main"], GIT_MUT_TIMEOUT).await.unwrap();
-        git_ok(&repo, &["config", "user.email", "test@example.com"], GIT_MUT_TIMEOUT).await.unwrap();
-        git_ok(&repo, &["config", "user.name", "Test"], GIT_MUT_TIMEOUT).await.unwrap();
-        std::fs::write(repo.join("README.md"), "hello\n").unwrap();
-        git_ok(&repo, &["add", "."], GIT_MUT_TIMEOUT).await.unwrap();
-        git_ok(&repo, &["commit", "-m", "init"], GIT_MUT_TIMEOUT).await.unwrap();
-        git_ok(&repo, &["worktree", "add", "-b", "lunee/wt-test", wt.to_str().unwrap()], GIT_MUT_TIMEOUT).await.unwrap();
-        assert!(wt.exists());
-
-        let res = delete_branch(&repo, "lunee/wt-test").await.unwrap();
-        assert!(!wt.exists());
-        assert!(res.message.contains("lunee/wt-test"));
-        assert!(git_opt(&repo, &["show-ref", "--verify", "refs/heads/lunee/wt-test"]).await.is_none());
-    }
-}
-
-pub(crate) async fn commit_files(cwd: &Path, sha: &str, compare_head: bool) -> Result<GitCommitFilesResult> {
+pub(crate) async fn commit_files(
+    cwd: &Path,
+    sha: &str,
+    compare_head: bool,
+) -> Result<GitCommitFilesResult> {
     let root = repo_root(cwd).await?;
     let sha = validate_ref(sha)?;
-    let subject = git_ok(&root, &["show", "-s", "--format=%s", &sha], GIT_READ_TIMEOUT)
-        .await?
-        .trim()
-        .to_owned();
+    let subject = git_ok(
+        &root,
+        &["show", "-s", "--format=%s", &sha],
+        GIT_READ_TIMEOUT,
+    )
+    .await?
+    .trim()
+    .to_owned();
     let ns_out = if compare_head {
         git_exec(
             &root,
-            &["diff", "--name-status", "-r", "-z", "--find-renames", &sha, "HEAD"],
+            &[
+                "diff",
+                "--name-status",
+                "-r",
+                "-z",
+                "--find-renames",
+                &sha,
+                "HEAD",
+            ],
             GIT_READ_TIMEOUT,
         )
         .await?
     } else {
         git_exec(
             &root,
-            &["diff-tree", "--no-commit-id", "--name-status", "-r", "-z", "--find-renames", "--root", &sha],
+            &[
+                "diff-tree",
+                "--no-commit-id",
+                "--name-status",
+                "-r",
+                "-z",
+                "--find-renames",
+                "--root",
+                &sha,
+            ],
             GIT_READ_TIMEOUT,
         )
         .await?
@@ -745,14 +798,31 @@ pub(crate) async fn commit_files(cwd: &Path, sha: &str, compare_head: bool) -> R
     let num_res = if compare_head {
         git_exec(
             &root,
-            &["diff", "--numstat", "-r", "-z", "--find-renames", &sha, "HEAD"],
+            &[
+                "diff",
+                "--numstat",
+                "-r",
+                "-z",
+                "--find-renames",
+                &sha,
+                "HEAD",
+            ],
             GIT_READ_TIMEOUT,
         )
         .await
     } else {
         git_exec(
             &root,
-            &["diff-tree", "--no-commit-id", "--numstat", "-r", "-z", "--find-renames", "--root", &sha],
+            &[
+                "diff-tree",
+                "--no-commit-id",
+                "--numstat",
+                "-r",
+                "-z",
+                "--find-renames",
+                "--root",
+                &sha,
+            ],
             GIT_READ_TIMEOUT,
         )
         .await
@@ -762,7 +832,11 @@ pub(crate) async fn commit_files(cwd: &Path, sha: &str, compare_head: bool) -> R
             apply_numstat(&mut files, &num_out.stdout);
         }
     }
-    Ok(GitCommitFilesResult { sha, subject, files })
+    Ok(GitCommitFilesResult {
+        sha,
+        subject,
+        files,
+    })
 }
 
 pub(crate) async fn stage(cwd: &Path, params: &GitStageParams) -> Result<GitOpResult> {
@@ -779,7 +853,10 @@ pub(crate) async fn stage(cwd: &Path, params: &GitStageParams) -> Result<GitOpRe
         if paths.is_empty() {
             return Err(bad_request("No files specified"));
         }
-        let validated: Vec<String> = paths.iter().map(|p| validate_rel_file(p)).collect::<Result<_>>()?;
+        let validated: Vec<String> = paths
+            .iter()
+            .map(|p| validate_rel_file(p))
+            .collect::<Result<_>>()?;
         let mut args = if unstage {
             vec!["reset", "HEAD", "--"]
         } else {
@@ -791,7 +868,11 @@ pub(crate) async fn stage(cwd: &Path, params: &GitStageParams) -> Result<GitOpRe
         git_ok(&root, &args, GIT_MUT_TIMEOUT).await?;
     }
     Ok(GitOpResult {
-        message: if unstage { "Unstaged".into() } else { "Staged".into() },
+        message: if unstage {
+            "Unstaged".into()
+        } else {
+            "Staged".into()
+        },
         status: status_rich(&root).await?,
     })
 }
@@ -833,7 +914,9 @@ pub(crate) async fn pull(cwd: &Path) -> Result<GitOpResult> {
 
 pub(crate) async fn push(cwd: &Path) -> Result<GitOpResult> {
     let root = repo_root(cwd).await?;
-    let has_upstream = git_opt(&root, &["rev-parse", "--abbrev-ref", "@{upstream}"]).await.is_some();
+    let has_upstream = git_opt(&root, &["rev-parse", "--abbrev-ref", "@{upstream}"])
+        .await
+        .is_some();
     let out = if has_upstream {
         git_ok(&root, &["push"], GIT_MUT_TIMEOUT).await?
     } else {
@@ -843,7 +926,11 @@ pub(crate) async fn push(cwd: &Path) -> Result<GitOpResult> {
         git_ok(&root, &["push", "-u", "origin", &branch], GIT_MUT_TIMEOUT).await?
     };
     Ok(GitOpResult {
-        message: if out.trim().is_empty() { "Pushed".into() } else { out.lines().next().unwrap_or("Pushed").to_owned() },
+        message: if out.trim().is_empty() {
+            "Pushed".into()
+        } else {
+            out.lines().next().unwrap_or("Pushed").to_owned()
+        },
         status: status_rich(&root).await?,
     })
 }
@@ -866,10 +953,14 @@ pub(crate) async fn discard(cwd: &Path, params: &GitDiscardParams) -> Result<Git
                 .as_deref()
                 .ok_or_else(|| bad_request("File path is required"))?,
         )?;
-        let tracked = git_exec(&root, &["ls-files", "--error-unmatch", "--", &rel], GIT_READ_TIMEOUT)
-            .await?
-            .status
-            .success();
+        let tracked = git_exec(
+            &root,
+            &["ls-files", "--error-unmatch", "--", &rel],
+            GIT_READ_TIMEOUT,
+        )
+        .await?
+        .status
+        .success();
         if tracked {
             let _ = git_exec(&root, &["reset", "HEAD", "--", &rel], GIT_MUT_TIMEOUT).await?;
             git_ok(&root, &["checkout", "--", &rel], GIT_MUT_TIMEOUT).await?;
@@ -885,7 +976,12 @@ pub(crate) async fn discard(cwd: &Path, params: &GitDiscardParams) -> Result<Git
 
 pub(crate) async fn stash_list(cwd: &Path) -> Result<GitStashListResult> {
     let root = repo_root(cwd).await?;
-    let out = git_exec(&root, &["stash", "list", "--format=%gd%x1f%gs"], GIT_READ_TIMEOUT).await?;
+    let out = git_exec(
+        &root,
+        &["stash", "list", "--format=%gd%x1f%gs"],
+        GIT_READ_TIMEOUT,
+    )
+    .await?;
     let stashes = if out.status.success() {
         String::from_utf8_lossy(&out.stdout)
             .lines()
@@ -922,7 +1018,12 @@ pub(crate) async fn stash_save(cwd: &Path, params: &GitStashSaveParams) -> Resul
     if params.include_untracked.unwrap_or(true) {
         args.push("-u");
     }
-    if let Some(msg) = params.message.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(msg) = params
+        .message
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         args.push("-m");
         args.push(msg);
     }
@@ -948,10 +1049,18 @@ pub(crate) async fn stash_pop(cwd: &Path, params: &GitStashPopParams) -> Result<
     })
 }
 
-pub(crate) async fn rename_branch(cwd: &Path, params: &GitRenameBranchParams) -> Result<GitOpResult> {
+pub(crate) async fn rename_branch(
+    cwd: &Path,
+    params: &GitRenameBranchParams,
+) -> Result<GitOpResult> {
     let root = repo_root(cwd).await?;
     let branch = validate_ref(&params.branch)?;
-    git_ok(&root, &["check-ref-format", "--branch", &branch], GIT_READ_TIMEOUT).await?;
+    git_ok(
+        &root,
+        &["check-ref-format", "--branch", &branch],
+        GIT_READ_TIMEOUT,
+    )
+    .await?;
     git_ok(&root, &["branch", "-m", &branch], GIT_MUT_TIMEOUT).await?;
     Ok(GitOpResult {
         message: format!("Renamed branch to {branch}"),
@@ -969,7 +1078,10 @@ pub(crate) async fn merge(cwd: &Path, params: &GitMergeParams) -> Result<GitOpRe
     })
 }
 
-pub(crate) async fn commit_action(cwd: &Path, params: &GitCommitActionParams) -> Result<GitOpResult> {
+pub(crate) async fn commit_action(
+    cwd: &Path,
+    params: &GitCommitActionParams,
+) -> Result<GitOpResult> {
     let root = repo_root(cwd).await?;
     let target = validate_ref(&params.target)?;
     let message = match params.action {
@@ -980,20 +1092,33 @@ pub(crate) async fn commit_action(cwd: &Path, params: &GitCommitActionParams) ->
         GitCommitActionKind::CreateBranch => {
             let raw = params.name.as_deref().unwrap_or("");
             let name = validate_ref(raw)?;
-            git_ok(&root, &["check-ref-format", "--branch", &name], GIT_READ_TIMEOUT).await?;
+            git_ok(
+                &root,
+                &["check-ref-format", "--branch", &name],
+                GIT_READ_TIMEOUT,
+            )
+            .await?;
             git_ok(&root, &["checkout", "-b", &name, &target], GIT_MUT_TIMEOUT).await?;
             format!("Created and switched to branch {name}")
         }
         GitCommitActionKind::CreateTag => {
             let raw = params.name.as_deref().unwrap_or("");
             let name = validate_ref(raw)?;
-            git_ok(&root, &["check-ref-format", &format!("refs/tags/{name}")], GIT_READ_TIMEOUT).await?;
+            git_ok(
+                &root,
+                &["check-ref-format", &format!("refs/tags/{name}")],
+                GIT_READ_TIMEOUT,
+            )
+            .await?;
             git_ok(&root, &["tag", &name, &target], GIT_MUT_TIMEOUT).await?;
             format!("Created tag {name}")
         }
         GitCommitActionKind::CherryPick => {
             let out = git_ok(&root, &["cherry-pick", &target], GIT_MUT_TIMEOUT).await?;
-            out.lines().next().unwrap_or("Cherry-picked commit").to_owned()
+            out.lines()
+                .next()
+                .unwrap_or("Cherry-picked commit")
+                .to_owned()
         }
         GitCommitActionKind::Revert => {
             let out = git_ok(&root, &["revert", "--no-edit", &target], GIT_MUT_TIMEOUT).await?;
@@ -1013,11 +1138,68 @@ pub(crate) async fn commit_action(cwd: &Path, params: &GitCommitActionParams) ->
         }
         GitCommitActionKind::Rebase => {
             let out = git_ok(&root, &["rebase", &target], GIT_MUT_TIMEOUT).await?;
-            out.lines().next().unwrap_or("Rebased onto target").to_owned()
+            out.lines()
+                .next()
+                .unwrap_or("Rebased onto target")
+                .to_owned()
         }
     };
     Ok(GitOpResult {
         message,
         status: status_rich(&root).await?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn delete_branch_removes_clean_linked_worktree_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let wt = dir.path().join("wt-feature");
+        std::fs::create_dir_all(&repo).unwrap();
+        git_ok(&repo, &["init", "-b", "main"], GIT_MUT_TIMEOUT)
+            .await
+            .unwrap();
+        git_ok(
+            &repo,
+            &["config", "user.email", "test@example.com"],
+            GIT_MUT_TIMEOUT,
+        )
+        .await
+        .unwrap();
+        git_ok(&repo, &["config", "user.name", "Test"], GIT_MUT_TIMEOUT)
+            .await
+            .unwrap();
+        std::fs::write(repo.join("README.md"), "hello\n").unwrap();
+        git_ok(&repo, &["add", "."], GIT_MUT_TIMEOUT).await.unwrap();
+        git_ok(&repo, &["commit", "-m", "init"], GIT_MUT_TIMEOUT)
+            .await
+            .unwrap();
+        git_ok(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "lunee/wt-test",
+                wt.to_str().unwrap(),
+            ],
+            GIT_MUT_TIMEOUT,
+        )
+        .await
+        .unwrap();
+        assert!(wt.exists());
+
+        let res = delete_branch(&repo, "lunee/wt-test").await.unwrap();
+        assert!(!wt.exists());
+        assert!(res.message.contains("lunee/wt-test"));
+        assert!(
+            git_opt(&repo, &["show-ref", "--verify", "refs/heads/lunee/wt-test"])
+                .await
+                .is_none()
+        );
+    }
 }

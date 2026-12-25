@@ -6,11 +6,11 @@ use std::{
     time::UNIX_EPOCH,
 };
 
+use lunee_agent_api::{AgentError, ItemDraft, Result, SessionEvent, SessionRecord, Transcript};
+use lunee_proto::{rpc::ErrorCode, ContentBlock, ThreadSource, ThreadUsage, TokenUsage};
 use memchr::memmem;
 use serde::Deserialize;
 use serde_json::Value;
-use lunee_agent_api::{AgentError, ItemDraft, Result, SessionEvent, SessionRecord, Transcript};
-use lunee_proto::{rpc::ErrorCode, ContentBlock, ThreadSource, ThreadUsage, TokenUsage};
 
 use crate::{
     bad_request,
@@ -855,10 +855,10 @@ fn trim_start(bytes: &[u8]) -> &[u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use lunee_proto::{
         ItemKind, NoticeLevel, StopReason, ToolCall, ToolContent, ToolStatus, TurnRun,
     };
+    use serde_json::json;
 
     fn read_fixture(rows: &str) -> Transcript {
         let root = tempfile::tempdir().unwrap();

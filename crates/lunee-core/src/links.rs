@@ -1,12 +1,12 @@
 use std::{collections::HashMap, fs::File, io::Read, path::Path};
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use lunee_agent_api::ItemDraft;
 use lunee_proto::{
     ContentBlock, ItemKind, LinkConfidence, ThreadParent, ThreadSource, ThreadSummary, ToolCall,
     ToolContent, ToolKind, ToolStatus,
 };
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::files;
 
@@ -1562,8 +1562,8 @@ session_id={}",
 
     #[test]
     fn projection_uses_turn_end_timestamp_across_native_fork_point_turn_ids() {
-        use serde_json::json;
         use lunee_proto::{StopReason, ThreadStatus};
+        use serde_json::json;
 
         let summary = ThreadSummary {
             id: "antigravity:parent".into(),
@@ -1686,8 +1686,8 @@ session_id={}",
 
     #[test]
     fn antigravity_live_invoke_subagent_links_by_prompt_and_ignores_send_message() {
-        use serde_json::json;
         use lunee_proto::ThreadStatus;
+        use serde_json::json;
 
         let parent = ThreadSummary {
             id: "antigravity:parent".into(),

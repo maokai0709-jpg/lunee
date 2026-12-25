@@ -7,9 +7,6 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq;
 use lunee_agent_api::{AgentError, Result};
 use lunee_proto::{
     rpc::{
@@ -17,6 +14,9 @@ use lunee_proto::{
     },
     RateLimit, RawEntry, SideAnswer,
 };
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 
 use crate::{internal, now};
 

@@ -80,12 +80,7 @@ fn cmd(bin: &Path) -> std::process::Command {
     c
 }
 
-pub(crate) fn run(
-    bin: &Path,
-    cwd: &Path,
-    shell: &str,
-    name: Option<&str>,
-) -> Result<String> {
+pub(crate) fn run(bin: &Path, cwd: &Path, shell: &str, name: Option<&str>) -> Result<String> {
     let mut c = cmd(bin);
     c.args([
         "run",
@@ -133,7 +128,11 @@ pub(crate) fn run(
         .as_str()
         .or_else(|| val["terminal"]["address"].as_str())
         .or_else(|| val["id"].as_str())
-        .ok_or_else(|| internal(format!("Missing terminal address in herdr-core output: {text}")))?;
+        .ok_or_else(|| {
+            internal(format!(
+                "Missing terminal address in herdr-core output: {text}"
+            ))
+        })?;
     Ok(addr.to_owned())
 }
 

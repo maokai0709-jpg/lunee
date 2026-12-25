@@ -8,11 +8,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tokio::sync::{mpsc, Mutex as AsyncMutex};
 use lunee_agent_api::{
     AgentError, ItemDraft, Result, SendGate, Session, SessionEvent, StartRequest, Transcript,
 };
 use lunee_proto::{rpc::*, *};
+use tokio::sync::{mpsc, Mutex as AsyncMutex};
 
 use crate::{
     bad_request, collapsed, internal, links::Projection, not_found, now, page_limit,
@@ -692,7 +692,12 @@ impl Core {
         };
         let title = inherited_title.clone().unwrap_or(user_title);
 
-        let cwd = match source_summary.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let cwd = match source_summary
+            .cwd
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             Some(path) => crate::files::directory(Path::new(path))?,
             None => self.home.create_scratch_dir(&title)?,
         };
@@ -707,11 +712,18 @@ impl Core {
             &source_items,
         ) {
             if let Some(ContentBlock::Text { text }) = content.first_mut() {
-                *text = format!("{summary_block}
+                *text = format!(
+                    "{summary_block}
 
-{text}");
+{text}"
+                );
             } else {
-                content.insert(0, ContentBlock::Text { text: summary_block });
+                content.insert(
+                    0,
+                    ContentBlock::Text {
+                        text: summary_block,
+                    },
+                );
             }
         }
 
@@ -3985,6 +3997,120 @@ impl Sessions {
     }
 }
 
+const HANDOFF_TAIL_LIMIT: usize = 80;
+const HANDOFF_MAX_CHARS: usize = 24_000;
+const HANDOFF_OMITTED_MARKER: &str = "[Earlier chat history omitted]\n";
+
+fn xml_attr_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn build_handoff_summary(
+    from_agent: &str,
+    to_agent: &str,
+    from_thread_id: &str,
+    title: &str,
+    cwd: Option<&str>,
+    items: &[Item],
+) -> Option<String> {
+    let mut entries: Vec<String> = Vec::new();
+    let tail_start = items.len().saturating_sub(HANDOFF_TAIL_LIMIT);
+    let has_older = tail_start > 0;
+    for item in &items[tail_start..] {
+        match &item.kind {
+            ItemKind::UserMessage { content } => {
+                let raw = content
+                    .iter()
+                    .map(|block| match block {
+                        ContentBlock::Text { text } => text.as_str(),
+                        ContentBlock::Image { .. } => "[image]",
+                        ContentBlock::File { name, path, .. } => {
+                            name.as_deref().unwrap_or(path.as_str())
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let cleaned = lunee_agent_api::strip_handoff_summary(&raw).trim();
+                if !cleaned.is_empty() {
+                    entries.push(format!("User: {cleaned}"));
+                }
+            }
+            ItemKind::AgentMessage { text, .. } => {
+                let cleaned = text.trim();
+                if !cleaned.is_empty() {
+                    entries.push(format!("Assistant: {cleaned}"));
+                }
+            }
+            ItemKind::ToolCall(tool) => {
+                let label = tool.title.trim();
+                if !label.is_empty() {
+                    entries.push(format!("Tool ({:?}): {label}", tool.kind));
+                }
+            }
+            _ => {}
+        }
+    }
+    if entries.is_empty() && !has_older {
+        return None;
+    }
+
+    let mut header = vec![format!(
+        "Chat history from this Lunee conversation before switching from {from_agent} to {to_agent}."
+    )];
+    let clean_title = title.trim();
+    if !clean_title.is_empty() {
+        header.push(format!(
+            "Conversation: {}",
+            clean_title.chars().take(200).collect::<String>()
+        ));
+    }
+    if let Some(dir) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
+        header.push(format!("Directory: {dir}"));
+    }
+    let open_tag = format!(
+        "<chat-history-summary from=\"{}\" to=\"{}\" from-thread-id=\"{}\">",
+        xml_attr_escape(from_agent),
+        xml_attr_escape(to_agent),
+        xml_attr_escape(from_thread_id),
+    );
+    let header_block = format!("{open_tag}\n{}\n\n", header.join("\n"));
+    let close_tag = "\n</chat-history-summary>";
+    let budget = HANDOFF_MAX_CHARS.saturating_sub(header_block.len() + close_tag.len());
+
+    let mut selected: Vec<String> = Vec::new();
+    let mut used = if has_older {
+        HANDOFF_OMITTED_MARKER.len()
+    } else {
+        0
+    };
+    let mut truncated = has_older;
+    for entry in entries.iter().rev() {
+        let needed = entry.len() + if selected.is_empty() { 0 } else { 1 };
+        if used + needed > budget {
+            if selected.is_empty() && budget > HANDOFF_OMITTED_MARKER.len() + 32 {
+                let avail = budget - HANDOFF_OMITTED_MARKER.len();
+                let clipped: String = entry.chars().take(avail).collect();
+                selected.push(clipped);
+            }
+            truncated = true;
+            break;
+        }
+        selected.push(entry.clone());
+        used += needed;
+    }
+    selected.reverse();
+    let body = if truncated {
+        format!("{HANDOFF_OMITTED_MARKER}{}", selected.join("\n"))
+    } else {
+        selected.join("\n")
+    };
+    Some(format!("{header_block}{body}{close_tag}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6063,7 +6189,9 @@ mod tests {
             ts: Some(100),
             turn_id: Some("acp:1:turn:1".into()),
             kind: ItemKind::UserMessage {
-                content: vec![ContentBlock::Text { text: "测试".into() }],
+                content: vec![ContentBlock::Text {
+                    text: "测试".into(),
+                }],
             },
         });
         timeline.item(ItemDraft {
@@ -6102,7 +6230,9 @@ mod tests {
                 ts: Some(100),
                 turn_id: Some("replay:acp:0:message:1".into()),
                 kind: ItemKind::UserMessage {
-                    content: vec![ContentBlock::Text { text: "测试".into() }],
+                    content: vec![ContentBlock::Text {
+                        text: "测试".into(),
+                    }],
                 },
             },
             ItemDraft {
@@ -6144,111 +6274,4 @@ mod tests {
             .count();
         assert_eq!(reasonings, 1);
     }
-}
-
-const HANDOFF_TAIL_LIMIT: usize = 80;
-const HANDOFF_MAX_CHARS: usize = 24_000;
-const HANDOFF_OMITTED_MARKER: &str = "[Earlier chat history omitted]\n";
-
-fn xml_attr_escape(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
-fn build_handoff_summary(
-    from_agent: &str,
-    to_agent: &str,
-    from_thread_id: &str,
-    title: &str,
-    cwd: Option<&str>,
-    items: &[Item],
-) -> Option<String> {
-    let mut entries: Vec<String> = Vec::new();
-    let tail_start = items.len().saturating_sub(HANDOFF_TAIL_LIMIT);
-    let has_older = tail_start > 0;
-    for item in &items[tail_start..] {
-        match &item.kind {
-            ItemKind::UserMessage { content } => {
-                let raw = content
-                    .iter()
-                    .filter_map(|block| match block {
-                        ContentBlock::Text { text } => Some(text.as_str()),
-                        ContentBlock::Image { .. } => Some("[image]"),
-                        ContentBlock::File { name, path, .. } => {
-                            Some(name.as_deref().unwrap_or(path.as_str()))
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let cleaned = lunee_agent_api::strip_handoff_summary(&raw).trim();
-                if !cleaned.is_empty() {
-                    entries.push(format!("User: {cleaned}"));
-                }
-            }
-            ItemKind::AgentMessage { text, .. } => {
-                let cleaned = text.trim();
-                if !cleaned.is_empty() {
-                    entries.push(format!("Assistant: {cleaned}"));
-                }
-            }
-            ItemKind::ToolCall(tool) => {
-                let label = tool.title.trim();
-                if !label.is_empty() {
-                    entries.push(format!("Tool ({:?}): {label}", tool.kind));
-                }
-            }
-            _ => {}
-        }
-    }
-    if entries.is_empty() && !has_older {
-        return None;
-    }
-
-    let mut header = vec![format!(
-        "Chat history from this Lunee conversation before switching from {from_agent} to {to_agent}."
-    )];
-    let clean_title = title.trim();
-    if !clean_title.is_empty() {
-        header.push(format!("Conversation: {}", clean_title.chars().take(200).collect::<String>()));
-    }
-    if let Some(dir) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
-        header.push(format!("Directory: {dir}"));
-    }
-    let open_tag = format!(
-        "<chat-history-summary from=\"{}\" to=\"{}\" from-thread-id=\"{}\">",
-        xml_attr_escape(from_agent),
-        xml_attr_escape(to_agent),
-        xml_attr_escape(from_thread_id),
-    );
-    let header_block = format!("{open_tag}\n{}\n\n", header.join("\n"));
-    let close_tag = "\n</chat-history-summary>";
-    let budget = HANDOFF_MAX_CHARS.saturating_sub(header_block.len() + close_tag.len());
-
-    let mut selected: Vec<String> = Vec::new();
-    let mut used = if has_older { HANDOFF_OMITTED_MARKER.len() } else { 0 };
-    let mut truncated = has_older;
-    for entry in entries.iter().rev() {
-        let needed = entry.len() + if selected.is_empty() { 0 } else { 1 };
-        if used + needed > budget {
-            if selected.is_empty() && budget > HANDOFF_OMITTED_MARKER.len() + 32 {
-                let avail = budget - HANDOFF_OMITTED_MARKER.len();
-                let clipped: String = entry.chars().take(avail).collect();
-                selected.push(clipped);
-            }
-            truncated = true;
-            break;
-        }
-        selected.push(entry.clone());
-        used += needed;
-    }
-    selected.reverse();
-    let body = if truncated {
-        format!("{HANDOFF_OMITTED_MARKER}{}", selected.join("\n"))
-    } else {
-        selected.join("\n")
-    };
-    Some(format!("{header_block}{body}{close_tag}"))
 }

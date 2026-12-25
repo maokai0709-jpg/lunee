@@ -8,8 +8,6 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use serde_json::{json, Value};
-use tokio::sync::Mutex as AsyncMutex;
 use lunee_agent_api::{
     async_trait,
     jsonrpc::{Error, Id, RemoteError},
@@ -18,10 +16,13 @@ use lunee_agent_api::{
     WireLog,
 };
 use lunee_proto::{
-    rpc::ErrorCode, ConfigCategory, ConfigChoice, ConfigOption, ContentBlock, InteractionRequest, ItemKind,
-    NoticeLevel, PermissionOptionKind, PlanEntry, PlanStatus, RequestBody, RequestResolution,
-    SlashCommand, StopReason, ThreadStatus, ThreadUsage, TokenUsage, ToolStatus, TurnRun,
+    rpc::ErrorCode, ConfigCategory, ConfigChoice, ConfigOption, ContentBlock, InteractionRequest,
+    ItemKind, NoticeLevel, PermissionOptionKind, PlanEntry, PlanStatus, RequestBody,
+    RequestResolution, SlashCommand, StopReason, ThreadStatus, ThreadUsage, TokenUsage, ToolStatus,
+    TurnRun,
 };
+use serde_json::{json, Value};
+use tokio::sync::Mutex as AsyncMutex;
 
 use crate::{
     interaction::{cancelled, Interaction},
@@ -1008,7 +1009,10 @@ impl Session for AcpSession {
     async fn set_option(&self, id: &str, value: &str) -> Result<Vec<ConfigOption>> {
         let _outbound = self.outbound.lock().await;
         if id == OMP_APPROVAL && self.connection.agent_id == OMP_AGENT {
-            if !OMP_APPROVAL_CHOICES.iter().any(|(choice, _, _)| *choice == value) {
+            if !OMP_APPROVAL_CHOICES
+                .iter()
+                .any(|(choice, _, _)| *choice == value)
+            {
                 return Err(AgentError::new(
                     ErrorCode::BadRequest,
                     format!("Unknown omp approval mode {value}"),
@@ -1872,8 +1876,8 @@ impl AcpSession {
                     let ItemKind::Request(request) = &pending.draft.kind else {
                         return None;
                     };
-                    let approve =
-                        approval == "full" || (approval == "write" && !omp_request_is_exec(request));
+                    let approve = approval == "full"
+                        || (approval == "write" && !omp_request_is_exec(request));
                     if !approve {
                         return None;
                     }

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
-use serde_json::Value;
 use lunee_proto::TokenUsage;
+use serde_json::Value;
 
 use crate::{
     session::{add_tokens, token_usage},

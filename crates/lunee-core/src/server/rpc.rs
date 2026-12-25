@@ -5,11 +5,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+use lunee_agent_api::{AgentError, Result, SendGate};
+use lunee_proto::{rpc::*, ContentBlock, ThreadSummary, PROTOCOL_VERSION};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
 use tokio::sync::watch;
-use lunee_agent_api::{AgentError, Result, SendGate};
-use lunee_proto::{rpc::*, ContentBlock, ThreadSummary, PROTOCOL_VERSION};
 
 use super::{
     auth::{self, Client},
@@ -700,8 +700,12 @@ async fn call(
             let params: GitCommitDiffParams = parse(params)?;
             let cwd = workspace_cwd(state, client, &params.cwd)?;
             output(
-                crate::workspace_git::commit_files(&cwd, &params.sha, params.compare_head.unwrap_or(false))
-                    .await?,
+                crate::workspace_git::commit_files(
+                    &cwd,
+                    &params.sha,
+                    params.compare_head.unwrap_or(false),
+                )
+                .await?,
             )
         }
         "workspace.gitStage" => {
@@ -768,54 +772,66 @@ async fn call(
             let params: WorkspaceDirParams = parse(params)?;
             let cwd = workspace_cwd(state, client, &params.cwd)?;
             output(
-                tokio::task::spawn_blocking(move || crate::workspace_files::list_dir(&cwd, &params))
-                    .await
-                    .map_err(internal)??,
+                tokio::task::spawn_blocking(move || {
+                    crate::workspace_files::list_dir(&cwd, &params)
+                })
+                .await
+                .map_err(internal)??,
             )
         }
         "workspace.writeFile" => {
             let params: WorkspaceWriteParams = parse(params)?;
             let cwd = workspace_cwd(state, client, &params.cwd)?;
             output(
-                tokio::task::spawn_blocking(move || crate::workspace_files::write_file(&cwd, &params))
-                    .await
-                    .map_err(internal)??,
+                tokio::task::spawn_blocking(move || {
+                    crate::workspace_files::write_file(&cwd, &params)
+                })
+                .await
+                .map_err(internal)??,
             )
         }
         "workspace.createEntry" => {
             let params: WorkspaceCreateEntryParams = parse(params)?;
             let cwd = workspace_cwd(state, client, &params.cwd)?;
             output(
-                tokio::task::spawn_blocking(move || crate::workspace_files::create_entry(&cwd, &params))
-                    .await
-                    .map_err(internal)??,
+                tokio::task::spawn_blocking(move || {
+                    crate::workspace_files::create_entry(&cwd, &params)
+                })
+                .await
+                .map_err(internal)??,
             )
         }
         "workspace.renameEntry" => {
             let params: WorkspaceRenameEntryParams = parse(params)?;
             let cwd = workspace_cwd(state, client, &params.cwd)?;
             output(
-                tokio::task::spawn_blocking(move || crate::workspace_files::rename_entry(&cwd, &params))
-                    .await
-                    .map_err(internal)??,
+                tokio::task::spawn_blocking(move || {
+                    crate::workspace_files::rename_entry(&cwd, &params)
+                })
+                .await
+                .map_err(internal)??,
             )
         }
         "workspace.duplicateEntry" => {
             let params: WorkspaceDuplicateEntryParams = parse(params)?;
             let cwd = workspace_cwd(state, client, &params.cwd)?;
             output(
-                tokio::task::spawn_blocking(move || crate::workspace_files::duplicate_entry(&cwd, &params))
-                    .await
-                    .map_err(internal)??,
+                tokio::task::spawn_blocking(move || {
+                    crate::workspace_files::duplicate_entry(&cwd, &params)
+                })
+                .await
+                .map_err(internal)??,
             )
         }
         "workspace.deleteEntry" => {
             let params: WorkspaceDeleteEntryParams = parse(params)?;
             let cwd = workspace_cwd(state, client, &params.cwd)?;
             output(
-                tokio::task::spawn_blocking(move || crate::workspace_files::delete_entry(&cwd, &params))
-                    .await
-                    .map_err(internal)??,
+                tokio::task::spawn_blocking(move || {
+                    crate::workspace_files::delete_entry(&cwd, &params)
+                })
+                .await
+                .map_err(internal)??,
             )
         }
         "forge.prStatus" => {
@@ -882,7 +898,9 @@ async fn call(
                 ));
             }
             let params: TerminalResizeParams = parse(params)?;
-            state.terminals.resize(&params.id, params.cols, params.rows)?;
+            state
+                .terminals
+                .resize(&params.id, params.cols, params.rows)?;
             empty()
         }
         "terminal.close" => {
@@ -893,7 +911,9 @@ async fn call(
                 ));
             }
             let params: TerminalCloseParams = parse(params)?;
-            state.terminals.close(&params.id, params.kill.unwrap_or(true));
+            state
+                .terminals
+                .close(&params.id, params.kill.unwrap_or(true));
             empty()
         }
         "workspace.readFile" => output(

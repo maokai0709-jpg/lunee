@@ -8,13 +8,13 @@ use std::{
 };
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use tokio::io::{AsyncRead, AsyncReadExt};
 use lunee_agent_api::Result;
 use lunee_proto::rpc::{
     BranchesResult, CreateWorktreeResult, FilePreviewContent, GitDiffResult, GitFileChange,
     GitStatusResult, OpenExternalParams, OpenTarget, SwitchBranchResult, WorkspaceFileResult,
     WorktreeInfo, WorktreesResult,
 };
+use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::{bad_request, files, internal};
 
@@ -1987,8 +1987,12 @@ mod tests {
         git(&main, &["init", "-b", "main"]);
         git(&main, &["config", "user.name", "Test"]);
         git(&main, &["config", "user.email", "test@example.com"]);
-        fs::write(main.join("README.md"), "hello
-").unwrap();
+        fs::write(
+            main.join("README.md"),
+            "hello
+",
+        )
+        .unwrap();
         git(&main, &["add", "."]);
         git(&main, &["commit", "-m", "init"]);
 

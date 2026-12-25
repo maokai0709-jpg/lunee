@@ -56,6 +56,7 @@ pub(crate) struct PendingAddHost(pub(crate) AtomicBool);
 const HOST_SWITCH_HOST: &str = "lunee-host.invalid";
 
 #[cfg(not(target_os = "macos"))]
+#[allow(dead_code)]
 pub(crate) struct InstanceTag(Option<String>);
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -712,8 +713,8 @@ pub(crate) fn center_traffic_lights(window: &WebviewWindow) {
         let button_height = close_frame.size.height;
         let spacing = NSView::frame(&mini).origin.x - close_frame.origin.x;
         let center_in_container = container.bounds().origin.y + MACOS_TOPBAR_HEIGHT / 2.0;
-        let center_in_title_bar =
-            title_bar.convertPoint_fromView(CGPoint::new(0.0, center_in_container), Some(&container));
+        let center_in_title_bar = title_bar
+            .convertPoint_fromView(CGPoint::new(0.0, center_in_container), Some(&container));
         let origin_y = center_in_title_bar.y - button_height / 2.0;
         for (index, button) in [close, mini, zoom].into_iter().enumerate() {
             let mut frame = NSView::frame(&button);

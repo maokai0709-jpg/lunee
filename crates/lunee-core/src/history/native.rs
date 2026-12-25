@@ -4,6 +4,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use lunee_agent_api::{Result, SessionRecord};
+#[cfg(any(feature = "codex", feature = "acp"))]
+use lunee_proto::ThreadSource;
 #[cfg(feature = "codex")]
 use serde_json::Value;
 #[cfg(feature = "codex")]
@@ -11,9 +14,6 @@ use std::{
     fs::File,
     io::{BufRead, BufReader},
 };
-use lunee_agent_api::{Result, SessionRecord};
-#[cfg(any(feature = "codex", feature = "acp"))]
-use lunee_proto::ThreadSource;
 
 use super::{file_mark, modified_ms};
 use crate::internal;

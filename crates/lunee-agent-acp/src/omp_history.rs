@@ -11,9 +11,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use serde_json::Value;
 use lunee_agent_api::{ItemDraft, SessionRecord, Transcript};
 use lunee_proto::{ItemKind, StopReason, TokenUsage, TurnRun};
+use serde_json::Value;
 
 use crate::{mapping, SpawnSpec};
 
@@ -146,7 +146,8 @@ fn read_facts(file: &SessionFile) -> Option<SessionFacts> {
             }
             Some("message") => {
                 if let Some(at) = mapping::timestamp(&entry["timestamp"]) {
-                    facts.last_message_at = Some(facts.last_message_at.map_or(at, |last| last.max(at)));
+                    facts.last_message_at =
+                        Some(facts.last_message_at.map_or(at, |last| last.max(at)));
                 }
                 let message = &entry["message"];
                 if facts.first_prompt.is_none() && message["role"] == "user" {

@@ -7,10 +7,10 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-use rusqlite::{params, Connection};
 use lunee_proto::{
     ContentBlock, ItemKind, NoticeLevel, ThreadSource, ToolContent, ToolKind, ToolStatus,
 };
+use rusqlite::{params, Connection};
 
 use crate::{file_stamp, steps::UNKNOWN_STEP_PREFIX, wire::enc::Enc, ListCache, Store};
 

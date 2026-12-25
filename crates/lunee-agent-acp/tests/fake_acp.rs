@@ -6,14 +6,14 @@ use std::{
     time::Duration,
 };
 
-use serde_json::{json, Value};
-use tokio::sync::mpsc;
 use lunee_agent_acp::{AcpAgent, QuotaCommand, RuntimeScope, SpawnSpec};
 use lunee_agent_api::{Agent, SessionEvent, StartRequest};
 use lunee_proto::{
     rpc::ErrorCode, AuthState, ContentBlock, ItemKind, RequestBody, RequestResolution, StopReason,
     ToolStatus,
 };
+use serde_json::{json, Value};
+use tokio::sync::mpsc;
 
 const PROMPT: &str = "  Keep this exactly.\r\n\t汉字 👋\n";
 const DEVIN_CHUNKS: [&str; 5] = [

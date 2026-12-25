@@ -27,7 +27,12 @@ fn http_client() -> Result<reqwest::Client> {
         .timeout(Duration::from_secs(10))
         .user_agent(concat!("lunee/", env!("CARGO_PKG_VERSION")))
         .build()
-        .map_err(|err| AgentError::new(ErrorCode::AgentUnavailable, format!("HTTP client error: {err}")))
+        .map_err(|err| {
+            AgentError::new(
+                ErrorCode::AgentUnavailable,
+                format!("HTTP client error: {err}"),
+            )
+        })
 }
 
 fn parse_github_release(current_version: &str, release: &GithubRelease) -> UpdateCheckResult {
@@ -43,7 +48,11 @@ fn parse_github_release(current_version: &str, release: &GithubRelease) -> Updat
     if release.draft || release.prerelease {
         return empty;
     }
-    let Some(raw_tag) = release.tag_name.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    let Some(raw_tag) = release
+        .tag_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
     else {
         return empty;
     };

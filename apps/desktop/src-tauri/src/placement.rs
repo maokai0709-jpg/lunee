@@ -3,9 +3,9 @@
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use lunee_core::{home::WindowPlacement, Core};
 use tauri::{LogicalSize, Monitor, PhysicalPosition, WebviewWindow, WindowEvent};
 use tokio::sync::Notify;
-use lunee_core::{home::WindowPlacement, Core};
 
 pub(crate) const DEFAULT_SIZE: (f64, f64) = (1280.0, 820.0);
 

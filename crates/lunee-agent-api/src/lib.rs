@@ -11,13 +11,13 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use tokio::sync::{mpsc, watch};
 use lunee_proto::{
     rpc::{AuthenticateResult, ErrorCode, RewindFilesResult, RpcError},
     AgentInfo, ConfigCategory, ConfigOption, ContentBlock, HistoryEditCapabilities, ItemKind,
     MentionTarget, RequestResolution, SideAnswer, SlashCommand, ThreadSource, ThreadStatus,
     ThreadUsage, ToolStatus,
 };
+use tokio::sync::{mpsc, watch};
 
 pub use async_trait::async_trait;
 pub use wirelog::WireLog;

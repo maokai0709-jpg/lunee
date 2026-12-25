@@ -10,11 +10,11 @@ use std::{
     time::Duration,
 };
 
+use lunee_proto::{AgentInfo, RateLimit};
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::mpsc;
-use lunee_proto::{AgentInfo, RateLimit};
 
 use crate::Core;
 

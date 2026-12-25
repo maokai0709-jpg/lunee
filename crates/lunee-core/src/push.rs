@@ -14,17 +14,17 @@ use std::{
 use tokio::sync::mpsc;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
+use lunee_agent_api::Result;
+use lunee_proto::{
+    rpc::{NotificationMode, PushLabels, PushStatus, PushSubscribeParams},
+    ThreadStatus, ThreadSummary,
+};
 use ring::{
     aead, agreement, hkdf,
     rand::{SecureRandom, SystemRandom},
     signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING},
 };
 use serde::{Deserialize, Serialize};
-use lunee_agent_api::Result;
-use lunee_proto::{
-    rpc::{NotificationMode, PushLabels, PushStatus, PushSubscribeParams},
-    ThreadStatus, ThreadSummary,
-};
 
 use crate::{bad_request, internal, now, Core};
 

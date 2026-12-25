@@ -6,9 +6,9 @@ use std::{
 };
 
 use axum::{http::uri::Authority, Router};
-use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
 use lunee_agent_api::Result;
 use lunee_proto::rpc::LanInterface;
+use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
 
 use crate::{bad_request, internal};
 

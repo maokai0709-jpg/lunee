@@ -862,8 +862,8 @@ fn devin_respects_explicit_process_model() {
 #[cfg(all(test, feature = "acp"))]
 #[test]
 fn builtin_acp_presets_construct_idempotent_args_and_unique_ids() {
-    use std::collections::HashSet;
     use lunee_agent_api::process::SpawnSpec;
+    use std::collections::HashSet;
 
     let mut ids = HashSet::new();
     for builtin in ACP_BUILTINS {

@@ -6,16 +6,16 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
+use lunee_agent_api::{Agent, ItemDraft, Result, SessionRecord, Transcript};
+use lunee_proto::{
+    rpc::{ErrorCode, ServerEvent},
+    ItemKind, NoticeLevel, ThreadSummary,
+};
 use notify::{EventKind, RecursiveMode, Watcher};
 use tokio::{
     sync::mpsc,
     task::JoinSet,
     time::{self, Instant},
-};
-use lunee_agent_api::{Agent, ItemDraft, Result, SessionRecord, Transcript};
-use lunee_proto::{
-    rpc::{ErrorCode, ServerEvent},
-    ItemKind, NoticeLevel, ThreadSummary,
 };
 
 use crate::{
@@ -1408,7 +1408,6 @@ fn modified_ms(path: &Path) -> i64 {
 mod tests {
     use std::{collections::BTreeMap, sync::Mutex};
 
-    use serde_json::json;
     use lunee_agent_api::{
         async_trait, AgentError, AgentOptions, EventSink, Session, SessionEvent, SessionPage,
         StartRequest, WireLog,
@@ -1421,6 +1420,7 @@ mod tests {
         AgentInfo, AuthState, ConfigOption, ContentBlock, RateLimit, RequestResolution,
         ThreadSource, ThreadStatus, ThreadUsage,
     };
+    use serde_json::json;
 
     use super::*;
     use crate::home::Home;

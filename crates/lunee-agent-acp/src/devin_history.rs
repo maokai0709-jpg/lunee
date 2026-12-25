@@ -4,14 +4,14 @@ use std::{
     path::PathBuf,
 };
 
-use rusqlite::{Connection, OptionalExtension};
-use serde_json::Value;
 use lunee_agent_api::{AgentError, ItemDraft, Result, SessionPage, SessionRecord, Transcript};
 use lunee_proto::{
     rpc::ErrorCode, ContentBlock, ItemKind, StopReason, ThreadSource, TokenUsage, ToolContent,
     ToolStatus, TurnRun,
 };
 use lunee_store_sqlite::open_readonly;
+use rusqlite::{Connection, OptionalExtension};
+use serde_json::Value;
 
 use crate::{mapping, SpawnSpec};
 

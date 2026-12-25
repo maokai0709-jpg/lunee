@@ -11,9 +11,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use rusqlite::{Connection, OptionalExtension};
 use lunee_agent_api::{AgentError, Result, SessionRecord, Transcript};
 use lunee_proto::{rpc::ErrorCode, ThreadSource};
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::wire::{timestamp_ms, Msg};
 
@@ -23,8 +23,8 @@ mod store_tests;
 mod util;
 pub mod wire;
 
-pub use util::file_uri_to_path;
 pub use lunee_store_sqlite as sqlite;
+pub use util::file_uri_to_path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoreKind {

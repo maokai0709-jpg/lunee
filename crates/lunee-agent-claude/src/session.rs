@@ -5,8 +5,6 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use serde_json::{json, Value};
-use tokio::sync::{oneshot, watch, Mutex as AsyncMutex};
 use lunee_agent_api::{
     async_trait,
     process::{Process, SpawnSpec, Stdout},
@@ -19,6 +17,8 @@ use lunee_proto::{
     RequestBody, RequestResolution, SideAnswer, SlashCommand, StopReason, ThreadStatus,
     ThreadUsage, TokenUsage,
 };
+use serde_json::{json, Value};
+use tokio::sync::{oneshot, watch, Mutex as AsyncMutex};
 
 use crate::{
     bad_request,

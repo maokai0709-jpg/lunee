@@ -180,7 +180,14 @@ impl UpdateDriver for DesktopUpdater {
                             let saved = dl_total.load(Ordering::Relaxed);
                             (saved > 0).then_some(saved)
                         };
-                        emit_progress(&dl_progress, "downloading", done_now, total_now, false, None);
+                        emit_progress(
+                            &dl_progress,
+                            "downloading",
+                            done_now,
+                            total_now,
+                            false,
+                            None,
+                        );
                     },
                     move || {
                         let saved = finish_total.load(Ordering::Relaxed);

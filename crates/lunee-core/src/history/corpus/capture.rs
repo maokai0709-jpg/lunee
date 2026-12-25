@@ -5,12 +5,12 @@ use std::{
     time::SystemTime,
 };
 
+use lunee_store_antigravity::sqlite::open_readonly;
 use rusqlite::{
     params_from_iter,
     types::{ToSqlOutput, ValueRef},
     Connection,
 };
-use lunee_store_antigravity::sqlite::open_readonly;
 
 use super::*;
 

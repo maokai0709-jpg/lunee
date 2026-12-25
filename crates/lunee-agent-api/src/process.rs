@@ -9,12 +9,12 @@ use std::{
     time::Duration,
 };
 
+use lunee_proto::RawDirection;
 use serde_json::json;
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
     sync::{mpsc, oneshot, watch},
 };
-use lunee_proto::RawDirection;
 
 use crate::WireLog;
 

@@ -8,8 +8,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use serde_json::Value;
 use lunee_proto::{RawDirection, RawEntry};
+use serde_json::Value;
 
 struct LogState {
     entries: VecDeque<RawEntry>,

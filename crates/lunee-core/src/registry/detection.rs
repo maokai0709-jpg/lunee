@@ -1,5 +1,5 @@
-use std::{env, path::PathBuf};
 use lunee_agent_api::detection::{search_directories, usable};
+use std::{env, path::PathBuf};
 
 fn binary_candidates(command: &str) -> Vec<String> {
     if cfg!(windows) {

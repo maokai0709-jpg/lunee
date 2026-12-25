@@ -10,8 +10,8 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-use serde_json::Value;
 use lunee_agent_api::{SessionRecord, Transcript};
+use serde_json::Value;
 
 use crate::{
     mapping,
@@ -233,18 +233,18 @@ pub(crate) async fn session_cwd(spec: &SpawnSpec, id: &str) -> Option<PathBuf> {
     }
     let id = id.to_owned();
     tokio::task::spawn_blocking(move || {
-            let (path, dir) = find_session(&root, &id)?;
-            cwd_of(&path, &dir)
-        })
-        .await
-        .ok()
-        .flatten()
+        let (path, dir) = find_session(&root, &id)?;
+        cwd_of(&path, &dir)
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 fn is_tool_result_only(content: &Value) -> bool {
-    content
-        .as_array()
-        .is_some_and(|blocks| !blocks.is_empty() && blocks.iter().all(|b| b["type"] == "tool_result"))
+    content.as_array().is_some_and(|blocks| {
+        !blocks.is_empty() && blocks.iter().all(|b| b["type"] == "tool_result")
+    })
 }
 
 fn read_all_turns(path: &Path) -> Vec<TurnFacts> {

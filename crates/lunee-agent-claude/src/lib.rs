@@ -8,7 +8,6 @@ use std::{
     time::Duration,
 };
 
-use serde_json::Value;
 use lunee_agent_api::{
     async_trait, gateway_origin,
     process::{Process, SpawnSpec},
@@ -19,6 +18,7 @@ use lunee_proto::{
     rpc::{AuthenticateResult, ErrorCode},
     AgentAuth, AgentCapabilities, AgentInfo, AgentKind, AuthState,
 };
+use serde_json::Value;
 
 mod context;
 mod events;
@@ -163,7 +163,8 @@ impl ClaudeAgent {
     ) -> Result<Arc<ClaudeSession>> {
         let mut spec = self.spawn_spec()?.clone();
         if let Some(prompt) = system_prompt {
-            spec.args.push(format!("--append-system-prompt={prompt}").into());
+            spec.args
+                .push(format!("--append-system-prompt={prompt}").into());
         }
         let session = ClaudeSession::launch(
             spec,
