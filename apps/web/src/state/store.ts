@@ -38,7 +38,7 @@ import { emitTerminalExit, emitTerminalOutput } from "./terminalBus";
 import { randomId } from "~/lib/utils";
 import {
   type NotificationKind,
-  computeBadgeCount,
+  computeBadgeState,
   hasPopup,
   hasSound,
   playNotificationChime,
@@ -1103,7 +1103,7 @@ let started = false;
 let updateCheckTimer: ReturnType<typeof setTimeout> | null = null;
 let updateCheckDone = false;
 let badgeClearedOnFocus = false;
-let lastBadgeCount: number | null = null;
+let lastBadgeKey: string | null = null;
 let indexErrorShown = false;
 
 function syncBadge() {
@@ -1111,13 +1111,14 @@ function syncBadge() {
   if (!app) return;
   const notif = resolvedNotificationSettings(settings);
   const effectiveUnread = notif.badgeClear === "on_window_focus" && badgeClearedOnFocus ? {} : unreadCompleted;
-  const count = computeBadgeCount(threads, effectiveUnread, notif);
-  if (lastBadgeCount === count) return;
-  lastBadgeCount = count;
+  const { count, tone } = computeBadgeState(threads, effectiveUnread, notif);
+  const key = `${count}:${tone}`;
+  if (lastBadgeKey === key) return;
+  lastBadgeKey = key;
   if (!app.remoteClient && connection === "open") {
-    void client().request("app.setBadge", { count }).catch(() => undefined);
+    void client().request("app.setBadge", { count, tone }).catch(() => undefined);
   } else {
-    setBrowserBadge(count);
+    setBrowserBadge(count, tone);
   }
 }
 
@@ -1157,7 +1158,7 @@ export function startSync() {
     if (status !== "open") return;
     reportPresence();
     if (info?.remoteClient) void syncPush(resolvedLanguage(usePrefs.getState().language)).catch(() => undefined);
-    lastBadgeCount = null;
+    lastBadgeKey = null;
     syncBadge();
     void syncLists()
       .then((completed) => {

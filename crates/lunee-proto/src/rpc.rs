@@ -1551,11 +1551,24 @@ pub struct NotifyParams {
     pub thread_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum BadgeTone {
+    /// Completed or informational attention.
+    #[default]
+    Attention,
+    /// At least one thread is waiting for user approval or answers.
+    Input,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct BadgeParams {
     pub count: u32,
+    #[serde(default)]
+    pub tone: BadgeTone,
 }
 
 /// Whether this connection's page is on screen.

@@ -1,4 +1,4 @@
-import type { NotificationMode, NotificationSettings, NotificationSound, Settings, ThreadSummary } from "~/api/types";
+import type { BadgeParams, BadgeTone, NotificationMode, NotificationSettings, NotificationSound, Settings, ThreadSummary } from "~/api/types";
 import { threadAttention } from "~/state/threadState";
 
 export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
@@ -196,7 +196,7 @@ export function computeBadgeState(
   threads: Record<string, ThreadSummary>,
   unreadCompleted: Record<string, boolean>,
   settings: NotificationSettings,
-): { count: number; tone: "attention" | "input" } {
+): BadgeParams {
   if (!settings.badgeEnabled) return { count: 0, tone: "attention" };
   const counted = new Set<string>();
   let hasInput = false;
@@ -212,20 +212,66 @@ export function computeBadgeState(
   return { count: counted.size, tone: hasInput ? "input" : "attention" };
 }
 
-export function computeBadgeCount(
-  threads: Record<string, ThreadSummary>,
-  unreadCompleted: Record<string, boolean>,
-  settings: NotificationSettings,
-): number {
-  return computeBadgeState(threads, unreadCompleted, settings).count;
-}
-
 let originalFavicon: HTMLLinkElement | undefined;
 let badgeFavicon: HTMLLinkElement | undefined;
+let baseFaviconImage: HTMLImageElement | undefined;
+let activeBrowserBadge: BadgeParams | null = null;
 
-export function setBrowserBadge(count: number, _tone: "attention" | "input" = "attention"): void {
+function ensureBaseFaviconImage(href: string): HTMLImageElement | undefined {
+  if (typeof Image === "undefined" || !href) return undefined;
+  if (baseFaviconImage && baseFaviconImage.dataset.src === href) return baseFaviconImage;
+  const img = new Image();
+  img.dataset.src = href;
+  img.onload = () => {
+    if (activeBrowserBadge && activeBrowserBadge.count > 0) {
+      setBrowserBadge(activeBrowserBadge.count, activeBrowserBadge.tone);
+    }
+  };
+  img.src = href;
+  baseFaviconImage = img;
+  return img;
+}
+
+function drawRoundedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+function drawLuneeBaseFaviconFallback(ctx: CanvasRenderingContext2D): void {
+  ctx.save();
+  drawRoundedRectPath(ctx, 1, 1, 62, 62, 15);
+  ctx.clip();
+  const bg = ctx.createLinearGradient(10, 1, 54, 63);
+  bg.addColorStop(0, "#26305f");
+  bg.addColorStop(0.55, "#161d3f");
+  bg.addColorStop(1, "#0b1026");
+  ctx.fillStyle = bg;
+  ctx.fillRect(1, 1, 62, 62);
+  ctx.fillStyle = "#e6e9ff";
+  ctx.beginPath();
+  ctx.arc(25, 35, 15, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "rgba(20, 28, 62, 0.92)";
+  ctx.beginPath();
+  ctx.arc(33, 28, 13.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  drawRoundedRectPath(ctx, 1.5, 1.5, 61, 61, 14.5);
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.42)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+}
+
+export function setBrowserBadge(count: number, tone: BadgeTone = "attention"): void {
   if (typeof document === "undefined") return;
   if (count <= 0) {
+    activeBrowserBadge = null;
     if (badgeFavicon) {
       badgeFavicon.remove();
       badgeFavicon = undefined;
@@ -234,20 +280,65 @@ export function setBrowserBadge(count: number, _tone: "attention" | "input" = "a
     }
     return;
   }
+  activeBrowserBadge = { count, tone };
   try {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 64;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    ctx.fillStyle = "#e5484d";
-    ctx.beginPath();
-    ctx.arc(32, 32, 28, 0, Math.PI * 2);
+
+    const existing = originalFavicon ?? document.querySelector<HTMLLinkElement>('link[rel="icon"]') ?? undefined;
+    const baseImg = ensureBaseFaviconImage(existing?.href || "/favicon.svg");
+    if (baseImg && baseImg.complete && baseImg.naturalWidth > 0) {
+      ctx.drawImage(baseImg, 0, 0, 64, 64);
+    } else {
+      drawLuneeBaseFaviconFallback(ctx);
+    }
+
+    const overflow = count > 9;
+    const label = overflow ? "9+" : String(count);
+    const w = overflow ? 32 : 26;
+    const h = 26;
+    const x = 64 - w - 1;
+    const y = 1;
+    const r = 8.5;
+
+    ctx.save();
+    ctx.shadowColor = tone === "input" ? "rgba(18, 10, 2, 0.55)" : "rgba(4, 12, 24, 0.55)";
+    ctx.shadowBlur = 3.5;
+    ctx.shadowOffsetY = 1.2;
+    drawRoundedRectPath(ctx, x, y, w, h, r);
+    const fill = ctx.createLinearGradient(x, y, x, y + h);
+    if (tone === "input") {
+      fill.addColorStop(0, "#442e12");
+      fill.addColorStop(1, "#1d1207");
+    } else {
+      fill.addColorStop(0, "#16385e");
+      fill.addColorStop(1, "#081629");
+    }
+    ctx.fillStyle = fill;
     ctx.fill();
-    ctx.fillStyle = "#ffffff";
-    ctx.font = `600 ${count > 9 ? 30 : 40}px "Segoe UI", sans-serif`;
+    ctx.restore();
+
+    drawRoundedRectPath(ctx, x + 1.1, y + 1.1, w - 2.2, h - 2.2, r - 0.9);
+    const rim = ctx.createLinearGradient(x, y, x, y + h);
+    if (tone === "input") {
+      rim.addColorStop(0, "#fce09c");
+      rim.addColorStop(1, "#e09132");
+    } else {
+      rim.addColorStop(0, "#a2e4fc");
+      rim.addColorStop(1, "#4da9e0");
+    }
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 2.1;
+    ctx.stroke();
+
+    ctx.fillStyle = tone === "input" ? "#fffbf2" : "#f4fbff";
+    ctx.font = `700 ${overflow ? 16.5 : 18.5}px "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(count > 9 ? "9+" : String(count), 32, 34);
+    ctx.fillText(label, x + w / 2, y + h / 2 + 0.8);
+
     if (!badgeFavicon) {
       originalFavicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]') ?? undefined;
       badgeFavicon = document.createElement("link");
