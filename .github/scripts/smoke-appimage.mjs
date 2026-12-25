@@ -114,8 +114,20 @@ pathlib.Path(${JSON.stringify(opened)}).write_text(pathlib.Path(sys.argv[1]).rea
   exited = new Promise((done, reject) => child.once("exit", done).once("error", reject));
   exited.catch(() => {});
   child.stderr.on("data", (chunk) => { stderr = (stderr + chunk).slice(-4096); });
-  const window = await until(() => execFileSync("xwininfo", ["-root", "-tree"], { encoding: "utf8" })
-    .match(/^\s*(0x[\da-f]+)\s+"Lunee"/m)?.[1], "native Lunee window", 30_000);
+  const window = await until(() => {
+    try {
+      return execFileSync("xwininfo", ["-root", "-tree"], { encoding: "utf8" })
+        .match(/^\s*(0x[\da-f]+)\s+"Lunee"/m)?.[1];
+    } catch {
+      return undefined;
+    }
+  }, "native Lunee window", 60_000).catch((error) => {
+    let tree = "";
+    try {
+      tree = execFileSync("xwininfo", ["-root", "-tree"], { encoding: "utf8" }).slice(-1500);
+    } catch {}
+    throw new Error(`${error.message}\n--- xwininfo ---\n${tree}\n--- stderr ---\n${stderr}`);
+  });
 
   const html = await until(async () => {
     const response = await fetch(`${origin}/`, { signal: AbortSignal.timeout(1000) }).catch(() => null);

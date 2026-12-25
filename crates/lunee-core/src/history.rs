@@ -1858,6 +1858,7 @@ mod tests {
             .unwrap()
             .watch_history("claude", vec![projects]);
         let home = Home::open(root.path().join(".lunee"), root.path().into()).unwrap();
+        enable(&home, &["claude"]);
         let core = Core::new(home, registry);
         let (live, actor) = core
             .start(

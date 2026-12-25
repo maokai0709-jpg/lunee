@@ -1,8 +1,11 @@
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     sync::Mutex,
     time::{Duration, Instant},
 };
+
+#[cfg(unix)]
+use std::collections::HashMap;
 
 use lunee_proto::rpc::{DiskMountMetrics, SystemMetrics};
 
@@ -682,7 +685,7 @@ fn read_disk_mounts() -> Vec<DiskMountMetrics> {
     Vec::new()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn unescape_mount_path(raw: &str) -> String {
     raw.replace("\\040", " ")
         .replace("\\011", "\t")
