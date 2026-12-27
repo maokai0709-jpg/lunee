@@ -87,9 +87,12 @@ for line in sys.stdin:
   await writeFile(join(appHome, "config.json"), JSON.stringify({
     port,
     externalEditor: "system",
-    agents: Object.fromEntries(
-      ["claude", "codex", "antigravity", "devin", "kiro", "kiro-legacy"].map((id) => [id, { enabled: false }]),
-    ),
+    agents: {
+      ...Object.fromEntries(
+        ["claude", "codex", "antigravity", "devin", "kiro", "kiro-legacy"].map((id) => [id, { enabled: false }]),
+      ),
+      "package-test": { enabled: true },
+    },
     customAcpAgents: [{
       id: "package-test", name: "Package test", command: "/usr/bin/python3", args: [fixture],
       env: { LUNEE_PACKAGE_TEST: "preserved" },

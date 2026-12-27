@@ -283,6 +283,7 @@ fn read_cpu_times() -> Option<CpuTimes> {
 fn read_cpu_times() -> Option<CpuTimes> {
     let mut info: libc::host_cpu_load_info = unsafe { std::mem::zeroed() };
     let mut count = libc::HOST_CPU_LOAD_INFO_COUNT;
+    #[allow(deprecated)]
     let rc = unsafe {
         libc::host_statistics(
             libc::mach_host_self(),
@@ -363,6 +364,7 @@ fn read_mem_info() -> (u64, u64) {
     }
     let mut vm: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
     let mut count = libc::HOST_VM_INFO64_COUNT;
+    #[allow(deprecated)]
     let rc = unsafe {
         libc::host_statistics64(
             libc::mach_host_self(),
