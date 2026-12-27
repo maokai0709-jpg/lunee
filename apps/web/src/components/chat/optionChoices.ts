@@ -54,7 +54,7 @@ export function isDangerChoice(option: Pick<ConfigOption, "id" | "name" | "categ
 }
 
 /** Some agents report a choice only by its id ("acceptEdits", "xhigh"). Show that id as words; the value is untouched. */
-function readable(choice: Pick<ConfigOption["choices"][number], "name" | "value">): string {
+export function readable(choice: Pick<ConfigOption["choices"][number], "name" | "value">): string {
   if (choice.name !== choice.value || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(choice.name)) return choice.name;
   const words = choice.name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);

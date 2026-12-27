@@ -14,7 +14,7 @@ import { useStore } from "~/state/store";
 import { AgentIcon } from "../AgentIcon";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
-import { extractMultiplier, isLegacyModel } from "./optionChoices";
+import { extractMultiplier, isLegacyModel, readable } from "./optionChoices";
 import { composerControlClass } from "./OptionPicker";
 
 export interface AgentModelSelection {
@@ -36,7 +36,7 @@ interface SearchRow {
 
 function cleanModelName(choice: ConfigChoice): string {
   const raw = choice.name.trim();
-  if (raw) return raw;
+  if (raw) return readable({ name: raw, value: choice.value });
   const parts = choice.value.split("/");
   return parts[parts.length - 1] || choice.value;
 }
@@ -233,6 +233,7 @@ export function AgentModelPicker({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         disabled={disabled || visibleAgents.length === 0}
+        aria-label={t("option.model")}
         data-agent-model-picker-trigger
         title={activeAgent ? activeAgent.name + " · " + triggerLabel : triggerLabel}
         className={cn(

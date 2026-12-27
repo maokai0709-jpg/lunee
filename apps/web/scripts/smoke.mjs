@@ -471,7 +471,7 @@ try {
     };
   })()`);
   await click('button[aria-label="Model"]');
-  await click('[role="menuitemradio"]', "Chosen");
+  await click('[role="option"]', "Chosen");
   await visiblePoint('button[aria-label="Model"]', "Chosen");
   await waitFor(() => evaluate("window.savedChosenModel === true"), "remembered model persisted to core");
   await send("Page.navigate", { url: new URL("/new?agent=fake&lang=en", endpoint).href });
@@ -718,10 +718,10 @@ try {
   await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
   await send("Page.navigate", { url: new URL("/new?agent=fake&lang=en", endpoint).href });
   await tap('button[aria-label="Model"]');
-  await tap('[role="menuitemradio"]', "Native");
+  await tap('[role="option"]', "Native");
   await visiblePoint('button[aria-label="Model"]', "Native");
   await tap('button[aria-label="Model"]');
-  await tap('[role="menuitemradio"]', "Chosen");
+  await tap('[role="option"]', "Chosen");
   await visiblePoint('button[aria-label="Model"]', "Chosen");
   await tap('button[aria-label="Toggle sidebar"]');
   await textOnScreen("Active");
