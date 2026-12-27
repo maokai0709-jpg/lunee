@@ -304,7 +304,7 @@ fn read_cpu_times() -> Option<CpuTimes> {
     Some(CpuTimes { busy, total })
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn read_mem_info() -> (u64, u64) {
     let Ok(text) = std::fs::read_to_string("/proc/meminfo") else {
         return (0, 0);
@@ -682,7 +682,80 @@ fn apfs_container_key(dev: &str) -> String {
     dev.to_owned()
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn read_mem_info() -> (u64, u64) {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+    let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
+        return (0, 0);
+    }
+    let total = status.ullTotalPhys;
+    let used = total.saturating_sub(status.ullAvailPhys);
+    (used, total)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn read_mem_info() -> (u64, u64) {
+    (0, 0)
+}
+
+#[cfg(windows)]
+fn read_disk_mounts() -> Vec<DiskMountMetrics> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW,
+    };
+
+    const DRIVE_FIXED: u32 = 3;
+    let mut buf = vec![0u16; 256];
+    let len = unsafe { GetLogicalDriveStringsW(buf.len() as u32, buf.as_mut_ptr()) } as usize;
+    if len == 0 {
+        return Vec::new();
+    }
+    let slice = &buf[..len.min(buf.len())];
+    let mut mounts = Vec::new();
+    for entry in slice.split(|&ch| ch == 0) {
+        if entry.is_empty() {
+            continue;
+        }
+        let mut root = Vec::with_capacity(entry.len() + 1);
+        root.extend_from_slice(entry);
+        root.push(0);
+        if unsafe { GetDriveTypeW(root.as_ptr()) } != DRIVE_FIXED {
+            continue;
+        }
+        let mut free_avail = 0u64;
+        let mut total_bytes = 0u64;
+        let mut free_total = 0u64;
+        if unsafe {
+            GetDiskFreeSpaceExW(
+                root.as_ptr(),
+                &mut free_avail,
+                &mut total_bytes,
+                &mut free_total,
+            )
+        } == 0
+            || total_bytes == 0
+        {
+            continue;
+        }
+        let used_bytes = total_bytes.saturating_sub(free_total);
+        let used_percent =
+            ((used_bytes as f64 / total_bytes as f64) * 100.0).clamp(0.0, 100.0) as f32;
+        mounts.push(DiskMountMetrics {
+            mount_point: String::from_utf16_lossy(entry),
+            fs_type: "fixed".to_owned(),
+            used_bytes,
+            total_bytes,
+            used_percent,
+        });
+    }
+    mounts.sort_by_cached_key(|mount| mount.mount_point.clone());
+    mounts
+}
+
+#[cfg(not(any(unix, windows)))]
 fn read_disk_mounts() -> Vec<DiskMountMetrics> {
     Vec::new()
 }
