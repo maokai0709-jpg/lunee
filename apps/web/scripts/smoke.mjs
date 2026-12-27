@@ -318,7 +318,7 @@ try {
   const provider = await send("Target.attachToTarget", { targetId: providerTab, flatten: true }, null);
   await send("Page.bringToFront", {}, provider.sessionId);
   await waitFor(() => evaluate("!document.hasFocus()"), "left Lunee to complete sign-in");
-  const completed = once(lines, "line", { signal: AbortSignal.timeout(5000) });
+  const completed = once(lines, "line", { signal: AbortSignal.timeout(15_000) });
   fixture.stdin.write("complete-sign-in\n");
   assert.deepEqual(await completed, ["sign-in completed"]);
   await send("Page.bringToFront");

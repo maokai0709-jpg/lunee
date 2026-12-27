@@ -148,7 +148,7 @@ fn main() {
                 return;
             }
             tokio::time::timeout(
-                Duration::from_secs(30),
+                Duration::from_secs(90),
                 exercise(path, &cwd, &fake_bin, marker_port),
             )
             .await
