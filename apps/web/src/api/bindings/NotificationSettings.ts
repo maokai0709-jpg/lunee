@@ -4,4 +4,4 @@ import type { BadgeScope } from "./BadgeScope";
 import type { NotificationMode } from "./NotificationMode";
 import type { NotificationSound } from "./NotificationSound";
 
-export type NotificationSettings = { mode: NotificationMode, sound: NotificationSound, onComplete: boolean, onInput: boolean, onError: boolean, backgroundOnly: boolean, badgeEnabled: boolean, badgeScope: BadgeScope, badgeClear: BadgeClearMode, };
+export type NotificationSettings = { mode: NotificationMode, sound: NotificationSound, onComplete: boolean, onInput: boolean, onError: boolean, backgroundOnly: boolean, badgeEnabled: boolean, badgeScope: BadgeScope, badgeClear: BadgeClearMode, hidePreview: boolean, };

@@ -1769,6 +1769,7 @@ mod tests {
         assert!(core.store.get(&second).unwrap().unwrap().archived);
 
         core.update_thread(lunee_proto::rpc::ThreadUpdateParams {
+            auto_deny: None,
             thread_id: first.clone(),
             title: Some("My title".into()),
             archived: Some(false),

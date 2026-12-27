@@ -131,6 +131,13 @@ impl Interaction {
                 RequestBody::Questions { questions },
             )
         };
+        let can_auto_deny = matches!(
+            params["toolCall"]["kind"].as_str(),
+            Some("read" | "edit" | "delete" | "move" | "search" | "execute" | "fetch")
+        ) && call_id
+            .as_deref()
+            .is_some_and(|id| !id.starts_with("interaction_"))
+            && matches!(&body, RequestBody::Permission { options } if reject_once(options).is_some());
         Ok((
             kind,
             InteractionRequest {
@@ -140,6 +147,7 @@ impl Interaction {
                 detail,
                 body,
                 blocking: true,
+                can_auto_deny,
                 expires_at: None,
                 resolution: None,
             },
@@ -157,6 +165,14 @@ impl Interaction {
     pub fn reply(&self, body: &RequestBody, resolution: &RequestResolution) -> Result<Value> {
         match (self, body, resolution) {
             (_, _, RequestResolution::Cancelled) => Ok(self.cancel()),
+            (
+                Self::Permission(_),
+                RequestBody::Permission { options },
+                RequestResolution::TimedOut,
+            ) => {
+                let id = reject_once(options).ok_or_else(bad_answer)?;
+                Ok(json!({ "outcome": { "outcome": "selected", "optionId": id } }))
+            }
             (
                 Self::Permission(consent),
                 RequestBody::Permission { options },
@@ -221,6 +237,15 @@ impl Interaction {
             _ => Err(bad_answer()),
         }
     }
+}
+
+fn reject_once(options: &[PermissionOption]) -> Option<&str> {
+    let mut rejects = options
+        .iter()
+        .filter(|o| o.kind == PermissionOptionKind::RejectOnce);
+    let option = rejects.next()?;
+    (rejects.next().is_none() && options.iter().filter(|o| o.id == option.id).count() == 1)
+        .then_some(option.id.as_str())
 }
 
 fn persistent(kind: PermissionOptionKind) -> bool {
@@ -413,6 +438,35 @@ impl Field {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timeouts_require_a_single_reject_once_for_a_known_tool() {
+        let mut params = json!({
+            "toolCall":{"kind":"execute", "toolCallId":"call"},
+            "options":[{"optionId":"never","kind":"reject_always"}, {"optionId":"no","kind":"reject_once"}]
+        });
+        let parse =
+            |params: &Value| Interaction::parse(PERMISSION, params, "r".into(), false).unwrap();
+        let (protocol, request) = parse(&params);
+        assert!(request.can_auto_deny);
+        let reply = protocol
+            .reply(&request.body, &RequestResolution::TimedOut)
+            .unwrap();
+        assert_eq!(
+            reply,
+            json!({"outcome":{"outcome":"selected","optionId":"no"}})
+        );
+        params["toolCall"]["toolCallId"] = json!("interaction_1");
+        assert!(!parse(&params).1.can_auto_deny);
+        params["toolCall"] = json!({"kind":"other","toolCallId":"x"});
+        assert!(!parse(&params).1.can_auto_deny);
+        params["toolCall"]["kind"] = json!("edit");
+        params["options"][0]["kind"] = json!("reject_once");
+        assert!(!parse(&params).1.can_auto_deny);
+        params["options"][0]["kind"] = json!("reject_always");
+        params["options"][1]["kind"] = json!("allow_once");
+        assert!(!parse(&params).1.can_auto_deny);
+    }
 
     #[test]
     fn kiro_persistent_consent_uses_only_the_offered_workspace_and_resource() {

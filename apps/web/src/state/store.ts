@@ -12,6 +12,7 @@ import type {
   Item,
   OpenTarget,
   Project,
+  ProjectScript,
   QueuedMessage,
   RemoteStatus,
   StorageStatus,
@@ -34,6 +35,7 @@ import { getDesktopChrome, isLocalDesktopShell, subscribeDesktopChrome } from "~
 import { basename, normalizePathKey } from "~/lib/format";
 import { syncPush } from "~/lib/push";
 import { insertBlock } from "~/lib/quote";
+import { emitLspExit, emitLspMessage } from "./lspBus";
 import { emitTerminalExit, emitTerminalOutput } from "./terminalBus";
 import { randomId } from "~/lib/utils";
 import {
@@ -173,16 +175,64 @@ function saveTerminalTabs(map: Record<string, TerminalTab[]>) {
   }
 }
 
+export interface EditorTab {
+  id: string;
+  title: string;
+  cwd: string;
+  files: string[];
+  activeFile: string | null;
+  jumpLine?: number;
+  jumpCol?: number;
+  jumpSeq?: number;
+}
+
+const EDITOR_TABS_KEY = "lunee:editor-tabs";
+
+function loadEditorTabs(): Record<string, EditorTab[]> {
+  try {
+    const raw = localStorage.getItem(EDITOR_TABS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, EditorTab[]> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!Array.isArray(v)) continue;
+      const valid = v.filter(
+        (item): item is EditorTab =>
+          !!item &&
+          typeof item === "object" &&
+          typeof (item as EditorTab).id === "string" &&
+          typeof (item as EditorTab).title === "string" &&
+          typeof (item as EditorTab).cwd === "string" &&
+          Array.isArray((item as EditorTab).files),
+      );
+      if (valid.length > 0) out[k] = valid;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveEditorTabs(map: Record<string, EditorTab[]>) {
+  try {
+    localStorage.setItem(EDITOR_TABS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export type Route =
   | { view: "empty" }
   | { view: "thread"; threadId: string }
   | { view: "new"; projectPath: string | null; agentId: string | null; tabRoot?: string | null }
   | { view: "terminal"; tabRoot: string; terminalId: string; cwd: string }
+  | { view: "editor"; tabRoot: string; editorId: string; cwd: string }
   | { view: "settings"; section: SettingsSection };
 
-export type SettingsSection = "general" | "threads" | "appearance" | "notifications" | "keyboard" | "agents" | "voice" | "remote" | "storage" | "about";
+export type SettingsSection = "general" | "threads" | "appearance" | "notifications" | "keyboard" | "agents" | "usage" | "voice" | "remote" | "storage" | "about";
 
-export const SETTINGS_SECTIONS: readonly SettingsSection[] = ["general", "threads", "appearance", "notifications", "keyboard", "agents", "voice", "remote", "storage", "about"];
+export const SETTINGS_SECTIONS: readonly SettingsSection[] = ["general", "threads", "appearance", "notifications", "keyboard", "agents", "usage", "voice", "remote", "storage", "about"];
 
 export type RightDrawer =
   | { kind: "raw" }
@@ -239,6 +289,7 @@ interface State {
   storage: StorageStatus | null;
   route: Route;
   terminalTabs: Record<string, TerminalTab[]>;
+  editorTabs: Record<string, EditorTab[]>;
   filters: Filters;
   projectExpanded: Record<string, boolean>;
   rightDrawer: RightDrawer | null;
@@ -295,7 +346,7 @@ function routeToUrl(route: Route) {
   for (const key of ["project", "agent", "tabRoot"]) keep.delete(key);
   let path = "/";
   if (route.view === "thread") path = `/t/${encodeURIComponent(route.threadId)}`;
-  if (route.view === "terminal") path = `/t/${encodeURIComponent(route.tabRoot)}`;
+  if (route.view === "terminal" || route.view === "editor") path = `/t/${encodeURIComponent(route.tabRoot)}`;
   if (route.view === "settings") path = `/settings/${route.section}`;
   if (route.view === "new") {
     path = "/new";
@@ -465,6 +516,7 @@ export const useStore = create<State>(() => ({
   storage: null,
   route: getDesktopChrome().embeddedCore ? routeFromLocation() : launchRoute(),
   terminalTabs: loadTerminalTabs(),
+  editorTabs: loadEditorTabs(),
   filters: sanitizeFilters(getPrefs().filters),
   projectExpanded: getPrefs().projectExpanded ?? {},
   rightDrawer: initialDrawer(new URLSearchParams(location.search).get("panel")),
@@ -555,8 +607,10 @@ function alertThread(thread: ThreadSummary, kind: NotificationKind, key: "notify
   if (hasSound(notif.mode)) void playNotificationChime(kind, notif.sound);
   if (!app || app.remoteClient || !hasPopup(notif.mode)) return;
   const lang = resolvedLanguage(usePrefs.getState().language);
+  const title = notif.hidePreview ? translate(lang, "app.name") : thread.title;
+  const body = notif.hidePreview ? translate(lang, "notify.hiddenBody") : translate(lang, key);
   void client()
-    .request("app.notify", { title: thread.title, body: translate(lang, key), threadId: thread.id })
+    .request("app.notify", { title, body, threadId: thread.id })
     .catch(() => undefined);
 }
 
@@ -785,6 +839,12 @@ function handleEvent(event: ServerEvent) {
       break;
     case "terminal.exit":
       emitTerminalExit(event.data.id, event.data.code);
+      break;
+    case "lsp.message":
+      emitLspMessage(event.data.id, event.data.message);
+      break;
+    case "lsp.exit":
+      emitLspExit(event.data.id, event.data.code);
       break;
     case "index.progress":
       break;
@@ -1842,6 +1902,84 @@ export const actions = {
     set({ terminalTabs: next });
   },
 
+  openNewEditorTab(tabRoot: string, cwd: string, initialFile?: string) {
+    const existing = get().editorTabs[tabRoot] ?? [];
+    const num = existing.length + 1;
+    const id = `editor-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const tab: EditorTab = {
+      id,
+      title: num === 1 ? "编辑器" : `编辑器 ${num}`,
+      cwd,
+      files: initialFile ? [initialFile] : [],
+      activeFile: initialFile ?? null,
+    };
+    const next = { ...get().editorTabs, [tabRoot]: [...existing, tab] };
+    saveEditorTabs(next);
+    set({ editorTabs: next, rightDrawer: { kind: "files" } });
+    actions.navigate({ view: "editor", tabRoot, editorId: id, cwd });
+  },
+
+  openFileInEditorTab(tabRoot: string, editorId: string, cwd: string, filePath: string, line?: number, col?: number) {
+    const list = get().editorTabs[tabRoot] ?? [];
+    const target = list.find((entry) => entry.id === editorId);
+    if (!target) {
+      actions.openNewEditorTab(tabRoot, cwd, filePath);
+      return;
+    }
+    const files = target.files.includes(filePath) ? target.files : [...target.files, filePath];
+    const updated: EditorTab = {
+      ...target,
+      files,
+      activeFile: filePath,
+      ...(line ? { jumpLine: line, jumpCol: col ?? 1, jumpSeq: (target.jumpSeq ?? 0) + 1 } : {}),
+    };
+    const next = { ...get().editorTabs, [tabRoot]: list.map((entry) => (entry.id === editorId ? updated : entry)) };
+    saveEditorTabs(next);
+    set({ editorTabs: next });
+    const cur = get().route;
+    if (cur.view !== "editor" || cur.editorId !== editorId) {
+      actions.navigate({ view: "editor", tabRoot, editorId, cwd });
+    }
+  },
+
+  closeFileInEditorTab(tabRoot: string, editorId: string, filePath: string) {
+    const list = get().editorTabs[tabRoot];
+    if (!list) return;
+    const next = {
+      ...get().editorTabs,
+      [tabRoot]: list.map((entry) => {
+        if (entry.id !== editorId) return entry;
+        const idx = entry.files.indexOf(filePath);
+        const files = entry.files.filter((f) => f !== filePath);
+        const activeFile = entry.activeFile === filePath ? (files[Math.min(idx, files.length - 1)] ?? null) : entry.activeFile;
+        return { ...entry, files, activeFile };
+      }),
+    };
+    saveEditorTabs(next);
+    set({ editorTabs: next });
+  },
+
+  closeEditorTab(tabRoot: string, editorId: string) {
+    const list = get().editorTabs[tabRoot] ?? [];
+    const remaining = list.filter((entry) => entry.id !== editorId);
+    const next = { ...get().editorTabs };
+    if (remaining.length > 0) next[tabRoot] = remaining;
+    else delete next[tabRoot];
+    saveEditorTabs(next);
+    set({ editorTabs: next });
+    const cur = get().route;
+    if (cur.view === "editor" && cur.tabRoot === tabRoot && cur.editorId === editorId) {
+      const nextEd = remaining.at(-1);
+      if (nextEd) {
+        actions.navigate({ view: "editor", tabRoot, editorId: nextEd.id, cwd: nextEd.cwd }, true);
+      } else if (get().threads[tabRoot]) {
+        actions.navigate({ view: "thread", threadId: tabRoot }, true);
+      } else {
+        actions.navigate({ view: "new", projectPath: tabRoot, agentId: null }, true);
+      }
+    }
+  },
+
   toggleChangesDrawer() {
     set({ rightDrawer: get().rightDrawer?.kind === "changes" ? null : { kind: "changes" } });
   },
@@ -2284,13 +2422,13 @@ export const actions = {
     }
   },
 
-  async start(agentId: string, cwd: string, content: ContentBlock[], options: Record<string, string>, tabRoot?: string | null) {
+  async start(agentId: string, cwd: string, content: ContentBlock[], options: Record<string, string>, tabRoot?: string | null, navigateOnStart = true) {
     const target = JSON.stringify([agentId, cwd, Object.entries(options).sort()]);
     const key = newDraftKey(cwd);
     const { thread } = await submitDraft(key, target, (receipt) =>
       client().request("threads.start", { agentId, cwd, content, options, ...receipt }),
     );
-    if (tabRoot) addTabToGroup(tabRoot, thread.id);
+    if (tabRoot && navigateOnStart) addTabToGroup(tabRoot, thread.id);
     mergeSummaries([thread]);
     const sent = get().outgoing[key];
     if (sent) {
@@ -2298,9 +2436,9 @@ export const actions = {
       setTimeout(() => patchOutgoing(thread.id, sent.id, null), DELIVERED_MS);
     }
     const route = get().route;
-    if (route.view === "new" && newDraftKey(route.projectPath) === key && (route.tabRoot ?? null) === (tabRoot ?? null)) {
+    if (navigateOnStart && route.view === "new" && newDraftKey(route.projectPath) === key && (route.tabRoot ?? null) === (tabRoot ?? null)) {
       actions.navigate({ view: "thread", threadId: thread.id });
-    } else if (!refs.has(thread.id) && !opening.has(thread.id) && !get().open[thread.id]) {
+    } else if (navigateOnStart && !refs.has(thread.id) && !opening.has(thread.id) && !get().open[thread.id]) {
       void client().request("threads.close", { threadId: thread.id }).catch(() => undefined);
     }
     return thread;
@@ -2358,7 +2496,7 @@ export const actions = {
     }
   },
 
-  async updateThread(threadId: string, patch: { title?: string; archived?: boolean; pinned?: boolean }): Promise<boolean> {
+  async updateThread(threadId: string, patch: { title?: string; archived?: boolean; pinned?: boolean; autoDeny?: boolean }): Promise<boolean> {
     try {
       const { thread } = await client().request("threads.update", { threadId, ...patch });
       mergeSummaries([thread]);
@@ -2646,6 +2784,44 @@ export const actions = {
     try {
       const project = await client().request("projects.update", { path, ...patch });
       set({ projects: get().projects.map((p) => (p.path === path ? project : p)) });
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  },
+
+  async setProjectScripts(path: string, scripts: ProjectScript[]) {
+    const project = await client().request("projects.setScripts", { path, scripts });
+    set({ projects: get().projects.map((p) => (p.path === path ? project : p)) });
+    return project;
+  },
+
+  /** Starts a workspace script in a persistent terminal tab. The command is user configured and
+   * runs in the shell, never through an agent. */
+  async runProjectScript(projectPath: string, script: ProjectScript, tabRoot: string, cwd = projectPath, focus = true) {
+    try {
+      const created = await client().request("terminal.create", {
+        cwd,
+        cols: 120,
+        rows: 32,
+        shell: null,
+        attachId: null,
+        name: script.name,
+      });
+      if (script.command.trim()) {
+        await client().request("terminal.input", { id: created.id, data: `${script.command.trim()}\r` });
+      }
+      const tab: TerminalTab = {
+        id: created.id,
+        title: script.name,
+        cwd,
+        shell: created.shell,
+        backend: created.backend,
+        persistent: created.persistent,
+      };
+      const next = { ...get().terminalTabs, [tabRoot]: [...(get().terminalTabs[tabRoot] ?? []), tab] };
+      saveTerminalTabs(next);
+      set({ terminalTabs: next });
+      if (focus) actions.navigate({ view: "terminal", tabRoot, terminalId: created.id, cwd });
     } catch (error) {
       toast.error(errorMessage(error));
     }

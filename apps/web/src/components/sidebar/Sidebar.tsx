@@ -23,6 +23,7 @@ import {
   MoreHorizontalIcon,
   PanelLeftCloseIcon,
   PencilIcon,
+  PlayIcon,
   ArrowDownIcon,
   ArrowUpIcon,
   PinIcon,
@@ -53,8 +54,9 @@ import { DeleteThreadDialog } from "../DeleteThreadDialog";
 import { FolderBrowser } from "../FolderBrowser";
 import { useNow } from "../hooks";
 import { ProjectMonogram } from "../ProjectMonogram";
+import { ProjectScriptsDialog } from "./ProjectScriptsDialog";
 import { RenameDialog } from "../RenameDialog";
-import { ThreadConnectionMenuItem, ThreadCopyMarkdownMenuItem, ThreadDeleteMenuItem, ThreadResumeMenuItem, ThreadUnreadMenuItem, toggleThreadArchive } from "../ThreadMenuActions";
+import { ThreadAutoDenyMenuItem, ThreadConnectionMenuItem, ThreadCopyMarkdownMenuItem, ThreadDeleteMenuItem, ThreadResumeMenuItem, ThreadUnreadMenuItem, toggleThreadArchive } from "../ThreadMenuActions";
 import { Button } from "../ui/button";
 import {
   ContextMenu,
@@ -112,8 +114,10 @@ const ROW_HEIGHT = { project: 40, thread: 37, more: 29, empty: 29, loadall: 37, 
 
 type Heading = "active" | "pinned" | "quick" | "projects";
 
+type AttentionFilter = "all" | "input" | "error" | "running" | "unread";
+
 type SidebarRow =
-  | { kind: "project"; key: string; project: Pick<Project, "path" | "name" | "exists" | "pinned" | "hidden">; suffix?: string; count: number; archivable: number; collapsed: boolean; attention: string | null }
+  | { kind: "project"; key: string; project: Pick<Project, "path" | "name" | "exists" | "pinned" | "hidden" | "scripts">; suffix?: string; count: number; archivable: number; collapsed: boolean; attention: string | null; attentionCount: number }
   | { kind: "thread"; key: string; thread: ThreadSummary; inProject: boolean; context?: string; childrenOpen?: boolean; parentId?: string }
   | { kind: "more"; key: string; path: string; hidden: number; remote: number; expanded: boolean; flat?: boolean }
   | { kind: "section"; key: string; group: SectionGroup; count: number; open: boolean }
@@ -201,6 +205,7 @@ function ThreadMenuItems({ thread }: { thread: ThreadSummary }) {
         <ScrollTextIcon />
         {t("thread.rawLog")}
       </MenuItem>
+      <ThreadAutoDenyMenuItem thread={thread} />
       <ThreadConnectionMenuItem thread={thread} />
       <ThreadDeleteMenuItem thread={thread} onDelete={remove} />
     </>
@@ -253,6 +258,17 @@ const ThreadRow = memo(function ThreadRow({
     event.stopPropagation();
     onToggleChildren?.(thread.id);
   };
+  const statusAttention = threadAttention(statusThread);
+  const nextAction =
+    statusAttention === "input"
+      ? t("status.awaiting_input")
+      : statusAttention === "error"
+        ? t("status.error")
+        : statusAttention === "running"
+          ? t("status.running")
+          : unread
+            ? t("sidebar.attention.unread")
+            : null;
   return (
     <ContextMenu content={() => <ThreadMenuItems thread={thread} />}>
       <button
@@ -267,7 +283,7 @@ const ThreadRow = memo(function ThreadRow({
           actions.navigate({ view: "thread", threadId: parentId });
           actions.openChildDrawer(thread.id, parentId);
         }}
-        title={context ? `${thread.title} · ${thread.cwd ?? context}` : thread.title}
+        title={[thread.title, nextAction, context ? (thread.cwd ?? context) : null].filter(Boolean).join(" · ")}
         className={cn(
           rowBase,
           "@container h-9 pe-2.5",
@@ -403,7 +419,7 @@ let draggedProjectKey: string | null = null;
 /** Project folders currently listed in the sidebar, in display order (kept by VirtualRows). */
 let visibleProjectKeys: string[] = [];
 
-function ProjectMenuItems({ project, onArchive, onRemove }: { project: Pick<Project, "path" | "name" | "exists" | "pinned" | "hidden">; onArchive: () => void; onRemove: () => void }) {
+function ProjectMenuItems({ project, onArchive, onRemove, onScripts }: { project: Pick<Project, "path" | "name" | "exists" | "pinned" | "hidden" | "scripts">; onArchive: () => void; onRemove: () => void; onScripts: () => void }) {
   const projectKey = normalize(project.path);
   const t = useT();
   const local = useIsLocalDesktop();
@@ -414,6 +430,21 @@ function ProjectMenuItems({ project, onArchive, onRemove }: { project: Pick<Proj
           <SquarePenIcon />
           {t("sidebar.newThread")}
         </MenuItem>
+      ) : null}
+      <MenuItem onClick={onScripts}>
+        <SquareTerminalIcon />
+        {t("project.scripts")}…
+      </MenuItem>
+      {project.scripts.length > 0 ? (
+        <>
+          <MenuSeparator />
+          {project.scripts.map((script) => (
+            <MenuItem key={script.id} onClick={() => void actions.runProjectScript(project.path, script, project.path)}>
+              <PlayIcon />
+              {script.name}
+            </MenuItem>
+          ))}
+        </>
       ) : null}
       <MenuItem onClick={() => moveProjectBy(projectKey, -1)}>
         <ArrowUpIcon />
@@ -467,10 +498,11 @@ function ProjectMenuItems({ project, onArchive, onRemove }: { project: Pick<Proj
 
 const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<SidebarRow, { kind: "project" }> }) {
   const t = useT();
-  const { project, collapsed, count, archivable, attention, suffix } = row;
+  const { project, collapsed, count, archivable, attention, attentionCount, suffix } = row;
   const [refusal, setRefusal] = useState<string | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archiving, setArchiving] = useState(false);
+  const [scriptsOpen, setScriptsOpen] = useState(false);
   const [dropEdge, setDropEdge] = useState<"before" | "after" | null>(null);
   const [dragging, setDragging] = useState(false);
   const projectKey = normalize(project.path);
@@ -554,7 +586,7 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
           )}
         />
       ) : null}
-      <ContextMenu disabled={!real} content={() => <ProjectMenuItems project={project} onArchive={() => setArchiveOpen(true)} onRemove={() => void remove()} />}>
+      <ContextMenu disabled={!real} content={() => <ProjectMenuItems project={project} onArchive={() => setArchiveOpen(true)} onRemove={() => void remove()} onScripts={() => setScriptsOpen(true)} />}>
         <button
           type="button"
           aria-expanded={!collapsed}
@@ -603,13 +635,25 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
             />
           ) : null}
           {attention ? (
-            <span
-              className={cn(
-                "size-1.5 shrink-0 rounded-full",
-                attention,
-                real && "group-hover/project-folder:hidden group-focus-within/project-folder:hidden group-has-[[data-popup-open]]/project-folder:hidden pointer-coarse:me-8",
-              )}
-            />
+            attentionCount > 0 ? (
+              <span
+                className={cn(
+                  "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[10px] font-semibold tabular-nums text-white",
+                  attention,
+                  real && "group-hover/project-folder:hidden group-focus-within/project-folder:hidden group-has-[[data-popup-open]]/project-folder:hidden pointer-coarse:me-8",
+                )}
+              >
+                {attentionCount}
+              </span>
+            ) : (
+              <span
+                className={cn(
+                  "size-1.5 shrink-0 rounded-full",
+                  attention,
+                  real && "group-hover/project-folder:hidden group-focus-within/project-folder:hidden group-has-[[data-popup-open]]/project-folder:hidden pointer-coarse:me-8",
+                )}
+              />
+            )
           ) : null}
           {collapsed && count > 0 ? (
             <span
@@ -640,7 +684,7 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
               <MoreHorizontalIcon />
             </MenuTrigger>
             <MenuPopup align="end">
-              <ProjectMenuItems project={project} onArchive={() => setArchiveOpen(true)} onRemove={() => void remove()} />
+              <ProjectMenuItems project={project} onArchive={() => setArchiveOpen(true)} onRemove={() => void remove()} onScripts={() => setScriptsOpen(true)} />
             </MenuPopup>
           </Menu>
           {project.exists ? (
@@ -705,6 +749,7 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
           </div>
         </DialogPopup>
       </Dialog>
+      <ProjectScriptsDialog project={scriptsOpen ? project : null} onOpenChange={setScriptsOpen} />
     </div>
   );
 });
@@ -1149,8 +1194,9 @@ export function SidebarContent() {
   const minute = Math.floor(now / 60_000);
   const [renaming, setRenaming] = useState<ThreadSummary | null>(null);
   const [deleting, setDeleting] = useState<ThreadSummary | null>(null);
+  const [attentionFilter, setAttentionFilter] = useState<AttentionFilter>("all");
 
-  const filtering = filters.agentIds.length > 0 || filters.sources.length > 0;
+  const filtering = filters.agentIds.length > 0 || filters.sources.length > 0 || attentionFilter !== "all";
   const scoped = scope === "lunee";
   const sidebarOrder = usePrefs((s) => s.sidebarOrder);
 
@@ -1180,7 +1226,22 @@ export function SidebarContent() {
       (!thread.internal || filters.showInternal || filters.sources.includes("exec")) &&
       (!isCatalogStub(thread) || filters.showInternal) &&
       !disabled(thread.agentId);
-    const matches = (thread: ThreadSummary) => baseMatches(thread) && (filters.showArchived || !thread.archived);
+    const attentionCounts = { input: 0, error: 0, running: 0, unread: 0 };
+    for (const thread of all) {
+      if (!baseMatches(thread) || !(filters.showArchived || !thread.archived)) continue;
+      const attn = threadAttention(thread);
+      if (attn === "input") attentionCounts.input += 1;
+      else if (attn === "error") attentionCounts.error += 1;
+      else if (attn === "running") attentionCounts.running += 1;
+      if (unreadCompleted[thread.id]) attentionCounts.unread += 1;
+    }
+    const matchesAttention = (thread: ThreadSummary) => {
+      if (attentionFilter === "all") return true;
+      if (attentionFilter === "unread") return Boolean(unreadCompleted[thread.id]);
+      return threadAttention(thread) === attentionFilter;
+    };
+    const matches = (thread: ThreadSummary) =>
+      baseMatches(thread) && (filters.showArchived || !thread.archived) && matchesAttention(thread);
 
     const knownByKey = new Map(projects.map((project) => [normalize(project.path), project]));
     const worktreeParent = new Map<string, { mainKey: string; label: string }>();
@@ -1297,8 +1358,8 @@ export function SidebarContent() {
     workspaces.sort(byManualOrder);
     older.sort(byManualOrder);
     missing.sort(byManualOrder);
-    return { workspaces, older, missing, other, quick, pinnedThreads, archivedShelf, worktreeParent, suffixes, loaded };
-  }, [threads, projects, worktrees, unreadCompleted, filters, settings, app, hideDisabled, activityDays, minute, activeId, openSummary, scope, scoped, projectOrder, childTabIds, pendingArchiveVer]);
+    return { workspaces, older, missing, other, quick, pinnedThreads, archivedShelf, worktreeParent, suffixes, loaded, attentionCounts };
+  }, [threads, projects, worktrees, unreadCompleted, filters, settings, app, hideDisabled, activityDays, minute, activeId, openSummary, scope, scoped, projectOrder, childTabIds, pendingArchiveVer, attentionFilter]);
 
   // Remember newly seen folders at the end of the saved order so later activity cannot move them.
   useEffect(() => {
@@ -1405,6 +1466,12 @@ export function SidebarContent() {
             : list.some((thread) => thread.status === "running" || !!unreadCompleted[thread.id])
               ? "bg-info"
               : null;
+      const attentionCount = !collapsed
+        ? 0
+        : list.filter((thread) => {
+            const attn = threadAttention(thread);
+            return attn === "input" || attn === "error" || Boolean(unreadCompleted[thread.id]);
+          }).length;
       const archivable = list.filter(
         (thread) =>
           normalize(thread.cwd) === entry.key &&
@@ -1415,7 +1482,7 @@ export function SidebarContent() {
           !thread.openQuestion &&
           !thread.internal,
       ).length;
-      out.push({ kind: "project", key: `p:${project.path}`, project, suffix, count: list.length, archivable, collapsed, attention });
+      out.push({ kind: "project", key: `p:${project.path}`, project, suffix, count: list.length, archivable, collapsed, attention, attentionCount });
       if (collapsed) return;
       const automated = filters.showInternal ? list.filter((thread) => thread.internal) : [];
       const normal = automated.length > 0 ? list.filter((thread) => !thread.internal) : list;
@@ -1477,6 +1544,7 @@ export function SidebarContent() {
                 rootThreadCount: 0,
                 lastActivityAt: null,
                 lastRootActivityAt: null,
+                scripts: [],
               },
               key: "",
               list: groups.other,
@@ -1600,6 +1668,43 @@ export function SidebarContent() {
             </button>
           </div>
         ) : null}
+        {(() => {
+          const ac = groups.attentionCounts;
+          const total = ac.input + ac.error + ac.running + ac.unread;
+          if (total === 0 && attentionFilter === "all") return null;
+          const chips: { id: AttentionFilter; count: number; dot?: string }[] = [
+            { id: "all", count: total },
+            ...(ac.input > 0 || attentionFilter === "input" ? [{ id: "input" as const, count: ac.input, dot: "bg-warning" }] : []),
+            ...(ac.error > 0 || attentionFilter === "error" ? [{ id: "error" as const, count: ac.error, dot: "bg-destructive" }] : []),
+            ...(ac.running > 0 || attentionFilter === "running" ? [{ id: "running" as const, count: ac.running, dot: "bg-info" }] : []),
+            ...(ac.unread > 0 || attentionFilter === "unread" ? [{ id: "unread" as const, count: ac.unread, dot: "bg-info" }] : []),
+          ];
+          return (
+            <div className="flex shrink-0 flex-wrap items-center gap-1 px-2.5 pb-1.5">
+              {chips.map((chip) => {
+                const activeChip = attentionFilter === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    aria-pressed={activeChip}
+                    onClick={() => setAttentionFilter(activeChip && chip.id !== "all" ? "all" : chip.id)}
+                    className={cn(
+                      "inline-flex h-5 cursor-pointer items-center gap-1 rounded-full px-1.5 text-[11px] font-medium transition-colors",
+                      activeChip
+                        ? "bg-sidebar-row-active text-sidebar-foreground ring-1 ring-inset ring-sidebar-border"
+                        : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                    )}
+                  >
+                    {chip.dot ? <span className={cn("size-1.5 rounded-full", chip.dot)} aria-hidden /> : null}
+                    <span>{t(`sidebar.attention.${chip.id}`)}</span>
+                    {chip.id !== "all" ? <span className="tabular-nums opacity-80">{chip.count}</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })()}
         <VirtualRows
           rows={rows}
           activeId={activeId}

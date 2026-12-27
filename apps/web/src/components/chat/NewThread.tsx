@@ -1,11 +1,11 @@
-import { ArrowUpIcon, CheckIcon, ChevronDownIcon, FolderGit2Icon, FolderIcon, FolderXIcon, GitBranchIcon, GitBranchPlusIcon, MessageSquareIcon, RefreshCwIcon, SearchIcon, SlidersHorizontalIcon, SquareTerminalIcon } from "lucide-react";
+import { ArrowUpIcon, BookmarkIcon, CheckIcon, ChevronDownIcon, FolderGit2Icon, FolderIcon, FolderXIcon, GitBranchIcon, GitBranchPlusIcon, MessageSquareIcon, RefreshCwIcon, SearchIcon, SlidersHorizontalIcon, SquareTerminalIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { client } from "~/api/client";
 import type { AgentInfo, ConfigOption, SlashCommand, WorktreeInfo, WorktreesResult } from "~/api/types";
 import { useT } from "~/i18n";
 import { basename, samePath, tildePath } from "~/lib/format";
 import { cn } from "~/lib/utils";
-import { getPrefs, rememberAgentOption, resolveSavedAgentOptions, savePrefs, usePrefs } from "~/state/prefs";
+import { getPrefs, rememberAgentOption, removeSessionPreset, resolveSavedAgentOptions, savePrefs, saveSessionPreset, type SessionPreset, usePrefs } from "~/state/prefs";
 import { actions, newDraftKey, useStore, shownOutgoing } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { AgentIcon } from "../AgentIcon";
@@ -30,7 +30,19 @@ function usable(agent: AgentInfo) {
   return agent.installed && !agent.error;
 }
 
-export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: { projectPath: string | null; agentId: string | null; tabRoot?: string | null }) {
+export function NewThread({
+  projectPath,
+  agentId: routeAgent,
+  tabRoot = null,
+  embedded = false,
+  onStarted,
+}: {
+  projectPath: string | null;
+  agentId: string | null;
+  tabRoot?: string | null;
+  embedded?: boolean;
+  onStarted?: (threadId: string) => void;
+}) {
   const t = useT();
   const agents = useStore((s) => s.agents);
   const agentsLoading = useStore((s) => s.agentsLoading);
@@ -54,6 +66,7 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
     setLaunchingTerm(true);
     try {
       let targetCwd = effectiveCwd;
+      let createdWorktree = false;
       if (worktrees?.isRepo && pendingWorktree) {
         const created = await client().request("workspace.createWorktree", {
           cwd: targetCwd,
@@ -63,10 +76,17 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
         actions.setWorktrees(created.worktree.path, created.worktrees);
         setPendingWorktree(null);
         targetCwd = created.worktree.path;
+        createdWorktree = true;
+      }
+      const tab = tabRoot ?? targetCwd;
+      if (createdWorktree && selectedProject) {
+        for (const script of selectedProject.scripts.filter((entry) => entry.autoRun)) {
+          void actions.runProjectScript(selectedProject.path, script, tab, targetCwd, false);
+        }
       }
       const cmd = termCommand.trim();
       setTermCommand("");
-      actions.openNewTerminalTab(tabRoot ?? targetCwd, targetCwd, undefined, cmd || undefined);
+      actions.openNewTerminalTab(tab, targetCwd, undefined, cmd || undefined);
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -83,6 +103,9 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
   const [browsing, setBrowsing] = useState(false);
   const bypassMemoryScope = usePrefs((s) => s.bypassMemoryScope);
   const activityDays = usePrefs((s) => s.sidebarActivityDays);
+  const sessionPresets = usePrefs((s) => s.sessionPresets);
+  const [presetOpen, setPresetOpen] = useState(false);
+  const [presetName, setPresetName] = useState("");
   const reqSeqRef = useRef(0);
   const pendingModelRef = useRef<{ agentId: string; optionId?: string; value: string } | null>(null);
 
@@ -400,20 +423,22 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header
-        {...drag}
-        className={cn("flex h-(--workspace-topbar-height) shrink-0 items-center gap-2 px-(--workspace-gutter)", chromeClass)}
-      >
-        <MobileSidebarButton />
-        {tabRoot ? <ThreadTabs activeId={null} tabRoot={tabRoot} projectPath={effectiveCwd ?? null} quickChat={!realProjectCwd} /> : null}
-      </header>
-      <div className={cn("flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-(--workspace-gutter) pb-[calc(1rem+env(safe-area-inset-bottom))] max-sm:justify-end", outgoing && "justify-end")}>
+      {embedded ? null : (
+        <header
+          {...drag}
+          className={cn("flex h-(--workspace-topbar-height) shrink-0 items-center gap-2 px-(--workspace-gutter)", chromeClass)}
+        >
+          <MobileSidebarButton />
+          {tabRoot ? <ThreadTabs activeId={null} tabRoot={tabRoot} projectPath={effectiveCwd ?? null} quickChat={!realProjectCwd} /> : null}
+        </header>
+      )}
+      <div className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto pb-[calc(0.75rem+env(safe-area-inset-bottom))]", embedded ? "justify-between px-2.5 pt-4" : "justify-center px-(--workspace-gutter) pb-[calc(1rem+env(safe-area-inset-bottom))] max-sm:justify-end", outgoing && "justify-end")}>
         {outgoing ? (
           <div className="mx-auto min-h-0 w-full max-w-(--chat-content-max-width) flex-1 overflow-y-auto px-(--workspace-gutter) pt-4 pb-8">
             <OutgoingMessage key={outgoing.id} message={outgoing} agentName={agentName} />
           </div>
         ) : null}
-        <div className={cn("mx-auto mb-6 w-full max-w-(--chat-content-max-width) text-center max-sm:mb-4 max-sm:text-left", outgoing && "hidden")}>
+        <div className={cn("mx-auto w-full max-w-(--chat-content-max-width) text-center", embedded ? "my-auto px-2 py-8" : "mb-6 max-sm:mb-4 max-sm:text-left", outgoing && "hidden")}>
           {effectiveCwd && selectedName ? (
             <>
               <h1
@@ -436,6 +461,7 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
           )}
         </div>
         {needsSignIn && agent ? <SignInCard key={agent.id} agent={agent} /> : null}
+        {embedded ? null : (
         <div className="mx-auto mb-2 flex w-full max-w-(--chat-content-max-width) flex-wrap items-center gap-1">
           <ProjectPicker
             projects={visibleProjects}
@@ -460,13 +486,96 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
               }}
             />
           ) : null}
+          <Popover open={presetOpen} onOpenChange={setPresetOpen}>
+            <PopoverTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={t("preset.title")}
+                  className="ms-auto inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              }
+            >
+              <BookmarkIcon className="size-3.5 shrink-0" />
+              <span className="hidden sm:inline">{t("preset.title")}</span>
+            </PopoverTrigger>
+            <PopoverPopup align="end" side="bottom" className="w-64 p-2">
+              <div className="mb-1.5 text-xs font-medium text-muted-foreground">{t("preset.title")}</div>
+              {sessionPresets.length === 0 ? (
+                <div className="px-1 py-2 text-xs text-muted-foreground">{t("preset.empty")}</div>
+              ) : (
+                <div className="mb-2 max-h-48 space-y-0.5 overflow-y-auto">
+                  {sessionPresets.map((preset: SessionPreset) => (
+                    <div key={preset.id} className="flex items-center gap-1 rounded-sm px-1 py-0.5 hover:bg-accent">
+                      <button
+                        type="button"
+                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-xs"
+                        onClick={() => {
+                          setAgentId(preset.agentId);
+                          if (preset.model) {
+                            pendingModelRef.current = { agentId: preset.agentId, value: preset.model };
+                          }
+                          if (preset.options) setOverrides({ ...preset.options });
+                          setLaunchKind("chat");
+                          setPresetOpen(false);
+                        }}
+                      >
+                        <AgentIcon agentId={preset.agentId} className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="min-w-0 flex-1 truncate">{preset.name}</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={t("preset.delete")}
+                        className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-destructive-foreground"
+                        onClick={() => removeSessionPreset(preset.id)}
+                      >
+                        <Trash2Icon className="size-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {agent ? (
+                <form
+                  className="flex items-center gap-1 border-t pt-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const trimmed = presetName.trim();
+                    if (!trimmed) return;
+                    const changed: Record<string, string> = {};
+                    for (const [id, value] of Object.entries(overrides)) {
+                      if (value !== defaults[id]) changed[id] = value;
+                    }
+                    saveSessionPreset({
+                      id: `preset:${Date.now()}`,
+                      name: trimmed,
+                      agentId: agent.id,
+                      ...(model?.currentValue ? { model: model.currentValue } : {}),
+                      ...(Object.keys(changed).length > 0 ? { options: changed } : {}),
+                    });
+                    setPresetName("");
+                  }}
+                >
+                  <input
+                    value={presetName}
+                    onChange={(event) => setPresetName(event.target.value)}
+                    placeholder={t("preset.namePlaceholder")}
+                    className="h-7 min-w-0 flex-1 rounded border bg-background px-2 text-xs outline-none focus:border-ring"
+                  />
+                  <Button type="submit" size="xs" disabled={!presetName.trim()}>
+                    {t("preset.save")}
+                  </Button>
+                </form>
+              ) : null}
+            </PopoverPopup>
+          </Popover>
           <Menu>
             <MenuTrigger
               render={
                 <button
                   type="button"
                   aria-label="启动类型"
-                  className="ms-auto inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                 />
               }
             >
@@ -497,7 +606,8 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
             </MenuPopup>
           </Menu>
         </div>
-        {launchKind === "terminal" ? (
+        )}
+        {!embedded && launchKind === "terminal" ? (
           <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col rounded-(--composer-radius,1rem) border bg-card px-4 pt-4 pb-3 shadow-xs transition-colors focus-within:border-ring/50">
             <textarea
               autoFocus
@@ -546,6 +656,7 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
             }
             savePrefs({ lastAgent: agent.id, ...(realProjectCwd ? { lastProject: realProjectCwd } : {}) });
             let targetCwd = effectiveCwd ?? "";
+            let createdWorktree = false;
             if (worktrees?.isRepo && pendingWorktree) {
               const created = await client().request("workspace.createWorktree", {
                 cwd: targetCwd,
@@ -555,8 +666,15 @@ export function NewThread({ projectPath, agentId: routeAgent, tabRoot = null }: 
               actions.setWorktrees(created.worktree.path, created.worktrees);
               setPendingWorktree(null);
               targetCwd = created.worktree.path;
+              createdWorktree = true;
             }
-            await actions.start(agent.id, targetCwd, content, changed, tabRoot);
+            const created = await actions.start(agent.id, targetCwd, content, changed, tabRoot, !embedded);
+            if (created && createdWorktree && selectedProject) {
+              for (const script of selectedProject.scripts.filter((entry) => entry.autoRun)) {
+                void actions.runProjectScript(selectedProject.path, script, created.id, targetCwd, false);
+              }
+            }
+            if (embedded && created) onStarted?.(created.id);
           }}
           imageInput={agent?.capabilities.imageInput ?? false}
           agent={agent}

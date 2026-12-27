@@ -8,7 +8,11 @@ export type RemoteStatus = {
  * Paired devices may connect. The server listens on loopback, plus a selected
  * private/VPN IPv4 address while direct HTTP access is on.
  */
-enabled: boolean, port: number, tailscale: TailscaleStatus, externalUrl: string | null, 
+enabled: boolean, 
+/**
+ * Remote access is wanted but not up yet; Lunee keeps trying until the user stops it.
+ */
+restoring: boolean, port: number, tailscale: TailscaleStatus, externalUrl: string | null, 
 /**
  * Plain-HTTP address on the selected private/VPN network while LAN access is on.
  */
@@ -18,6 +22,6 @@ lanUrl: string | null,
  */
 lanInterfaces: Array<LanInterface>, 
 /**
- * Why turning remote access back on at launch failed.
+ * Why the last attempt to bring remote access back failed.
  */
 resumeError: string | null, pairingExpiresAt: number | null, devices: Array<RemoteDevice>, };

@@ -589,7 +589,7 @@ function TimelineRows({ rows, model, items, threadId, isPrimary }: { rows: Segme
     return {
       turnKey: lastEndIdx >= 0 ? items[lastEndIdx]!.id : "init",
       seedTs: firstUser?.ts ?? null,
-      hasVisibleLive: tail.some(isUnsettled),
+      hasVisibleLive: tail.some((entry) => entry.type !== "agent_message" && isUnsettled(entry)),
     };
   }, [items]);
 

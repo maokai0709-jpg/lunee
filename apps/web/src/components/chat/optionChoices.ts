@@ -35,6 +35,8 @@ const DANGER_TERMS = [
   "skip_permissions",
   "trust-all",
   "allow-all",
+  "auto-approve",
+  "auto_approve",
   "turbo",
 ];
 
@@ -92,6 +94,13 @@ export function recordedLabel(option: ConfigOption | undefined, value: string, t
   const id = /^claude-(.+?)(?:-\d{8})?$/.exec(value)?.[1];
   if (!id) return /^[a-z]+$/i.test(value) ? optionText(t, readable({ name: value, value })) : value;
   return id.replace(/(\d)-(?=\d)/g, "$1.").split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+}
+
+const LEGACY_MODEL_RE = /\b(deprecated|legacy|superseded|older generation|end[- ]of[- ]life|eol)\b/i;
+
+/** Detects whether an agent explicitly marks a model choice as legacy/deprecated. */
+export function isLegacyModel(...texts: (string | null | undefined)[]): boolean {
+  return texts.some((text) => Boolean(text && LEGACY_MODEL_RE.test(text)));
 }
 
 /** Finds an agent's own selectable context-window option (for example CodeBuddy's `context_window`). */

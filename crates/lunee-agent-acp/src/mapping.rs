@@ -296,6 +296,40 @@ pub struct Config {
     modern: Vec<ConfigOption>,
     legacy: BTreeMap<String, ConfigOption>,
     boolean: Vec<String>,
+    /// Per-model thinking level IDs reported in ACP `_meta.thinking_levels` (e.g. Mistral Vibe).
+    model_thinking: BTreeMap<String, Vec<String>>,
+}
+
+fn capitalize_level(value: &str) -> String {
+    let mut chars = value.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+fn extract_model_thinking(value: &Value, key: &str) -> Option<(String, Vec<String>)> {
+    let id = string(value, key).or_else(|| string(value, "id"))?;
+    let raw = value["_meta"]["thinking_levels"].as_array()?;
+    let mut levels = Vec::with_capacity(raw.len());
+    for item in raw {
+        let level = item.as_str()?.trim();
+        if level.is_empty() || levels.iter().any(|existing| existing == level) {
+            return None;
+        }
+        levels.push(level.to_owned());
+    }
+    Some((id, levels))
+}
+
+fn collect_model_thinking(options: &[Value], out: &mut BTreeMap<String, Vec<String>>) {
+    for opt in options {
+        if let Some(nested) = opt["options"].as_array() {
+            collect_model_thinking(nested, out);
+        } else if let Some((id, levels)) = extract_model_thinking(opt, "value") {
+            out.insert(id, levels);
+        }
+    }
 }
 
 fn is_core_option(option: &ConfigOption) -> bool {
@@ -309,6 +343,19 @@ impl Config {
     pub fn update(&mut self, value: &Value) -> bool {
         let mut changed = false;
         if let Some(raw_options) = value["configOptions"].as_array() {
+            for raw in raw_options {
+                let is_model =
+                    raw["category"].as_str().or_else(|| raw["id"].as_str()) == Some("model");
+                if is_model {
+                    if let Some(opts) = raw["options"].as_array() {
+                        let mut extracted = BTreeMap::new();
+                        collect_model_thinking(opts, &mut extracted);
+                        if !extracted.is_empty() {
+                            self.model_thinking = extracted;
+                        }
+                    }
+                }
+            }
             let parsed: Vec<_> = raw_options.iter().filter_map(config_option).collect();
             let parsed_boolean: Vec<_> = raw_options
                 .iter()
@@ -362,7 +409,16 @@ impl Config {
         ] {
             if let Some(current_value) = string(&value[state], current_key) {
                 let choices: Vec<_> = array(&value[state][choices_key])
-                    .filter_map(|choice| config_choice(id, category, choice, value_key, None))
+                    .filter_map(|choice| {
+                        if category == ConfigCategory::Model {
+                            if let Some((model_id, levels)) =
+                                extract_model_thinking(choice, value_key)
+                            {
+                                self.model_thinking.insert(model_id, levels);
+                            }
+                        }
+                        config_choice(id, category, choice, value_key, None)
+                    })
                     .collect();
                 if !choices.is_empty() {
                     self.legacy.insert(
@@ -400,6 +456,48 @@ impl Config {
             }))
             .cloned()
             .collect();
+        let active_model = options
+            .iter()
+            .find(|option| option.category == ConfigCategory::Model)
+            .map(|option| option.current_value.clone());
+        if let Some(levels) = active_model
+            .as_deref()
+            .and_then(|model| self.model_thinking.get(model))
+        {
+            if levels.is_empty() {
+                options.retain(|option| option.category != ConfigCategory::ThoughtLevel);
+            } else {
+                let choices: Vec<_> = levels
+                    .iter()
+                    .map(|level| ConfigChoice {
+                        value: level.clone(),
+                        name: capitalize_level(level),
+                        description: None,
+                        group: None,
+                        danger: false,
+                    })
+                    .collect();
+                if let Some(thought) = options
+                    .iter_mut()
+                    .find(|option| option.category == ConfigCategory::ThoughtLevel)
+                {
+                    let keep = levels.iter().any(|level| level == &thought.current_value);
+                    thought.choices = choices;
+                    if !keep {
+                        thought.current_value = levels[0].clone();
+                    }
+                } else {
+                    options.push(ConfigOption {
+                        id: "thought_level".into(),
+                        name: "Thinking".into(),
+                        description: None,
+                        category: ConfigCategory::ThoughtLevel,
+                        current_value: levels[0].clone(),
+                        choices,
+                    });
+                }
+            }
+        }
         lunee_agent_api::normalize_option_danger(&mut options);
         options
     }
@@ -517,6 +615,8 @@ fn is_danger_choice(option_id: &str, category: ConfigCategory, value: &str) -> b
         || val.contains("full_access")
         || val.contains("danger")
         || val.contains("turbo")
+        || val == "auto-approve"
+        || val == "auto_approve"
         || (id_lower.contains("approval") && val == "never")
 }
 
@@ -529,7 +629,7 @@ fn config_choice(
 ) -> Option<ConfigChoice> {
     let id = string(value, key).or_else(|| string(value, "id"))?;
     let danger = is_danger_choice(option_id, category, &id);
-    let description = string(value, "description").or_else(|| {
+    let mut description = string(value, "description").or_else(|| {
         value["credits"]
             .as_str()
             .or_else(|| value["_meta"]["credits"].as_str())
@@ -544,6 +644,21 @@ fn config_choice(
                     .map(|v| format!("{v}x"))
             })
     });
+    if category == ConfigCategory::Model {
+        let legacy = value["deprecated"].as_bool() == Some(true)
+            || value["_meta"]["deprecated"].as_bool() == Some(true)
+            || value["_meta"]["legacy"].as_bool() == Some(true);
+        if legacy
+            && !description
+                .as_deref()
+                .is_some_and(|d| d.to_ascii_lowercase().contains("deprecated"))
+        {
+            description = Some(match description {
+                Some(text) if !text.trim().is_empty() => format!("{text} · Deprecated"),
+                _ => "Deprecated".to_owned(),
+            });
+        }
+    }
     Some(ConfigChoice {
         name: string(value, "name").unwrap_or_else(|| id.clone()),
         value: id,
@@ -955,5 +1070,85 @@ mod tests {
         );
         assert_eq!(tool.kind, ToolKind::Agent);
         assert_eq!(tool.status, ToolStatus::Completed);
+    }
+
+    #[test]
+    fn vibe_per_model_thinking_levels_and_auto_approve_danger() {
+        let mut config = Config::default();
+        assert!(config.update(&json!({
+            "configOptions": [
+                {
+                    "id": "mode",
+                    "name": "Mode",
+                    "category": "mode",
+                    "currentValue": "ask",
+                    "options": [
+                        { "value": "ask", "name": "Ask" },
+                        { "value": "smart-approve", "name": "Smart Approve" },
+                        { "value": "auto-approve", "name": "Auto Approve" }
+                    ]
+                },
+                {
+                    "id": "model",
+                    "name": "Model",
+                    "category": "model",
+                    "currentValue": "devstral-small",
+                    "options": [
+                        {
+                            "value": "devstral-small",
+                            "name": "Devstral Small",
+                            "_meta": { "thinking_levels": [] }
+                        },
+                        {
+                            "value": "devstral-medium",
+                            "name": "Devstral Medium",
+                            "_meta": { "thinking_levels": ["low", "medium", "high"] }
+                        }
+                    ]
+                },
+                {
+                    "id": "thought_level",
+                    "name": "Thinking",
+                    "category": "thought_level",
+                    "currentValue": "medium",
+                    "options": [
+                        { "value": "low", "name": "Low" },
+                        { "value": "medium", "name": "Medium" },
+                        { "value": "high", "name": "High" },
+                        { "value": "xhigh", "name": "Xhigh" }
+                    ]
+                }
+            ]
+        })));
+        let opts = config.options();
+        let mode = opts.iter().find(|o| o.id == "mode").unwrap();
+        assert!(
+            mode.choices
+                .iter()
+                .find(|c| c.value == "auto-approve")
+                .unwrap()
+                .danger
+        );
+        assert!(
+            !mode
+                .choices
+                .iter()
+                .find(|c| c.value == "ask")
+                .unwrap()
+                .danger
+        );
+        assert!(!opts
+            .iter()
+            .any(|o| o.category == ConfigCategory::ThoughtLevel));
+
+        assert!(config.set_current("model", "devstral-medium"));
+        let opts = config.options();
+        let thought = opts
+            .iter()
+            .find(|o| o.category == ConfigCategory::ThoughtLevel)
+            .unwrap();
+        assert_eq!(thought.current_value, "medium");
+        let values: Vec<_> = thought.choices.iter().map(|c| c.value.as_str()).collect();
+        assert_eq!(values, ["low", "medium", "high"]);
     }
 }

@@ -20,7 +20,7 @@ use tauri_plugin_updater::UpdaterExt;
 
 pub struct DesktopUpdater {
     app: AppHandle,
-    _core: Weak<Core>,
+    core: Weak<Core>,
     fallback: GithubReleasesUpdater,
 }
 
@@ -28,7 +28,7 @@ impl DesktopUpdater {
     pub fn new(app: AppHandle, core: Weak<Core>) -> Self {
         Self {
             app,
-            _core: core,
+            core,
             fallback: GithubReleasesUpdater,
         }
     }
@@ -129,6 +129,7 @@ impl UpdateDriver for DesktopUpdater {
             return self.fallback.install(publish);
         };
         let app = self.app.clone();
+        let core = self.core.clone();
         Box::pin(async move {
             let updater = app
                 .updater_builder()
@@ -221,6 +222,21 @@ impl UpdateDriver for DesktopUpdater {
             }
 
             emit_progress(&publish, "restarting", done_bytes, total_opt, true, None);
+            if let Some(core) = core.upgrade() {
+                core.expect_restart();
+            }
+            #[cfg(target_os = "macos")]
+            if open_after_exit().is_ok() {
+                let restart_app = app.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(300));
+                    restart_app.exit(0);
+                });
+                return Ok(UpdateInstallResult {
+                    restarting: true,
+                    opened_external: false,
+                });
+            }
             let restart_app = app.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(300));
@@ -233,3 +249,34 @@ impl UpdateDriver for DesktopUpdater {
         })
     }
 }
+
+/// Opens this app again once this process is gone. Tauri opens the new copy while the old one still
+/// runs, and the Dock gives a second running copy its own icon next to the one the user keeps there.
+/// The arguments are the ones Tauri passes on, too.
+#[cfg(target_os = "macos")]
+fn open_after_exit() -> std::io::Result<()> {
+    use std::{os::unix::process::CommandExt, process::Stdio};
+
+    let program = std::env::current_exe()?;
+    let bundle = program
+        .ancestors()
+        .find(|path| path.extension().is_some_and(|extension| extension == "app"))
+        .ok_or(std::io::ErrorKind::NotFound)?;
+    std::process::Command::new("/bin/sh")
+        .args(["-c", OPEN_AFTER_EXIT, "sh"])
+        .arg(std::process::id().to_string())
+        .arg(bundle)
+        .args(std::env::args_os().skip(1))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map(drop)
+}
+
+/// Waits at most 30 seconds for the process in `$1`, then opens the bundle in `$2`.
+#[cfg(target_os = "macos")]
+const OPEN_AFTER_EXIT: &str = r#"pid=$1 app=$2; shift 2
+i=0; while [ $i -lt 300 ] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; i=$((i+1)); done
+exec /usr/bin/open -n -g "$app" --args "$@""#;

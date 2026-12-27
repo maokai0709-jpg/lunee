@@ -145,6 +145,12 @@ pub enum ServerEvent {
     /// Exit notification for an embedded PTY terminal session.
     #[serde(rename = "terminal.exit")]
     TerminalExit { id: String, code: Option<i32> },
+    /// Raw JSON-RPC message emitted by a managed LSP server.
+    #[serde(rename = "lsp.message")]
+    LspMessage { id: String, message: String },
+    /// Exit notification for a managed LSP server.
+    #[serde(rename = "lsp.exit")]
+    LspExit { id: String, code: Option<i32> },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
@@ -357,6 +363,15 @@ pub struct ProjectUpdateParams {
     pub name: Option<String>,
     pub pinned: Option<bool>,
     pub hidden: Option<bool>,
+}
+
+/// Replaces the workspace scripts of one project. Scripts are stored in Lunee's own state.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ProjectScriptsParams {
+    pub path: String,
+    pub scripts: Vec<crate::ProjectScript>,
 }
 
 // --- threads -----------------------------------------------------------------------------------
@@ -712,6 +727,7 @@ pub struct ThreadUpdateParams {
     pub title: Option<String>,
     pub archived: Option<bool>,
     pub pinned: Option<bool>,
+    pub auto_deny: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -1402,6 +1418,42 @@ pub struct ForgePrStatusResult {
     pub pr: Option<ForgePrInfo>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LinkedIssue {
+    pub id: String,
+    pub url: String,
+    pub title: String,
+    pub state: String,
+    pub number: u32,
+    pub forge: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ThreadIssuesResult {
+    pub issues: Vec<LinkedIssue>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ThreadIssueLinkParams {
+    pub thread_id: String,
+    /// An issue number or a full issue URL.
+    pub reference: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ThreadIssueUnlinkParams {
+    pub thread_id: String,
+    pub issue_id: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -1433,6 +1485,78 @@ pub struct ForgePrMergeParams {
 pub struct ForgeActionResult {
     pub message: String,
     pub status: ForgePrStatusResult,
+}
+
+// --- saved hosts -------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HostActivity {
+    pub online: bool,
+    pub awaiting: u32,
+    pub unread: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SavedHost {
+    pub id: String,
+    pub name: String,
+    /// HTTPS origin, e.g. `https://host.tailnet.ts.net:8443`.
+    pub address: String,
+    pub activity: HostActivity,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HostsResult {
+    pub hosts: Vec<SavedHost>,
+}
+
+/// Pairs with a host using a code it issued. Pairing again with the address of a saved host
+/// replaces its session and keeps its id and name when no new name is given.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HostAddParams {
+    pub address: String,
+    pub code: String,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HostRenameParams {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HostIdParams {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HostSessionResult {
+    pub session: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HostRemoveResult {
+    /// The host confirmed that this pairing is gone. Otherwise it still lists this machine and
+    /// the pairing has to be revoked there.
+    pub revoked: bool,
 }
 
 // --- embedded terminal (PTY) ------------------------------------------------------------------
@@ -1667,6 +1791,7 @@ pub struct NotificationSettings {
     pub badge_enabled: bool,
     pub badge_scope: BadgeScope,
     pub badge_clear: BadgeClearMode,
+    pub hide_preview: bool,
 }
 
 impl Default for NotificationSettings {
@@ -1681,6 +1806,7 @@ impl Default for NotificationSettings {
             badge_enabled: true,
             badge_scope: BadgeScope::Attention,
             badge_clear: BadgeClearMode::OnThreadOpen,
+            hide_preview: false,
         }
     }
 }
@@ -2107,6 +2233,9 @@ pub struct RemoteStatus {
     /// Paired devices may connect. The server listens on loopback, plus a selected
     /// private/VPN IPv4 address while direct HTTP access is on.
     pub enabled: bool,
+    /// Remote access is wanted but not up yet; Lunee keeps trying until the user stops it.
+    #[serde(default)]
+    pub restoring: bool,
     pub port: u16,
     pub tailscale: TailscaleStatus,
     #[serde(default)]
@@ -2117,7 +2246,7 @@ pub struct RemoteStatus {
     /// Available private/VPN IPv4 interfaces on this computer (local clients only).
     #[serde(default)]
     pub lan_interfaces: Vec<LanInterface>,
-    /// Why turning remote access back on at launch failed.
+    /// Why the last attempt to bring remote access back failed.
     #[serde(default)]
     pub resume_error: Option<String>,
     #[serde(default)]
@@ -2216,4 +2345,61 @@ pub struct SystemMetrics {
     pub disk_total_bytes: u64,
     pub disk_percent: f32,
     pub mounts: Vec<DiskMountMetrics>,
+}
+
+// --- lsp ---------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LspServersParams {
+    pub cwd: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LspServerInfo {
+    pub language: String,
+    pub command: String,
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LspServersResult {
+    pub servers: Vec<LspServerInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LspStartParams {
+    pub cwd: String,
+    pub language: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LspStartResult {
+    pub id: String,
+    pub language: String,
+    pub command: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LspSendParams {
+    pub id: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LspCloseParams {
+    pub id: String,
 }

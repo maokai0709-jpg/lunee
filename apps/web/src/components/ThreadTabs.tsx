@@ -1,4 +1,4 @@
-import { LoaderCircleIcon, PlusIcon, SquarePenIcon, SquareTerminalIcon, XIcon } from "lucide-react";
+import { Code2Icon, LoaderCircleIcon, PlusIcon, SquarePenIcon, SquareTerminalIcon, XIcon } from "lucide-react";
 import { useEffect } from "react";
 import { useT } from "~/i18n";
 import { cn } from "~/lib/utils";
@@ -18,12 +18,14 @@ export function ThreadTabs({
   activeId,
   tabRoot = null,
   activeTerminalId = null,
+  activeEditorId = null,
   projectPath,
   quickChat = false,
 }: {
   activeId: string | null;
   tabRoot?: string | null;
   activeTerminalId?: string | null;
+  activeEditorId?: string | null;
   projectPath: string | null;
   quickChat?: boolean;
 }) {
@@ -31,6 +33,7 @@ export function ThreadTabs({
   const tabGroups = usePrefs((s) => s.tabGroups);
   const threads = useStore((s) => s.threads);
   const terminalTabsMap = useStore((s) => s.terminalTabs);
+  const editorTabsMap = useStore((s) => s.editorTabs);
 
   const rootId = activeId ? findGroupRoot(tabGroups, activeId) : tabRoot ? findGroupRoot(tabGroups, tabRoot) : null;
 
@@ -40,11 +43,12 @@ export function ThreadTabs({
 
   if (!rootId) return null;
 
-  const isDraftActive = activeId === null && tabRoot !== null && !activeTerminalId;
+  const isDraftActive = activeId === null && tabRoot !== null && !activeTerminalId && !activeEditorId;
   const rawTabs = getGroupTabs(tabGroups, rootId);
   const shown = rawTabs.filter((id) => threads[id] || id === activeId);
   const termTabs = terminalTabsMap[rootId] ?? [];
-  const canCloseRealTab = shown.length > 1 || termTabs.length > 0;
+  const edTabs = editorTabsMap[rootId] ?? [];
+  const canCloseRealTab = shown.length > 1 || termTabs.length > 0 || edTabs.length > 0;
   const activeCwd = projectPath || threads[rootId]?.cwd || null;
 
   const closeRealTab = (id: string) => {
@@ -172,6 +176,44 @@ export function ThreadTabs({
             </div>
           );
         })}
+        {edTabs.map((tab) => {
+          const active = tab.id === activeEditorId;
+          return (
+            <div
+              key={tab.id}
+              role="tab"
+              aria-selected={active}
+              className={cn(
+                "group/tab relative flex h-7 max-w-44 min-w-0 shrink-0 items-center overflow-hidden rounded-(--control-radius) px-2 text-sm",
+                active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+              )}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  if (!active) actions.navigate({ view: "editor", tabRoot: rootId, editorId: tab.id, cwd: tab.cwd });
+                }}
+                title={tab.title}
+                className="flex min-w-0 cursor-pointer items-center gap-1.5 outline-none group-hover/tab:[mask-image:linear-gradient(to_right,black_calc(100%-2.25rem),transparent_calc(100%-1rem))]"
+              >
+                <Code2Icon className="size-3.5 shrink-0" />
+                <span className="min-w-0 truncate">{tab.title}</span>
+              </button>
+              <button
+                type="button"
+                aria-label="关闭编辑器"
+                title="关闭编辑器"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  actions.closeEditorTab(rootId, tab.id);
+                }}
+                className="pointer-events-none absolute inset-y-0 end-1 my-auto inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity group-hover/tab:pointer-events-auto group-hover/tab:opacity-100 hover:bg-foreground/10 hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100"
+              >
+                <XIcon className="size-3" />
+              </button>
+            </div>
+          );
+        })}
         {isDraftActive ? (
           <div
             role="tab"
@@ -211,6 +253,15 @@ export function ThreadTabs({
           <MenuItem onClick={openNewTab}>
             <SquarePenIcon />
             智能体
+          </MenuItem>
+          <MenuItem
+            onClick={() => {
+              if (activeCwd) actions.openNewEditorTab(rootId, activeCwd);
+              else actions.openFilesDrawer();
+            }}
+          >
+            <Code2Icon />
+            编辑器
           </MenuItem>
           <MenuItem
             onClick={() => {

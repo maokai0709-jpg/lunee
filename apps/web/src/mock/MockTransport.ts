@@ -575,6 +575,7 @@ export class MockTransport implements Transport {
         origin: "lunee",
         status: "running",
         unseenFailureId: null,
+        autoDeny: false,
         openQuestion: false,
         live: true,
         resumable: true,
@@ -754,7 +755,7 @@ export class MockTransport implements Transport {
       const existing = this.projects.find((p) => p.path.toLowerCase() === params.path.toLowerCase());
       if (existing) return existing;
       const name = params.path.split(/[\\/]/).filter(Boolean).at(-1) ?? params.path;
-      const project: Project = { path: params.path, name, exists: true, pinned: false, hidden: false, added: true, threadCount: 0, lastActivityAt: Date.now(), rootThreadCount: 0, lastRootActivityAt: null };
+      const project: Project = { path: params.path, name, exists: true, pinned: false, hidden: false, added: true, threadCount: 0, lastActivityAt: Date.now(), rootThreadCount: 0, lastRootActivityAt: null, scripts: [] };
       this.projects.push(project);
       this.emit({ event: "projects.updated", data: { projects: this.projects } });
       return project;
@@ -766,6 +767,13 @@ export class MockTransport implements Transport {
       this.projects.splice(index, 1);
       this.emit({ event: "projects.updated", data: { projects: this.projects } });
       return {};
+    },
+    "projects.setScripts": (params) => {
+      const project = this.projects.find((p) => p.path === params.path);
+      if (!project) throw new RpcFailure("not_found", "Unknown project");
+      project.scripts = params.scripts;
+      this.emit({ event: "projects.updated", data: { projects: this.projects } });
+      return project;
     },
     "projects.update": (params) => {
       const project = this.projects.find((p) => p.path === params.path);
@@ -908,6 +916,7 @@ export class MockTransport implements Transport {
       const thread = this.thread(params.threadId);
       if (params.title !== undefined) thread.summary.title = params.title;
       if (params.archived !== undefined) thread.summary.archived = params.archived;
+      if (params.autoDeny !== undefined) thread.summary.autoDeny = params.autoDeny;
       if (params.pinned !== undefined) thread.summary.pinned = params.pinned;
       this.threadEvent(params.threadId, { type: "summary", thread: thread.summary });
       this.emit({ event: "threads.upserted", data: { threads: [thread.summary] } });
@@ -1081,10 +1090,38 @@ export class MockTransport implements Transport {
     "forge.mergePr": () => ({ message: "Merged", status: { forge: null, cliAvailable: false, authenticated: false, remoteUrl: null, error: null, pr: null } }),
     "terminal.profiles": () => ({ shells: ["/bin/bash"], herdrAvailable: false }),
     "terminal.list": () => ({ herdrAvailable: false, terminals: [] }),
+    "hosts.list": () => ({ hosts: [] }),
+    "hosts.add": () => {
+      throw new RpcFailure("not_found", "Hosts are unavailable in mock mode");
+    },
+    "hosts.rename": () => {
+      throw new RpcFailure("not_found", "Unknown host");
+    },
+    "hosts.remove": () => ({ revoked: false }),
+    "hosts.session": () => {
+      throw new RpcFailure("not_found", "Unknown host");
+    },
+    "hosts.markRead": () => ({}),
+    "threads.issues": () => ({ issues: [] }),
+    "threads.linkIssue": () => {
+      throw new RpcFailure("not_found", "Unknown thread");
+    },
+    "threads.unlinkIssue": () => ({ issues: [] }),
+    "usage.stats": () => ({
+      usage: { input: null, cachedInput: null, output: null, reasoning: null, contextUsed: null, contextWindow: null },
+      agents: [],
+      threads: [],
+    }),
     "terminal.create": () => ({ id: "mock-term", shell: "/bin/bash", backend: "pty", persistent: false }),
     "terminal.input": () => ({}),
     "terminal.resize": () => ({}),
     "terminal.close": () => ({}),
+    "lsp.servers": () => ({ servers: [] }),
+    "lsp.start": () => {
+      throw new Error("No language server installed in mock mode");
+    },
+    "lsp.send": () => ({}),
+    "lsp.close": () => ({}),
     "workspace.readFile": (params) => {
       const path = params.path.replace(/\\/g, "/");
       const resolvedPath = /^(?:[a-z]:|\/)/i.test(path) || !params.cwd ? path : `${params.cwd}\\${path.replace(/\//g, "\\")}`;
@@ -1206,6 +1243,7 @@ export class MockTransport implements Transport {
       this.remote.externalUrl = params.enabled && params.externalUrl ? new URL(params.externalUrl).origin : null;
       const lanAddress = params.lanAddress ?? this.remote.lanInterfaces[0]?.address ?? "192.168.1.23";
       this.remote.lanUrl = params.enabled && params.lan ? `http://${lanAddress}:${this.remote.port}` : null;
+      this.remote.restoring = false;
       this.remote.resumeError = null;
       this.remote.pairingExpiresAt = null;
       this.emit({ event: "remote.updated", data: { status: this.remote } });

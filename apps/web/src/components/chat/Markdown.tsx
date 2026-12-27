@@ -1,6 +1,8 @@
 import { CheckIcon, CodeIcon, CopyIcon, ExternalLinkIcon, EyeIcon, FolderOpenIcon, WrapTextIcon } from "lucide-react";
 import { type Token, type Tokens } from "marked";
 import { createContext, Fragment, memo, type MouseEvent, type ReactNode, use, useMemo, useRef, useState } from "react";
+import { client } from "~/api/client";
+import type { ForgePrStatusResult } from "~/api/types";
 import { useT } from "~/i18n";
 import { type TableCopyFormat, copyTable } from "~/lib/markdownClipboard";
 import { cn, copyText } from "~/lib/utils";
@@ -331,10 +333,55 @@ function ActiveFileRef({ target, variant, children }: { target: FileTarget; vari
   );
 }
 
+const GITHUB_REF_RE = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/(pull|issues)\/(\d+)(?:[/?#].*)?$/i;
+const prStatusCache = new Map<string, Promise<ForgePrStatusResult | null>>();
+
+function fetchCachedPrStatus(cwd: string): Promise<ForgePrStatusResult | null> {
+  const existing = prStatusCache.get(cwd);
+  if (existing) return existing;
+  const req = client()
+    .request("forge.prStatus", { cwd })
+    .catch(() => null);
+  prStatusCache.set(cwd, req);
+  if (prStatusCache.size > 32) {
+    const first = prStatusCache.keys().next().value;
+    if (first) prStatusCache.delete(first);
+  }
+  return req;
+}
+
 /** Opens in the system browser; right-click offers the same and copying the address. */
 function WebLink({ href, children }: { href: string; children: ReactNode }) {
   const t = useT();
+  const cwd = useThreadCwd();
+  const [prPreview, setPrPreview] = useState<string | null>(null);
+  const ghRef = useMemo(() => {
+    const match = GITHUB_REF_RE.exec(href);
+    if (!match) return null;
+    const kind = match[3]!.toLowerCase() === "pull" ? "PR" : "Issue";
+    return { owner: match[1]!, repo: match[2]!, kind, number: match[4]! };
+  }, [href]);
   const copy = () => void copyText(href).then((ok) => ok && toast.success(t("common.copied")));
+  const onHover = () => {
+    if (!ghRef || !cwd || ghRef.kind !== "PR" || prPreview !== null) return;
+    void fetchCachedPrStatus(cwd).then((status) => {
+      const pr = status?.pr;
+      if (pr && String(pr.number) === ghRef.number && pr.url.toLowerCase().includes(`/${ghRef.owner}/${ghRef.repo}/`.toLowerCase())) {
+        const failed = pr.checks.filter((c) => {
+          const s = (c.conclusion ?? c.status).toUpperCase();
+          return s === "FAILURE" || s === "ERROR" || s === "CANCELLED" || s === "TIMED_OUT";
+        }).length;
+        setPrPreview(`${pr.title} · ${pr.isDraft ? "Draft" : pr.state}${failed > 0 ? ` · ${failed} failed` : ""}`);
+      } else {
+        setPrPreview("");
+      }
+    });
+  };
+  const label = ghRef
+    ? prPreview
+      ? `${ghRef.owner}/${ghRef.repo} ${ghRef.kind} #${ghRef.number} — ${prPreview}`
+      : `${ghRef.owner}/${ghRef.repo} ${ghRef.kind} #${ghRef.number}`
+    : href;
   return (
     <ContextMenu
       className="max-w-[min(24rem,calc(100vw-2rem))]"
@@ -354,7 +401,7 @@ function WebLink({ href, children }: { href: string; children: ReactNode }) {
         </>
       )}
     >
-      <a href={href} title={href} target="_blank" rel="noreferrer noopener">
+      <a href={href} title={label} target="_blank" rel="noreferrer noopener" onPointerEnter={onHover}>
         {children}
       </a>
     </ContextMenu>

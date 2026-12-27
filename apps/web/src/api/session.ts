@@ -14,6 +14,18 @@ export function newPairingSession(): string {
   return `${hex.slice(0, 32)}.${hex.slice(32)}`;
 }
 
+/** A desktop host switch can hand this window a paired session in the fragment. */
+export function takeRemoteSession(): string | null {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const session = params.get("session");
+  if (!session) return null;
+  params.delete("session");
+  const rest = params.toString();
+  history.replaceState(null, "", `${location.pathname}${location.search}${rest ? `#${rest}` : ""}`);
+  setSession(session, true);
+  return session;
+}
+
 export function takeLocalToken(): string | null {
   const match = /^#token=([^&]+)/.exec(location.hash);
   if (!match) return null;

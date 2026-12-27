@@ -191,6 +191,12 @@ impl Pending {
             }
             _ => return None,
         };
+        let can_auto_deny = matches!(
+            method,
+            "item/commandExecution/requestApproval"
+                | "item/fileChange/requestApproval"
+                | "item/permissions/requestApproval"
+        ) && matches!(&response, Response::Select { choices, .. } if choices.contains_key("decline"));
         let request_id = key(&id);
         let turn_id = string(params, "turnId");
         Some(Self {
@@ -209,6 +215,7 @@ impl Pending {
                     detail,
                     body,
                     blocking: true,
+                    can_auto_deny,
                     expires_at: None,
                     resolution: None,
                 }),
@@ -220,6 +227,9 @@ impl Pending {
 
     pub(crate) fn payload(&self, resolution: &RequestResolution) -> Result<Value> {
         match (&self.response, resolution) {
+            (Response::Select { choices, .. }, RequestResolution::TimedOut) if matches!(&self.item.kind, ItemKind::Request(r) if r.can_auto_deny) => {
+                Ok(choices["decline"].clone())
+            }
             (Response::Select { choices, .. }, RequestResolution::Selected { option_id }) => {
                 choices
                     .get(option_id)
@@ -318,6 +328,7 @@ pub(crate) fn async_questions(message: &Value, turn: Option<&str>) -> Option<Ite
             detail: None,
             body: RequestBody::Questions { questions },
             blocking: false,
+            can_auto_deny: false,
             expires_at: None,
             resolution: None,
         }),
@@ -526,6 +537,36 @@ fn form_answers(schema: &Value, answers: &BTreeMap<String, Vec<String>>) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timeouts_decline_only_tool_requests_with_a_decline_choice() {
+        let timeout = |method, params| {
+            Pending::new(Id::Null, method, &params)
+                .unwrap()
+                .payload(&RequestResolution::TimedOut)
+        };
+        let command = "item/commandExecution/requestApproval";
+        for method in [command, "item/fileChange/requestApproval"] {
+            assert_eq!(
+                timeout(method, json!({})).unwrap(),
+                json!({"decision":"decline"})
+            );
+        }
+        assert_eq!(
+            timeout(
+                "item/permissions/requestApproval",
+                json!({"permissions":{"network":{}}})
+            )
+            .unwrap(),
+            json!({"permissions":{}, "scope":"turn"})
+        );
+        assert!(timeout(command, json!({"availableDecisions":["accept","cancel"]})).is_err());
+        assert!(timeout(
+            "mcpServer/elicitation/request",
+            json!({"mode":"url","url":"https://example.org"})
+        )
+        .is_err());
+    }
 
     #[test]
     fn mcp_form_tracks_required_fields_and_deduplicates_title() {

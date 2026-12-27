@@ -1,5 +1,33 @@
-// Shows Lunee's push notifications. Registered only after a paired device turns them on; it
-// caches nothing and never handles page requests.
+// Shows Lunee's push notifications and keeps a small offline page. It never caches API responses
+// or the app shell, so a stale build cannot hide a newer host or pair with old credentials.
+
+const OFFLINE_CACHE = "lunee-offline-v1";
+const OFFLINE_URL = "/offline.html";
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    caches
+      .open(OFFLINE_CACHE)
+      .then((cache) => cache.addAll([OFFLINE_URL]))
+      .then(() => self.skipWaiting())
+      .catch(() => undefined),
+  );
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.filter((key) => key !== OFFLINE_CACHE).map((key) => caches.delete(key))))
+      .then(() => self.clients.claim())
+      .catch(() => undefined),
+  );
+});
+
+self.addEventListener("fetch", (event) => {
+  if (event.request.method !== "GET" || event.request.mode !== "navigate") return;
+  event.respondWith(fetch(event.request).catch(async () => (await caches.match(OFFLINE_URL)) ?? Response.error()));
+});
 
 self.addEventListener("push", (event) => {
   let data = {};

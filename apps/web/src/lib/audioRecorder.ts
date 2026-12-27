@@ -74,7 +74,6 @@ export async function startRecording(
   const start = async () => {
     if (signal.aborted) throw new DOMException("Recording cancelled", "AbortError");
     ctx = new AudioCtx();
-    if (ctx.state !== "running") await ctx.resume();
     return connectRecorder(stream, ctx, onLevel, onSegment);
   };
   let interrupt = () => undefined as void;
@@ -180,6 +179,8 @@ async function connectRecorder(
   source.connect(tap.node);
   tap.node.connect(silentGain);
   silentGain.connect(ctx.destination);
+  // Attaching the microphone can suspend a context that started out running.
+  if (ctx.state !== "running") await ctx.resume();
 
   const cleanup = () => {
     if (closed) return;

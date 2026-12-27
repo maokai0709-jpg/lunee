@@ -16,7 +16,7 @@ import {
   PopoverPopup,
   PopoverTrigger,
 } from "../ui/overlay";
-import { type Choice, optionText, prepare } from "./optionChoices";
+import { type Choice, isLegacyModel, optionText, prepare } from "./optionChoices";
 
 const categoryIcons = {
   model: CpuIcon,
@@ -273,6 +273,11 @@ function SearchablePicker({
                   >
                     {choice.danger ? <ShieldOffIcon className="h-lh w-3.5 shrink-0 text-warning-foreground" /> : null}
                     <ChoiceLabel label={choice.label} className="flex-1" />
+                    {option.category === "model" && isLegacyModel(choice.description, choice.label) ? (
+                      <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] font-medium text-muted-foreground">
+                        {t("modelPicker.legacy")}
+                      </span>
+                    ) : null}
                     {choice.multiplier ? (
                       <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">{choice.multiplier}</span>
                     ) : null}

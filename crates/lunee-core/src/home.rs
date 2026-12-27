@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::{self, BufRead, BufReader, BufWriter, Write},
     path::{Path, PathBuf},
@@ -10,9 +10,10 @@ use std::{
 use lunee_agent_api::{AgentError, Result};
 use lunee_proto::{
     rpc::{
-        AgentOptionsResult, ErrorCode, NotificationMode, RemoteDevice, RemoteSetParams, Settings,
+        AgentOptionsResult, ErrorCode, LinkedIssue, NotificationMode, RemoteDevice,
+        RemoteSetParams, Settings,
     },
-    RateLimit, RawEntry, SideAnswer,
+    ProjectScript, RateLimit, RawEntry, SideAnswer, TokenUsage,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -43,6 +44,15 @@ pub(crate) struct State {
     pub projects: BTreeMap<String, ProjectOverlay>,
     pub options: BTreeMap<String, AgentOptionsResult>,
     pub prefs: BTreeMap<String, serde_json::Value>,
+    /// Latest cumulative token totals per thread, for the local usage dashboard.
+    #[serde(default)]
+    pub usage: BTreeMap<String, UsageRecord>,
+    /// Issues the user linked to a thread, keyed by thread id.
+    #[serde(default)]
+    pub issues: BTreeMap<String, Vec<LinkedIssue>>,
+    /// Other machines this one is paired with for background activity.
+    #[serde(default)]
+    pub hosts: BTreeMap<String, Host>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub agents: BTreeMap<String, AgentState>,
     /// The remote connection started from Settings, kept until the user stops it.
@@ -58,7 +68,16 @@ pub(crate) struct State {
     pub locations: Locations,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowPlacement>,
+    /// Unsent queued messages per thread kept across restarts (bounded).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub queues: BTreeMap<String, Vec<lunee_proto::QueuedMessage>>,
+    /// Set while an update restarts Lunee.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restart: Option<crate::updater::Restart>,
 }
+
+const MAX_PERSISTED_QUEUE_THREADS: usize = 128;
+const MAX_PERSISTED_QUEUE_ITEMS: usize = 32;
 
 /// Where the desktop window was last. The position is in the desktop shell's own units, the size
 /// in logical pixels; for a maximized window both are what it returns to.
@@ -69,6 +88,27 @@ pub struct WindowPlacement {
     pub width: f64,
     pub height: f64,
     pub maximized: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct Host {
+    pub name: String,
+    pub address: String,
+    /// The paired-device session the host gave this machine.
+    pub session: String,
+    /// Completed threads this machine has not marked read in its host switcher.
+    pub unread: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct UsageRecord {
+    pub agent_id: String,
+    pub title: String,
+    pub cwd: Option<String>,
+    pub updated_at: i64,
+    pub usage: TokenUsage,
 }
 
 /// Folders chosen in Settings → Storage instead of the defaults inside the data folder.
@@ -126,6 +166,8 @@ pub(crate) struct ThreadOverlay {
     pub archived_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pinned: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_deny: bool,
     #[serde(default)]
     pub options: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -141,6 +183,8 @@ pub(crate) struct ProjectOverlay {
     pub hidden: bool,
     #[serde(default)]
     pub added: bool,
+    #[serde(default)]
+    pub scripts: Vec<ProjectScript>,
 }
 
 impl Home {
@@ -252,6 +296,29 @@ impl Home {
             return Ok(());
         }
         self.change_state(|state| state.window = Some(placement))
+    }
+
+    pub fn thread_queue(&self, thread_id: &str) -> Vec<lunee_proto::QueuedMessage> {
+        self.read_state(|state| state.queues.get(thread_id).cloned().unwrap_or_default())
+    }
+
+    pub fn set_thread_queue(&self, thread_id: &str, mut messages: Vec<lunee_proto::QueuedMessage>) {
+        if messages.len() > MAX_PERSISTED_QUEUE_ITEMS {
+            messages.truncate(MAX_PERSISTED_QUEUE_ITEMS);
+        }
+        let id = thread_id.to_owned();
+        let _ = self.change_state(|state| {
+            if messages.is_empty() {
+                state.queues.remove(&id);
+            } else {
+                state.queues.insert(id, messages);
+                while state.queues.len() > MAX_PERSISTED_QUEUE_THREADS {
+                    if let Some(first) = state.queues.keys().next().cloned() {
+                        state.queues.remove(&first);
+                    }
+                }
+            }
+        });
     }
 
     pub fn root(&self) -> &Path {
@@ -1165,4 +1232,37 @@ fn wire_logs_keep_the_last_week_within_their_total_and_go_with_their_session() {
     assert_eq!(home.read_side_answers("other"), [side]);
     home.write_side_answers("other", &[]).unwrap();
     assert!(!home.side_path("other").exists());
+}
+
+#[test]
+fn thread_queues_persist_within_bounds_and_clear_when_empty() {
+    let parent = tempfile::tempdir().unwrap();
+    let home = Home::open(parent.path().join(".lunee"), parent.path().into()).unwrap();
+    let make_msg = |i: usize| lunee_proto::QueuedMessage {
+        id: format!("q:{i}"),
+        content: vec![lunee_proto::ContentBlock::Text {
+            text: format!("msg {i}"),
+        }],
+    };
+
+    let many: Vec<_> = (1..=(MAX_PERSISTED_QUEUE_ITEMS + 5))
+        .map(make_msg)
+        .collect();
+    home.set_thread_queue("t-cap", many);
+    let kept = home.thread_queue("t-cap");
+    assert_eq!(kept.len(), MAX_PERSISTED_QUEUE_ITEMS);
+    assert_eq!(kept.first().unwrap().id, "q:1");
+    assert_eq!(
+        kept.last().unwrap().id,
+        format!("q:{MAX_PERSISTED_QUEUE_ITEMS}")
+    );
+
+    home.set_thread_queue("t-cap", Vec::new());
+    assert!(home.thread_queue("t-cap").is_empty());
+
+    for i in 0..=(MAX_PERSISTED_QUEUE_THREADS + 3) {
+        home.set_thread_queue(&format!("t-{i:03}"), vec![make_msg(1)]);
+    }
+    let count = home.read_state(|state| state.queues.len());
+    assert_eq!(count, MAX_PERSISTED_QUEUE_THREADS);
 }

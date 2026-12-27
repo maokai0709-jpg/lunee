@@ -5,19 +5,22 @@ import {
   ClockIcon,
   ExternalLinkIcon,
   GitMergeIcon,
+  LinkIcon,
   GitPullRequestIcon,
   RefreshCwIcon,
   XCircleIcon,
+  XIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { client } from "~/api/client";
-import type { ForgePrStatusResult } from "~/api/types";
+import { useT } from "~/i18n";
+import type { ForgePrStatusResult, LinkedIssue } from "~/api/types";
 import { errorMessage, toast } from "~/state/toast";
 import { mentionComposerText } from "../chat/Composer";
 import { Markdown } from "../chat/Markdown";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger, Tip } from "../ui/overlay";
-import { Spinner } from "../ui/primitives";
+import { Input, Spinner } from "../ui/primitives";
 
 function checkIcon(status: string, conclusion: string | null) {
   const s = (conclusion ?? status).toUpperCase();
@@ -28,6 +31,7 @@ function checkIcon(status: string, conclusion: string | null) {
 }
 
 export function PrPanel({ threadId, cwd }: { threadId: string; cwd: string | null }) {
+  const t = useT();
   const [status, setStatus] = useState<ForgePrStatusResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [acting, setActing] = useState(false);
@@ -35,6 +39,9 @@ export function PrPanel({ threadId, cwd }: { threadId: string; cwd: string | nul
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [draft, setDraft] = useState(false);
+  const [issues, setIssues] = useState<LinkedIssue[]>([]);
+  const [issueRef, setIssueRef] = useState("");
+  const [linkingIssue, setLinkingIssue] = useState(false);
 
   const load = useCallback(async () => {
     if (!cwd) return;
@@ -53,6 +60,43 @@ export function PrPanel({ threadId, cwd }: { threadId: string; cwd: string | nul
     setStatus(null);
     void load();
   }, [cwd, load]);
+
+  const loadIssues = useCallback(async () => {
+    try {
+      const result = await client().request("threads.issues", { threadId });
+      setIssues(result.issues);
+    } catch {
+      // The issue section is optional; the PR panel still works without it.
+    }
+  }, [threadId]);
+
+  useEffect(() => {
+    void loadIssues();
+  }, [loadIssues]);
+
+  const linkIssue = async () => {
+    const reference = issueRef.trim();
+    if (!reference || linkingIssue) return;
+    setLinkingIssue(true);
+    try {
+      const result = await client().request("threads.linkIssue", { threadId, reference });
+      setIssues(result.issues);
+      setIssueRef("");
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setLinkingIssue(false);
+    }
+  };
+
+  const unlinkIssue = async (issueId: string) => {
+    try {
+      const result = await client().request("threads.unlinkIssue", { threadId, issueId });
+      setIssues(result.issues);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  };
 
   const createPr = async () => {
     if (!cwd || !title.trim()) return;
@@ -109,6 +153,48 @@ export function PrPanel({ threadId, cwd }: { threadId: string; cwd: string | nul
           </Button>
         </Tip>
       </div>
+      {status?.forge ? (
+        <div className="border-b px-3 py-2.5">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <LinkIcon className="size-3.5" />
+            {t("issues.title")}
+          </div>
+          {issues.length > 0 ? (
+            <div className="mt-2 space-y-1">
+              {issues.map((issue) => (
+                <div key={issue.id} className="flex items-center gap-2 rounded-md border px-2 py-1.5 text-xs">
+                  <a href={issue.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate hover:underline">
+                    #{issue.number} {issue.title}
+                  </a>
+                  <span className="shrink-0 rounded bg-accent px-1.5 py-0.5 text-[10px] text-muted-foreground">{issue.state}</span>
+                  <Button size="icon-xs" variant="ghost-muted" aria-label={t("issues.remove")} title={t("issues.remove")} onClick={() => void unlinkIssue(issue.id)}>
+                    <XIcon className="size-3.5" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          <form
+            className="mt-2 flex items-center gap-1.5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void linkIssue();
+            }}
+          >
+            <Input
+              aria-label={t("issues.placeholder")}
+              placeholder={t("issues.placeholder")}
+              value={issueRef}
+              disabled={linkingIssue}
+              onChange={(event) => setIssueRef(event.target.value)}
+              className="h-7 text-xs"
+            />
+            <Button type="submit" size="xs" disabled={!issueRef.trim() || linkingIssue}>
+              {t("issues.link")}
+            </Button>
+          </form>
+        </div>
+      ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {loading && !status ? (
           <div className="flex justify-center py-8">
@@ -138,6 +224,17 @@ export function PrPanel({ threadId, cwd }: { threadId: string; cwd: string | nul
                     <span className="rounded bg-accent px-1.5 py-0.5 font-medium text-foreground">{pr.isDraft ? "草稿" : pr.state}</span>
                     <span className="font-mono">{pr.headRef} → {pr.baseRef}</span>
                     {pr.reviewDecision ? <span>· {pr.reviewDecision}</span> : null}
+                    {(() => {
+                      const failed = pr.checks.filter((c) => {
+                        const s = (c.conclusion ?? c.status).toUpperCase();
+                        return s === "FAILURE" || s === "ERROR" || s === "CANCELLED" || s === "TIMED_OUT";
+                      }).length;
+                      return failed > 0 ? (
+                        <span className="rounded bg-destructive/15 px-1.5 py-0.5 font-medium text-destructive-foreground">
+                          {failed} failed
+                        </span>
+                      ) : null;
+                    })()}
                   </div>
                 </div>
                 <a href={pr.url} target="_blank" rel="noreferrer" className="shrink-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground">

@@ -31,7 +31,7 @@ export const agents: AgentInfo[] = [
     path: `${HOME}\\.local\\bin\\claude.exe`,
     version: "2.1.31",
     auth: { state: "ok", methods: [], account: "Claude Pro" },
-    capabilities: { imageInput: true, midTurnInput: false, resume: true, listSessions: true, fork: { whole: true, atTurn: false }, historyEdit: { rollbackConversation: true, rewindFiles: true, previewRewindFiles: true }, sideQuestion: true, sideQuestionHistory: true, mentionTargets: false, sessionManagement: { rename: true, delete: false, archive: false, autoTitle: true, resumeCommand: ["claude", "--resume", "{id}"] } },
+    capabilities: { autoDeny: true, imageInput: true, midTurnInput: false, resume: true, listSessions: true, fork: { whole: true, atTurn: false }, historyEdit: { rollbackConversation: true, rewindFiles: true, previewRewindFiles: true }, sideQuestion: true, sideQuestionHistory: true, mentionTargets: false, sessionManagement: { rename: true, delete: false, archive: false, autoTitle: true, resumeCommand: ["claude", "--resume", "{id}"] } },
     error: null,
     rateLimits: [
       { label: "5h", usedPercent: 28, resetsAt: now + 50 * MIN },
@@ -47,7 +47,7 @@ export const agents: AgentInfo[] = [
     path: `${HOME}\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\vendor\\x86_64-pc-windows-msvc\\codex\\codex.exe`,
     version: "0.98.0",
     auth: { state: "ok", methods: [], account: "ChatGPT Plus", provider: "litellm", endpoint: "http://127.0.0.1:4000" },
-    capabilities: { imageInput: true, midTurnInput: true, resume: true, listSessions: true, fork: { whole: true, atTurn: true }, historyEdit: { rollbackConversation: true, rewindFiles: false, previewRewindFiles: false }, sideQuestion: false, sideQuestionHistory: false, mentionTargets: true, sessionManagement: { rename: true, delete: true, archive: true, autoTitle: true, resumeCommand: ["codex", "resume", "{id}"] } },
+    capabilities: { autoDeny: true, imageInput: true, midTurnInput: true, resume: true, listSessions: true, fork: { whole: true, atTurn: true }, historyEdit: { rollbackConversation: true, rewindFiles: false, previewRewindFiles: false }, sideQuestion: false, sideQuestionHistory: false, mentionTargets: true, sessionManagement: { rename: true, delete: true, archive: true, autoTitle: true, resumeCommand: ["codex", "resume", "{id}"] } },
     error: null,
     rateLimits: [
       { label: "5h", usedPercent: 84, resetsAt: now + 50 * MIN, detail: "Plus 1: 12% · Plus 2: 20% left" },
@@ -73,7 +73,7 @@ export const agents: AgentInfo[] = [
       ],
       account: null,
     },
-    capabilities: { imageInput: true, midTurnInput: false, resume: true, listSessions: true, fork: { whole: false, atTurn: false }, historyEdit: { rollbackConversation: false, rewindFiles: false, previewRewindFiles: false }, sideQuestion: false, sideQuestionHistory: false, mentionTargets: false, sessionManagement: { rename: false, delete: true, archive: false, autoTitle: false, resumeCommand: ["agy", "--conversation", "{id}"] } },
+    capabilities: { autoDeny: true, imageInput: true, midTurnInput: false, resume: true, listSessions: true, fork: { whole: false, atTurn: false }, historyEdit: { rollbackConversation: false, rewindFiles: false, previewRewindFiles: false }, sideQuestion: false, sideQuestionHistory: false, mentionTargets: false, sessionManagement: { rename: false, delete: true, archive: false, autoTitle: false, resumeCommand: ["agy", "--conversation", "{id}"] } },
     error: null,
     rateLimits: [
       { label: "Gemini Models (7d)", usedPercent: 27, resetsAt: now + 5 * DAY },
@@ -91,7 +91,7 @@ export const agents: AgentInfo[] = [
     path: "D:\\Software\\Devin\\resources\\app\\extensions\\windsurf\\devin\\bin\\devin.exe",
     version: "2026.11.4",
     auth: { state: "ok", methods: [{ id: "devin-browser", name: "Sign in with browser", description: null }], account: "Devin Max" },
-    capabilities: { imageInput: true, midTurnInput: false, resume: true, listSessions: true, fork: { whole: false, atTurn: false }, historyEdit: { rollbackConversation: false, rewindFiles: false, previewRewindFiles: false }, sideQuestion: false, sideQuestionHistory: false, mentionTargets: false, sessionManagement: { rename: false, delete: true, archive: false, autoTitle: false } },
+    capabilities: { autoDeny: true, imageInput: true, midTurnInput: false, resume: true, listSessions: true, fork: { whole: false, atTurn: false }, historyEdit: { rollbackConversation: false, rewindFiles: false, previewRewindFiles: false }, sideQuestion: false, sideQuestionHistory: false, mentionTargets: false, sessionManagement: { rename: false, delete: true, archive: false, autoTitle: false } },
     error: null,
   },
   {
@@ -102,7 +102,7 @@ export const agents: AgentInfo[] = [
     path: null,
     version: null,
     auth: { state: "unknown", methods: [], account: null },
-    capabilities: { imageInput: false, midTurnInput: false, resume: false, listSessions: false, fork: { whole: false, atTurn: false }, historyEdit: { rollbackConversation: false, rewindFiles: false, previewRewindFiles: false }, sideQuestion: false, sideQuestionHistory: false, mentionTargets: false, sessionManagement: { rename: false, delete: false, archive: false, autoTitle: false } },
+    capabilities: { autoDeny: true, imageInput: false, midTurnInput: false, resume: false, listSessions: false, fork: { whole: false, atTurn: false }, historyEdit: { rollbackConversation: false, rewindFiles: false, previewRewindFiles: false }, sideQuestion: false, sideQuestionHistory: false, mentionTargets: false, sessionManagement: { rename: false, delete: false, archive: false, autoTitle: false } },
     error: "Command not found: goose",
   },
 ];
@@ -276,12 +276,12 @@ export const agentOptions: Record<string, { options: ConfigOption[]; commands: S
 };
 
 export const projects: Project[] = [
-  { path: "D:\\Dev\\Projects\\lunee", name: "lunee", exists: true, pinned: true, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
-  { path: "D:\\Dev\\Projects\\atlas-api", name: "atlas-api", exists: true, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
-  { path: "D:\\Dev\\Projects\\field-notes", name: "field-notes", exists: true, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
-  { path: `${HOME}\\scratch\\tauri-spike`, name: "tauri-spike", exists: false, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
-  { path: "D:\\Dev\\Sandbox\\tmp.scratch-run", name: "tmp.scratch-run", exists: true, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
-  { path: `${HOME}\\Documents\\Codex\\2026-11-20\\regex-help`, name: "regex-help", exists: true, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
+  { path: "D:\\Dev\\Projects\\lunee", name: "lunee", exists: true, pinned: true, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null, scripts: [] },
+  { path: "D:\\Dev\\Projects\\atlas-api", name: "atlas-api", exists: true, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null, scripts: [] },
+  { path: "D:\\Dev\\Projects\\field-notes", name: "field-notes", exists: true, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null, scripts: [] },
+  { path: `${HOME}\\scratch\\tauri-spike`, name: "tauri-spike", exists: false, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null, scripts: [] },
+  { path: "D:\\Dev\\Sandbox\\tmp.scratch-run", name: "tmp.scratch-run", exists: true, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null, scripts: [] },
+  { path: `${HOME}\\Documents\\Codex\\2026-11-20\\regex-help`, name: "regex-help", exists: true, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null, scripts: [] },
 ];
 
 const QUICK = projects[5]!.path;
@@ -584,6 +584,7 @@ function mainThread(): MockThread {
       origin: "Codex Desktop",
       status: "idle",
       unseenFailureId: null,
+      autoDeny: false,
       openQuestion: false,
       live: true,
       resumable: true,
@@ -728,6 +729,7 @@ function childThreads(): { parent: MockThread; child: MockThread } {
       origin: "cli",
       status: "idle",
       unseenFailureId: null,
+      autoDeny: false,
       openQuestion: false,
       live: false,
       resumable: true,
@@ -765,6 +767,7 @@ function childThreads(): { parent: MockThread; child: MockThread } {
       origin: "codex_exec",
       status: "idle",
       unseenFailureId: null,
+      autoDeny: false,
       openQuestion: false,
       live: false,
       resumable: true,
@@ -827,6 +830,7 @@ function pendingThread(): MockThread {
       origin: "lunee",
       status: "awaiting_input",
       unseenFailureId: null,
+      autoDeny: false,
       openQuestion: false,
       live: true,
       resumable: true,
@@ -902,6 +906,7 @@ function questionThread(): MockThread {
       origin: "lunee",
       status: "awaiting_input",
       unseenFailureId: null,
+      autoDeny: false,
       openQuestion: false,
       live: true,
       resumable: true,
@@ -954,6 +959,7 @@ function toolHeavyThread(): MockThread {
       origin: null,
       status: "idle",
       unseenFailureId: null,
+      autoDeny: false,
       openQuestion: false,
       live: false,
       resumable: true,
@@ -1043,6 +1049,7 @@ function longThread(): MockThread {
       origin: "codex_cli_rs",
       status: "idle",
       unseenFailureId: null,
+      autoDeny: false,
       openQuestion: false,
       live: false,
       resumable: true,
@@ -1075,6 +1082,7 @@ function askedThread(): MockThread {
       source: "lunee",
       origin: "lunee",
       resumable: true,
+      autoDeny: false,
       openQuestion: true,
       model: "gpt-5.4",
     },
@@ -1111,7 +1119,7 @@ function askedThread(): MockThread {
 }
 
 function simpleThread(
-  summary: Omit<ThreadSummary, "status" | "unseenFailureId" | "openQuestion" | "live" | "parent" | "childCount" | "archived" | "createdAt" | "internal" | "pinned"> & Partial<ThreadSummary>,
+  summary: Omit<ThreadSummary, "status" | "unseenFailureId" | "openQuestion" | "autoDeny" | "live" | "parent" | "childCount" | "archived" | "createdAt" | "internal" | "pinned"> & Partial<ThreadSummary>,
   user: string,
   reply: string,
   extra?: (b: Builder) => void,
@@ -1125,6 +1133,7 @@ function simpleThread(
     summary: {
       status: "idle",
       unseenFailureId: null,
+      autoDeny: false,
       openQuestion: false,
       live: false,
       parent: null,
@@ -1351,6 +1360,7 @@ export const settings: Settings = {
     onInput: true,
     onError: true,
     backgroundOnly: true,
+    hidePreview: false,
     badgeEnabled: true,
     badgeScope: "attention",
     badgeClear: "on_thread_open",
@@ -1373,6 +1383,7 @@ export const settings: Settings = {
 
 export const remote: RemoteStatus = {
   enabled: true,
+  restoring: false,
   port: 47600,
   externalUrl: null,
   lanUrl: null,

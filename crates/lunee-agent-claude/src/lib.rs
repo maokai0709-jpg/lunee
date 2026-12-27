@@ -283,6 +283,7 @@ impl Agent for ClaudeAgent {
             version: None,
             auth: account_info(None, base_url.as_deref(), false),
             capabilities: AgentCapabilities {
+                auto_deny: true,
                 image_input: true,
                 mid_turn_input: true,
                 resume: true,
@@ -330,6 +331,7 @@ impl Agent for ClaudeAgent {
             version: reply_version(reply),
             auth: account_info(account, base_url.as_deref(), auth_required),
             capabilities: AgentCapabilities {
+                auto_deny: true,
                 image_input: true,
                 mid_turn_input: true,
                 resume: true,

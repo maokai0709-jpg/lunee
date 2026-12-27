@@ -935,6 +935,7 @@ mod tests {
             origin: None,
             status: lunee_proto::ThreadStatus::Idle,
             unseen_failure_id: None,
+            auto_deny: false,
             open_question: false,
             live: false,
             resumable: true,
@@ -1586,6 +1587,7 @@ session_id={}",
             archived: false,
             pinned: false,
             unseen_failure_id: None,
+            auto_deny: false,
             open_question: false,
         };
         let items = [
@@ -1710,6 +1712,7 @@ session_id={}",
             archived: false,
             pinned: false,
             unseen_failure_id: None,
+            auto_deny: false,
             open_question: false,
         };
         let items = [

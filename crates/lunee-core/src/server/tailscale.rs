@@ -24,6 +24,8 @@ pub(super) struct Tailscale(PathBuf);
 pub(super) struct TailscaleProbe {
     pub(super) status: TailscaleStatus,
     pub(super) ipv4s: Vec<Ipv4Addr>,
+    /// Why Tailscale is not connected, when it is not.
+    pub(super) problem: Option<&'static str>,
 }
 
 impl Tailscale {
@@ -49,6 +51,17 @@ impl Tailscale {
 
     pub(super) async fn status(&self) -> TailscaleProbe {
         let info = self.json(&["status", "--json"]).await.unwrap_or_default();
+        let problem = match info["BackendState"].as_str() {
+            Some("Running") => None,
+            Some("Stopped") => Some("Tailscale is disconnected. Connect it in the Tailscale app."),
+            Some("NeedsLogin") => Some("Tailscale needs you to sign in"),
+            Some("NeedsMachineAuth") => {
+                Some("This computer needs approval in the Tailscale admin console")
+            }
+            Some("InUseOtherUser") => Some("Another user of this computer is using Tailscale"),
+            Some(_) => Some("Tailscale is still starting"),
+            None => Some("Tailscale is not running"),
+        };
         let dns_name = info["Self"]["DNSName"]
             .as_str()
             .map(|name| name.trim_end_matches('.').to_ascii_lowercase())
@@ -61,7 +74,7 @@ impl Tailscale {
                                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
                     })
             });
-        let running = info["BackendState"] == "Running";
+        let running = problem.is_none();
         let https_ready = info["CurrentTailnet"]["MagicDNSEnabled"] == true
             && info["CertDomains"]
                 .as_array()
@@ -80,6 +93,7 @@ impl Tailscale {
                 serve_url: None,
             },
             ipv4s,
+            problem,
         }
     }
 
@@ -87,6 +101,18 @@ impl Tailscale {
         let mut spec = SpawnSpec::new(&self.0);
         spec.args.extend(args.iter().map(Into::into));
         Process::spawn(spec, Arc::new(WireLog::new(4096))).map_err(internal)
+    }
+
+    /// Stays connected to the Tailscale service until dropped. On Windows the service goes idle when
+    /// neither its tray app nor another client is connected, so short status calls alone never get it
+    /// online. This leaves the user's Tailscale settings alone: a disconnected Tailscale stays so.
+    pub(super) fn hold(&self) -> Option<Process> {
+        if !cfg!(windows) {
+            return None;
+        }
+        self.launch(&["debug", "watch-ipn"])
+            .ok()
+            .map(|(process, _)| process)
     }
 
     async fn json(&self, args: &[&str]) -> Result<Value> {

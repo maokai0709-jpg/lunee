@@ -1128,7 +1128,9 @@ impl Session for ClaudeSession {
             .await;
         let mut state = self.state.lock().unwrap();
         if sent.is_ok() {
-            state.unanswered_rm_timeouts = 0;
+            if resolution != RequestResolution::TimedOut {
+                state.unanswered_rm_timeouts = 0;
+            }
             self.emit(resolved(permission, resolution));
             self.emit(SessionEvent::Status(state.status()));
         } else if !state.closed && !state.prompts.is_empty() {
@@ -1541,9 +1543,8 @@ impl State {
             RequestBody::Permission { options }
         };
         let call_id = string(source, "tool_use_id").map(str::to_owned);
-        let timed_removal = self
-            .dangerous_rm_timeout
-            .filter(|_| is_bypass_dangerous_removal(&self.mode, source));
+        let removal = is_bypass_dangerous_removal(&self.mode, source);
+        let timed_removal = self.dangerous_rm_timeout.filter(|_| removal);
         if timed_removal.is_some() && self.unanswered_rm_timeouts >= DANGEROUS_RM_MAX_TIMEOUTS {
             let request = InteractionRequest {
                 request_id: id.into(),
@@ -1552,6 +1553,7 @@ impl State {
                 detail,
                 body,
                 blocking: true,
+                can_auto_deny: false,
                 expires_at: None,
                 resolution: Some(RequestResolution::TimedOut),
             };
@@ -1574,6 +1576,7 @@ impl State {
             detail,
             body,
             blocking: true,
+            can_auto_deny: !is_question && !is_plan && !removal && tool != "Tool",
             expires_at,
             resolution: None,
         };
@@ -1823,6 +1826,15 @@ impl Permission {
             );
         }
         match (&self.request.body, resolution) {
+            (RequestBody::Permission { .. }, RequestResolution::TimedOut)
+                if self.request.can_auto_deny =>
+            {
+                Ok(auto_deny_response(
+                    tool_id.as_deref(),
+                    self.decision_reason.as_deref(),
+                    false,
+                ))
+            }
             (RequestBody::Permission { options }, RequestResolution::Selected { option_id }) => {
                 let selected = options
                     .iter()
@@ -2173,6 +2185,29 @@ mod tests {
                 command,
                 "{typed}"
             );
+        }
+    }
+
+    #[test]
+    fn tool_timeouts_do_not_interrupt_or_answer_questions_and_plans() {
+        let mut state = State::default();
+        for tool in ["Read", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"] {
+            state.permission(
+                tool,
+                &json!({"tool_name":tool, "tool_use_id":"abc"}),
+                &mut Vec::new(),
+            );
+            let permission = &state.permissions[tool];
+            let answer = permission.answer(&RequestResolution::TimedOut);
+            if tool == "Read" {
+                let answer = answer.unwrap();
+                assert_eq!(answer["behavior"], "deny");
+                assert_eq!(answer["interrupt"], false);
+                assert_eq!(answer["toolUseID"], "abc");
+                assert!(answer.get("updatedPermissions").is_none());
+            } else {
+                assert!(answer.is_err());
+            }
         }
     }
 
@@ -2620,6 +2655,7 @@ mod tests {
         });
         let mut events = Vec::new();
         let action = state.permission("r1", &req, &mut events);
+        assert!(!state.permissions["r1"].request.can_auto_deny);
         assert!(matches!(action, PermissionAction::AutoDenyAfter { .. }));
         assert!(matches!(
             &events[0],

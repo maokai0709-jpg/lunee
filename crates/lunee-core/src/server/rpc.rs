@@ -13,7 +13,7 @@ use tokio::sync::watch;
 
 use super::{
     auth::{self, Client},
-    HttpState,
+    hosts, HttpState,
 };
 use crate::{
     attachments, bad_request, files, internal,
@@ -292,6 +292,33 @@ async fn call(
             output(info)
         }
         "app.ping" => empty(),
+        "hosts.list" => {
+            client.desktop()?;
+            output(HostsResult {
+                hosts: hosts::list(state),
+            })
+        }
+        "hosts.add" => {
+            client.desktop()?;
+            output(hosts::add(state, parse(params)?).await?)
+        }
+        "hosts.rename" => {
+            client.desktop()?;
+            output(hosts::rename(state, parse(params)?)?)
+        }
+        "hosts.remove" => {
+            client.desktop()?;
+            output(hosts::remove(state, parse(params)?).await?)
+        }
+        "hosts.session" => {
+            client.desktop()?;
+            output(hosts::session(state, parse(params)?)?)
+        }
+        "hosts.markRead" => {
+            client.desktop()?;
+            hosts::mark_read(state, parse(params)?)?;
+            empty()
+        }
         "agents.list" => output(AgentsResult {
             agents: core.agents(false).await,
         }),
@@ -340,8 +367,15 @@ async fn call(
             empty()
         }
         "projects.update" => output(core.update_project(parse(params)?)?),
+        "projects.setScripts" => output(core.set_project_scripts(parse(params)?)?),
         "threads.list" => output(core.threads(parse(params)?)?),
         "threads.active" => output(core.active_threads()?),
+        "threads.issues" => {
+            let params: ThreadIdParams = parse(params)?;
+            output(core.thread_issues(&params.thread_id)?)
+        }
+        "threads.linkIssue" => output(core.link_issue(parse(params)?).await?),
+        "threads.unlinkIssue" => output(core.unlink_issue(parse(params)?)?),
         "threads.open" => {
             let params: ThreadOpenParams = parse(params)?;
             let (snapshot, thread) = core
@@ -916,6 +950,51 @@ async fn call(
                 .close(&params.id, params.kill.unwrap_or(true));
             empty()
         }
+        "lsp.servers" => {
+            if !client.manages_host(&core.home) {
+                return Err(AgentError::new(
+                    ErrorCode::Unauthorized,
+                    "Host management permission required",
+                ));
+            }
+            let params: LspServersParams = parse(params)?;
+            let _cwd = workspace_cwd(state, client, &params.cwd)?;
+            output(crate::lsp::LspManager::servers())
+        }
+        "lsp.start" => {
+            if !client.manages_host(&core.home) {
+                return Err(AgentError::new(
+                    ErrorCode::Unauthorized,
+                    "Host management permission required",
+                ));
+            }
+            let params: LspStartParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let events = core.events.clone();
+            output(state.lsp.start(&cwd, &params.language, events)?)
+        }
+        "lsp.send" => {
+            if !client.manages_host(&core.home) {
+                return Err(AgentError::new(
+                    ErrorCode::Unauthorized,
+                    "Host management permission required",
+                ));
+            }
+            let params: LspSendParams = parse(params)?;
+            state.lsp.send(&params.id, &params.message)?;
+            empty()
+        }
+        "lsp.close" => {
+            if !client.manages_host(&core.home) {
+                return Err(AgentError::new(
+                    ErrorCode::Unauthorized,
+                    "Host management permission required",
+                ));
+            }
+            let params: LspCloseParams = parse(params)?;
+            state.lsp.close(&params.id);
+            empty()
+        }
         "workspace.readFile" => output(
             core.read_workspace_file(parse(params)?, client.remote())
                 .await?,
@@ -1004,7 +1083,12 @@ async fn call(
             if !client.manages_host(&core.home) || !management_patch(&params.patch) {
                 client.desktop()?;
             }
-            output(settings_for(client, core.update_settings(params).await?))
+            let resume_changed = params.patch.get("remoteResume").is_some();
+            let settings = core.update_settings(params).await?;
+            if resume_changed {
+                state.auth.changed();
+            }
+            output(settings_for(client, settings))
         }
         "remote.status" => {
             if !client.remote() {
@@ -1036,6 +1120,7 @@ async fn call(
             let params: RemoteRevokeParams = parse(params)?;
             output(auth::revoke(state, client, &params.device_id)?)
         }
+        "usage.stats" => output(core.usage_stats()?),
         "voice.status" => output(core.voice_status()?),
         "voice.install" => {
             client.desktop()?;

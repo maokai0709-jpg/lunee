@@ -112,6 +112,9 @@ pub struct AgentCapabilities {
     pub mention_targets: bool,
     #[serde(default)]
     pub session_management: SessionManagement,
+    // Some tool approvals can be declined without cancelling the turn.
+    #[serde(default)]
+    pub auto_deny: bool,
 }
 
 /// What the agent's own interface lets Lunee do to a stored session.
@@ -253,6 +256,19 @@ pub enum MentionKind {
 // ---------------------------------------------------------------------------------------------
 
 /// A working directory that has threads. Derived from session history plus folders the user added.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ProjectScript {
+    pub id: String,
+    pub name: String,
+    /// Shell command run in a terminal tab. Never sent to an agent.
+    pub command: String,
+    /// Start this script in a background terminal tab when a chat creates a worktree.
+    #[serde(default)]
+    pub auto_run: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -277,6 +293,9 @@ pub struct Project {
     #[serde(default)]
     #[ts(type = "number | null")]
     pub last_root_activity_at: Option<i64>,
+    /// User-configured commands stored on the host, not in the repository.
+    #[serde(default)]
+    pub scripts: Vec<ProjectScript>,
 }
 
 /// Where a session was created.
@@ -371,6 +390,8 @@ pub struct ThreadSummary {
     /// an idle thread can have one.
     #[serde(default)]
     pub open_question: bool,
+    #[serde(default)]
+    pub auto_deny: bool,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -617,6 +638,10 @@ pub struct InteractionRequest {
     /// as a user message, and the request can still be answered after the turn ends.
     #[serde(default = "default_true")]
     pub blocking: bool,
+    /// Adapter opt-in for this specific live request. The host owns the deadline.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub can_auto_deny: bool,
     /// Unix timestamp in milliseconds when the host will auto-deny this request if unanswered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number | null")]
@@ -782,6 +807,38 @@ pub struct ThreadUsage {
     pub last_turn: Option<TokenUsage>,
     pub total: Option<TokenUsage>,
     pub rate_limits: Vec<RateLimit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UsageAgent {
+    pub agent_id: String,
+    pub threads: u32,
+    pub usage: TokenUsage,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UsageThread {
+    pub thread_id: String,
+    pub agent_id: String,
+    pub title: String,
+    pub cwd: Option<String>,
+    #[ts(type = "number")]
+    pub updated_at: i64,
+    pub usage: TokenUsage,
+}
+
+/// Token and cost totals reported by agents for threads this host has recorded.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UsageStatsResult {
+    pub usage: TokenUsage,
+    pub agents: Vec<UsageAgent>,
+    pub threads: Vec<UsageThread>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

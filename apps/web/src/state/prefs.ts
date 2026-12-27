@@ -96,6 +96,14 @@ export function sanitizeFilters(value: unknown): Filters {
   };
 }
 
+export interface SessionPreset {
+  id: string;
+  name: string;
+  agentId: string;
+  model?: string;
+  options?: Record<string, string>;
+}
+
 export interface AgentOptionMemory {
   model?: string;
   options?: Record<string, string>;
@@ -162,6 +170,10 @@ export interface PrefsData {
   sendKey?: SendKeyPref;
   /** Recently opened HTTPS Lunee host origins from the desktop app. */
   recentHosts?: string[];
+  /** Optional display names for hosts in recentHosts, keyed by normalized origin. */
+  hostNames?: Record<string, string>;
+  /** Lightweight session launch presets (no system prompts, MCP, or tool lists). */
+  sessionPresets?: SessionPreset[];
   /** Per-sidebar-item tab groups (root thread ID -> ordered tabs & active tab). */
   tabGroups?: TabGroupsMap;
 }
@@ -178,11 +190,13 @@ function keybindings(value: unknown): Record<string, string> {
 }
 
 const CACHE_KEY = "lunee:prefs";
+const PENDING_KEY = "lunee:prefs:pending";
+const RETRY_MS = 2000;
 const query = new URLSearchParams(location.search);
 
-function readCache(): PrefsData {
+function readStorage(key: string): PrefsData {
   try {
-    const raw = localStorage.getItem(CACHE_KEY);
+    const raw = localStorage.getItem(key);
     const parsed: unknown = raw ? JSON.parse(raw) : null;
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as PrefsData) : {};
   } catch {
@@ -190,10 +204,11 @@ function readCache(): PrefsData {
   }
 }
 
-let data: PrefsData = readCache();
+let data: PrefsData = readStorage(CACHE_KEY);
 let pushRemote: ((prefs: PrefsData) => Promise<unknown>) | null = null;
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
-let pending: PrefsData = {};
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let pending: PrefsData = readStorage(PENDING_KEY);
 let sending: PrefsData | null = null;
 
 function writeCache() {
@@ -201,6 +216,15 @@ function writeCache() {
     localStorage.setItem(CACHE_KEY, JSON.stringify(data));
   } catch {
     // No persistent storage in this web view; the core keeps the preferences.
+  }
+}
+
+function writePending() {
+  try {
+    if (Object.keys(pending).length === 0) localStorage.removeItem(PENDING_KEY);
+    else localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+  } catch {
+    // No persistent storage in this web view.
   }
 }
 
@@ -212,6 +236,7 @@ export function savePrefs(patch: Partial<PrefsData>, immediate = false) {
   data = { ...data, ...patch };
   pending = { ...pending, ...patch };
   writeCache();
+  writePending();
   // Subscribers (the sidebar's manual project order, filters, ...) read the derived store, so it
   // must follow every save; otherwise a change only showed up after the next reload.
   usePrefs.setState(derived(data));
@@ -229,30 +254,50 @@ export function flushPrefs() {
     clearTimeout(pushTimer);
     pushTimer = null;
   }
-  if (!pushRemote || sending === data || Object.keys(pending).length === 0) return;
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+  if (!pushRemote || sending !== null || Object.keys(pending).length === 0) return;
   const snapshot = data;
   sending = snapshot;
-  const done = () => {
-    if (sending === snapshot) sending = null;
-  };
-  void pushRemote(snapshot).then(() => {
-    if (data === snapshot) pending = {};
-    done();
-  }, done);
+  void pushRemote(snapshot).then(
+    () => {
+      if (sending === snapshot) sending = null;
+      if (data === snapshot) {
+        pending = {};
+        writePending();
+      } else if (Object.keys(pending).length > 0) {
+        // Newer changes arrived while this write was in flight; send them immediately.
+        flushPrefs();
+      }
+    },
+    (error) => {
+      if (sending === snapshot) sending = null;
+      console.warn("Failed to persist preferences to host:", error);
+      if (pushRemote && Object.keys(pending).length > 0 && !retryTimer) {
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          flushPrefs();
+        }, RETRY_MS);
+      }
+    },
+  );
 }
 
-/** Called once the connection is up. Stored preferences win; if the core has none yet, the local
- * cache is uploaded so nothing the user chose is lost. */
+/** Called once the connection is up. Stored preferences win except for unsent local edits; if the
+ * core has none yet, the local cache is uploaded so nothing the user chose is lost. */
 export function connectPrefs(remote: PrefsData | null, push: (prefs: PrefsData) => Promise<unknown>) {
   pushRemote = push;
   if (remote && Object.keys(remote).length > 0) {
     data = { ...data, ...remote, ...pending };
   } else {
-    pending = data;
+    pending = { ...data, ...pending };
   }
   if (data.filters !== undefined) data = { ...data, filters: sanitizeFilters(data.filters) };
   if (data.tabGroups !== undefined) data = { ...data, tabGroups: sanitizeTabGroups(data.tabGroups) };
   writeCache();
+  writePending();
   usePrefs.setState(derived(data));
   applyTheme();
   applyLanguage();
@@ -330,6 +375,41 @@ function activityDays(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : 14;
 }
 
+const MAX_SESSION_PRESETS = 20;
+
+function sanitizeSessionPresets(value: unknown): SessionPreset[] {
+  if (!Array.isArray(value)) return [];
+  const out: SessionPreset[] = [];
+  const seen = new Set<string>();
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Record<string, unknown>;
+    const id = typeof item.id === "string" ? item.id.trim().slice(0, 64) : "";
+    const name = typeof item.name === "string" ? item.name.trim().slice(0, 48) : "";
+    const agentId = typeof item.agentId === "string" ? item.agentId.trim().slice(0, 64) : "";
+    if (!id || !name || !agentId || seen.has(id)) continue;
+    seen.add(id);
+    const model = typeof item.model === "string" && item.model.trim() ? item.model.trim().slice(0, 128) : undefined;
+    const options: Record<string, string> = {};
+    if (item.options && typeof item.options === "object" && !Array.isArray(item.options)) {
+      for (const [k, v] of Object.entries(item.options)) {
+        if (typeof k === "string" && typeof v === "string" && k.length <= 64 && v.length <= 128) {
+          options[k] = v;
+        }
+      }
+    }
+    out.push({
+      id,
+      name,
+      agentId,
+      ...(model ? { model } : {}),
+      ...(Object.keys(options).length > 0 ? { options } : {}),
+    });
+    if (out.length >= MAX_SESSION_PRESETS) break;
+  }
+  return out;
+}
+
 function sanitizeRecentHosts(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
@@ -343,6 +423,24 @@ function sanitizeRecentHosts(value: unknown): string[] {
       seen.add(url.origin);
       out.push(url.origin);
       if (out.length >= 8) break;
+    } catch {
+      // Ignore malformed stored origins.
+    }
+  }
+  return out;
+}
+
+function sanitizeHostNames(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: Record<string, string> = {};
+  for (const [origin, name] of Object.entries(value)) {
+    if (typeof name !== "string") continue;
+    const cleaned = name.trim().slice(0, 60);
+    if (!cleaned) continue;
+    try {
+      const url = new URL(origin);
+      if (url.protocol !== "https:" || url.username || url.password || url.href !== `${url.origin}/`) continue;
+      out[url.origin] = cleaned;
     } catch {
       // Ignore malformed stored origins.
     }
@@ -389,6 +487,8 @@ interface UiPrefs {
   keybindings: Record<string, string>;
   sendKey: SendKeyPref;
   recentHosts: string[];
+  hostNames: Record<string, string>;
+  sessionPresets: SessionPreset[];
   tabGroups: TabGroupsMap;
   systemDark: boolean;
 }
@@ -437,6 +537,8 @@ function derived(prefs: PrefsData): UiPrefs {
     keybindings: keybindings(prefs.keybindings),
     sendKey: pick(prefs.sendKey, SEND_KEY_PREFS, "enter", null),
     recentHosts: sanitizeRecentHosts(prefs.recentHosts),
+    hostNames: sanitizeHostNames(prefs.hostNames),
+    sessionPresets: sanitizeSessionPresets(prefs.sessionPresets),
     tabGroups: sanitizeTabGroups(prefs.tabGroups),
     systemDark: media.matches,
   };
@@ -530,13 +632,13 @@ media.addEventListener("change", () => {
 });
 
 export function setTheme(theme: ThemePref) {
-  savePrefs({ theme });
+  savePrefs({ theme }, true);
   usePrefs.setState({ theme });
   applyTheme();
 }
 
 export function setThemeId(themeId: string) {
-  savePrefs({ themeId });
+  savePrefs({ themeId }, true);
   usePrefs.setState({ themeId });
   applyTheme();
 }
@@ -559,14 +661,14 @@ export function deleteCustomTheme(id: string) {
 }
 
 export function setFontStyle(fontStyle: FontStyle) {
-  savePrefs({ fontStyle });
+  savePrefs({ fontStyle }, true);
   usePrefs.setState({ fontStyle });
   applyTheme();
 }
 
 export function setFontScale(fontScale: FontScale) {
   const chatFontSize = FONT_SCALE_PX[fontScale];
-  savePrefs({ fontScale, chatFontSize: null });
+  savePrefs({ fontScale, chatFontSize: null }, true);
   usePrefs.setState({ fontScale, chatFontSize });
   applyTheme();
 }
@@ -576,10 +678,10 @@ export function setChatFontSize(value: number) {
   if (chatFontSize === null) return;
   const matchedScale = fontScaleForSize(chatFontSize);
   if (matchedScale) {
-    savePrefs({ fontScale: matchedScale, chatFontSize: null });
+    savePrefs({ fontScale: matchedScale, chatFontSize: null }, true);
     usePrefs.setState({ fontScale: matchedScale, chatFontSize });
   } else {
-    savePrefs({ chatFontSize });
+    savePrefs({ chatFontSize }, true);
     usePrefs.setState({ chatFontSize });
   }
   applyTheme();
@@ -655,7 +757,7 @@ export function setChatWidth(chatWidth: ChatWidth) {
 }
 
 export function setPaperGrain(paperGrain: boolean) {
-  savePrefs({ paperGrain });
+  savePrefs({ paperGrain }, true);
   usePrefs.setState({ paperGrain });
   applyTheme();
 }
@@ -751,8 +853,29 @@ export function addRecentHost(origin: string) {
 
 export function removeRecentHost(origin: string) {
   const recentHosts = usePrefs.getState().recentHosts.filter((host) => host !== origin);
+  const hostNames = { ...usePrefs.getState().hostNames };
+  delete hostNames[origin];
   savePrefs({ recentHosts }, true);
-  usePrefs.setState({ recentHosts });
+  savePrefs({ hostNames }, true);
+  usePrefs.setState({ recentHosts, hostNames });
+}
+
+export function setHostName(origin: string, name: string) {
+  const next = sanitizeHostNames({ ...usePrefs.getState().hostNames, [origin]: name });
+  savePrefs({ hostNames: next }, true);
+  usePrefs.setState({ hostNames: next });
+}
+
+export function saveSessionPreset(preset: SessionPreset) {
+  const next = sanitizeSessionPresets([preset, ...usePrefs.getState().sessionPresets.filter((p) => p.id !== preset.id)]);
+  savePrefs({ sessionPresets: next }, true);
+  usePrefs.setState({ sessionPresets: next });
+}
+
+export function removeSessionPreset(id: string) {
+  const next = usePrefs.getState().sessionPresets.filter((p) => p.id !== id);
+  savePrefs({ sessionPresets: next }, true);
+  usePrefs.setState({ sessionPresets: next });
 }
 
 function normCwd(cwd: string | null | undefined) {

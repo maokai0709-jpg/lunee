@@ -14,7 +14,7 @@ import { useStore } from "~/state/store";
 import { AgentIcon } from "../AgentIcon";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
-import { extractMultiplier } from "./optionChoices";
+import { extractMultiplier, isLegacyModel } from "./optionChoices";
 import { composerControlClass } from "./OptionPicker";
 
 export interface AgentModelSelection {
@@ -397,6 +397,11 @@ export function AgentModelPicker({
                           </span>
                         ) : null}
                       </span>
+                      {row.choice && isLegacyModel(row.choice.description, row.displayName) ? (
+                        <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] font-medium text-muted-foreground">
+                          {t("modelPicker.legacy")}
+                        </span>
+                      ) : null}
                       {row.multiplier ? (
                         <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
                           {row.multiplier}

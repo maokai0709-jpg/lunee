@@ -151,10 +151,10 @@ sudo apt install -y \
 `patchelf` is used by the AppImage bundler; `fuse`/`libfuse2` is needed to run
 the resulting AppImage on distros without FUSE 3.
 
-The Linux release workflow builds on Ubuntu 24.04 and launches the resulting AppImage before uploading it. To check the native window, Python ACP handshake, default file opener, and listener shutdown, run:
+The Linux release workflow builds on Ubuntu 24.04 and launches the resulting AppImage before uploading it. To check the native window, Python ACP handshake, default file opener, listener shutdown, and pasting a clipboard image, run:
 
 ```sh
-APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node .github/scripts/smoke-appimage.mjs path/to/Lunee.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a dbus-run-session -- node .github/scripts/smoke-appimage.mjs path/to/Lunee.AppImage
 ```
 
 ## GitHub release

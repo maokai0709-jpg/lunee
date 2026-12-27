@@ -11,7 +11,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use lunee_agent_api::{AgentError, Result};
+use lunee_agent_api::{process::Process, AgentError, Result};
 use lunee_proto::rpc::{
     AuthSession, ErrorCode, Pairing, RemoteDevice, RemoteSetParams, RemoteStatus, ServerEvent,
     TailscaleStatus,
@@ -35,21 +35,36 @@ const PAIR_TTL: i64 = 10 * 60 * 1000;
 const PAIR_WINDOW: Duration = Duration::from_secs(60);
 const PAIR_GLOBAL_LIMIT: usize = 60;
 const PAIR_PEER_LIMIT: usize = 10;
-const RESUME_ATTEMPTS: usize = 6;
-const RESUME_RETRY: Duration = Duration::from_secs(10);
+/// Seconds between attempts to bring remote access back; the last one repeats.
+const RETRY_SECONDS: [u64; 6] = [2, 3, 5, 10, 15, 30];
+/// How long remote access must have been up for the next attempts to start quickly again.
+const STABLE: Duration = Duration::from_secs(60);
+
+fn retry_delay(failures: usize) -> Duration {
+    Duration::from_secs(RETRY_SECONDS[failures.min(RETRY_SECONDS.len() - 1)])
+}
 
 pub(super) struct Auth {
     tailscale: OnceLock<Tailscale>,
     serve: AsyncMutex<Option<Serve>>,
     lan: AsyncMutex<Option<LanServer>>,
-    /// Serializes remote access changes with remembering them, so a resume at launch cannot undo
-    /// what the user did in the meantime.
+    /// Serializes remote access changes with remembering them, so bringing it back cannot undo what
+    /// the user did in the meantime.
     transition: AsyncMutex<()>,
     remote: RwLock<Remote>,
     changes: watch::Sender<()>,
 }
 
+#[derive(Clone, Copy)]
+enum Wanted {
+    No,
+    /// It was on when Lunee last quit and has not been up since.
+    SinceLaunch,
+    Yes,
+}
+
 struct Remote {
+    wanted: Wanted,
     tailscale: TailscaleStatus,
     tailscale_ips: Vec<Ipv4Addr>,
     external: Option<ExternalOrigin>,
@@ -60,13 +75,13 @@ struct Remote {
     peer_attempts: HashMap<IpAddr, usize>,
 }
 
-struct ExternalOrigin {
-    url: String,
+pub(super) struct ExternalOrigin {
+    pub(super) url: String,
     authority: Authority,
 }
 
 impl ExternalOrigin {
-    fn parse(input: &str) -> Result<Self> {
+    pub(super) fn parse(input: &str) -> Result<Self> {
         let error =
             || bad_request("Enter an HTTPS origin with no credentials, path, query, or fragment");
         let input = input.trim();
@@ -265,6 +280,7 @@ impl Auth {
         }
         Self {
             remote: RwLock::new(Remote {
+                wanted: Wanted::No,
                 tailscale: TailscaleStatus {
                     installed: tailscale.get().is_some(),
                     running: false,
@@ -302,6 +318,10 @@ impl Auth {
         self.changes.subscribe()
     }
 
+    pub(super) fn changed(&self) {
+        self.changes.send_replace(());
+    }
+
     pub(super) fn allows(&self, host: &Authority, lan: bool) -> bool {
         self.remote.read().unwrap().allows(host, lan)
     }
@@ -313,8 +333,40 @@ impl Auth {
         Ok(())
     }
 
-    pub(super) async fn watch_serve(&self, state: &HttpState) {
+    /// Whether the user wants remote access on. It is wanted from the moment they turn it on until
+    /// they stop it, and across a launch if they asked for that or an update restarted Lunee.
+    fn wanted(&self, state: &HttpState) -> bool {
+        match self.remote.read().unwrap().wanted {
+            Wanted::No => false,
+            Wanted::SinceLaunch => {
+                state.core.home.settings().remote_resume || state.core.remote_on_before_update()
+            }
+            Wanted::Yes => true,
+        }
+    }
+
+    /// Remote access is wanted but not up, so `keep_up` is working on it.
+    fn restoring(&self, state: &HttpState) -> bool {
+        self.wanted(state) && !self.remote.read().unwrap().enabled()
+    }
+
+    /// Brings remote access back whenever it is wanted but not up: after a launch, while Tailscale
+    /// or the network is still coming up, and when the Serve process ends because Tailscale restarts.
+    pub(super) async fn keep_up(&self, state: &HttpState) {
         let mut changes = self.changes();
+        {
+            let mut remote = self.remote.write().unwrap();
+            if !remote.enabled() && state.core.home.read_state(|home| home.remote.is_some()) {
+                remote.wanted = Wanted::SinceLaunch;
+            }
+        }
+        if self.wanted(state) && state.core.remote_on_before_update() {
+            self.set_remote_on(state, true);
+        }
+        let mut failures = 0;
+        let mut next = Instant::now();
+        let mut up_since = None;
+        let mut session = None;
         loop {
             let exited = self
                 .serve
@@ -322,18 +374,82 @@ impl Auth {
                 .await
                 .as_ref()
                 .map(|entry| entry.process.wait());
-            if let Some(exited) = exited {
-                tokio::select! {
-                    _ = exited => {
-                        let mut serve = self.serve.lock().await;
-                        self.reap_serve(state, &mut serve);
+            let restoring = self.restoring(state);
+            if !restoring {
+                session = None;
+            }
+            tokio::select! {
+                _ = async { exited.unwrap().await }, if exited.is_some() => {
+                    let mut serve = self.serve.lock().await;
+                    self.reap_serve(state, &mut serve);
+                    if up_since.take().is_none_or(|since: Instant| since.elapsed() >= STABLE) {
+                        failures = 0;
                     }
-                    _ = changes.changed() => {}
+                    next = Instant::now() + retry_delay(failures);
                 }
-            } else if changes.changed().await.is_err() {
-                return;
+                _ = changes.changed() => {}
+                _ = tokio::time::sleep_until(next.into()), if restoring => {
+                    if self.restore(state, &mut session).await {
+                        up_since = Some(Instant::now());
+                    } else {
+                        next = Instant::now() + retry_delay(failures);
+                    }
+                    failures += 1;
+                }
             }
         }
+    }
+
+    /// One attempt to turn remote access back on the way it was. The reason of a failure is
+    /// published and logged only when it differs from the last one.
+    async fn restore(&self, state: &HttpState, session: &mut Option<Process>) -> bool {
+        let _transition = self.transition.lock().await;
+        if !self.restoring(state) {
+            return true;
+        }
+        let (params, lan_address) = state
+            .core
+            .home
+            .read_state(|home| (home.remote.clone(), home.lan_address.clone()));
+        let Some(params) = params else {
+            self.remote.write().unwrap().wanted = Wanted::No;
+            return true;
+        };
+        if params.tailscale_serve && session.as_ref().is_none_or(Process::has_exited) {
+            *session = self.tailscale().and_then(Tailscale::hold);
+        }
+        let lan_address = lan_address.and_then(|address| address.parse().ok());
+        let result = if params.lan && lan_address.is_none() {
+            Err(bad_request(
+                "Turn local network access on again in Settings",
+            ))
+        } else {
+            self.set(state, params, lan_address).await
+        };
+        let failure = result.err().map(|error| error.message);
+        match &failure {
+            Some(failure) => {
+                let mut remote = self.remote.write().unwrap();
+                if remote.resume_error.as_ref() == Some(failure) {
+                    return false;
+                }
+                remote.resume_error = Some(failure.clone());
+                drop(remote);
+                state
+                    .core
+                    .home
+                    .log(&format!("Could not turn remote access back on: {failure}"));
+            }
+            None => state.core.home.log("Remote access is back on"),
+        }
+        state.core.publish(ServerEvent::RemoteUpdated {
+            status: status(state, None),
+        });
+        failure.is_none()
+    }
+
+    fn set_remote_on(&self, state: &HttpState, on: bool) {
+        state.core.set_remote_on(on);
     }
 
     fn reap_serve(&self, state: &HttpState, serve: &mut Option<Serve>) {
@@ -440,14 +556,14 @@ impl Auth {
         let mut lan = self.lan.lock().await;
         self.reap_serve(state, &mut serve);
         let tailscale = self.tailscale();
-        let (mut status, tailscale_ips) = match tailscale {
+        let (mut status, tailscale_ips, problem) = match tailscale {
             Some(tailscale) => {
                 let probe = tailscale.status().await;
-                (probe.status, probe.ipv4s)
+                (probe.status, probe.ipv4s, probe.problem)
             }
             None => {
                 let remote = self.remote.read().unwrap();
-                (remote.tailscale.clone(), remote.tailscale_ips.clone())
+                (remote.tailscale.clone(), remote.tailscale_ips.clone(), None)
             }
         };
         // Bring the chosen method up before taking the others down, so a failure changes nothing.
@@ -477,11 +593,13 @@ impl Auth {
         }
         if keep_serve {
             let tailscale = tailscale.ok_or_else(|| bad_request("Tailscale CLI not found"))?;
+            if let Some(problem) = problem {
+                return Err(bad_request(problem));
+            }
             let dns = status
                 .dns_name
                 .as_deref()
-                .filter(|_| status.running)
-                .ok_or_else(|| bad_request("Tailscale is not running or has no DNS name"))?;
+                .ok_or_else(|| bad_request("Tailscale has no DNS name for this computer"))?;
             self.reap_serve(state, &mut serve);
             if serve.is_none() {
                 *serve = Some(tailscale.start(dns, state.address).await?);
@@ -509,6 +627,12 @@ impl Auth {
             remote.external = external;
             remote.lan = lan_authority;
             remote.resume_error = None;
+            remote.wanted = if params.enabled {
+                Wanted::Yes
+            } else {
+                Wanted::No
+            };
+            self.set_remote_on(state, params.enabled);
             self.changes.send_replace(());
         }
         // Clients of the methods that went away are already rejected; now stop serving them.
@@ -526,51 +650,6 @@ impl Auth {
             }
         }
         Ok(())
-    }
-
-    /// Turns remote access back on the way it was when Lunee last quit, if the user asked for that.
-    /// Tailscale or the network may still be coming up right after sign-in, so this retries briefly.
-    pub(super) async fn resume(&self, state: &HttpState) {
-        let mut failure = None;
-        for attempt in 0..RESUME_ATTEMPTS {
-            if attempt > 0 {
-                tokio::time::sleep(RESUME_RETRY).await;
-            }
-            let _transition = self.transition.lock().await;
-            let (params, lan_address) = state
-                .core
-                .home
-                .read_state(|home| (home.remote.clone(), home.lan_address.clone()));
-            let Some(params) = params.filter(|_| state.core.home.settings().remote_resume) else {
-                return;
-            };
-            if self.remote.read().unwrap().enabled() {
-                return;
-            }
-            let lan_address = lan_address.and_then(|address| address.parse().ok());
-            if params.lan && lan_address.is_none() {
-                failure = Some("Turn local network access on again in Settings".to_owned());
-                break;
-            }
-            match self.set(state, params, lan_address).await {
-                Ok(()) => {
-                    state.core.publish(ServerEvent::RemoteUpdated {
-                        status: status(state, None),
-                    });
-                    return;
-                }
-                Err(error) => failure = Some(error.message),
-            }
-        }
-        let Some(failure) = failure else { return };
-        state
-            .core
-            .home
-            .log(&format!("Could not turn remote access back on: {failure}"));
-        self.remote.write().unwrap().resume_error = Some(failure);
-        state.core.publish(ServerEvent::RemoteUpdated {
-            status: status(state, None),
-        });
     }
 
     pub(super) async fn stop(&self) {
@@ -894,6 +973,7 @@ pub(super) fn status(state: &HttpState, client: Option<&Client>) -> RemoteStatus
     devices.sort_by(|left, right| (left.created_at, &left.id).cmp(&(right.created_at, &right.id)));
     RemoteStatus {
         enabled,
+        restoring: state.auth.restoring(state),
         port: state.address.port(),
         tailscale,
         external_url,

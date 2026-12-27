@@ -1,6 +1,6 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { CircleAlertIcon, CircleCheckIcon, InfoIcon, PanelLeftIcon, PanelLeftOpenIcon, WifiOffIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useT } from "~/i18n";
 import { getDesktopChrome } from "~/lib/desktopChrome";
 import { samePath } from "~/lib/format";
@@ -14,6 +14,8 @@ import { EmptyState } from "./EmptyState";
 import { ImageLightbox } from "./ImageLightbox";
 import { SettingsView } from "./settings/SettingsView";
 import { TerminalTabView } from "./TerminalTabView";
+
+const EditorTabView = lazy(() => import("./EditorTabView").then((m) => ({ default: m.EditorTabView })));
 import { NewThread } from "./chat/NewThread";
 import { quoteActiveSelection } from "./chat/SelectionActions";
 import { ThreadView } from "./chat/ThreadView";
@@ -22,6 +24,7 @@ import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
 import { SidebarContent } from "./sidebar/Sidebar";
 import { Button } from "./ui/button";
 import { Dialog, DialogDescription, DialogPopup, DialogTitle, Tip } from "./ui/overlay";
+import { Spinner } from "./ui/primitives";
 import { WindowControls } from "./WindowChrome";
 
 /** Whether page headers need to show on desktop to hold the expand-sidebar button. */
@@ -77,9 +80,16 @@ function ConnectionBanner() {
   if (connection === "open") return null;
   return (
     <div className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+0.75rem)] z-[60] flex justify-center">
-      <div className="dropdown-glass flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium shadow-lg">
+      <div className="dropdown-glass pointer-events-auto flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium shadow-lg">
         <WifiOffIcon className="size-3.5 text-warning-foreground" />
         {loaded ? t("conn.lost") : t("conn.connecting")}
+        <button
+          type="button"
+          className="cursor-pointer rounded px-1.5 py-0.5 text-xs font-medium text-primary hover:bg-accent hover:text-accent-foreground"
+          onClick={() => window.dispatchEvent(new Event("online"))}
+        >
+          {t("common.retry")}
+        </button>
       </div>
     </div>
   );
@@ -356,6 +366,10 @@ export function Shell() {
           <ThreadView key={route.threadId} threadId={route.threadId} />
         ) : route.view === "terminal" ? (
           <TerminalTabView tabRoot={route.tabRoot} terminalId={route.terminalId} cwd={route.cwd} />
+        ) : route.view === "editor" ? (
+          <Suspense fallback={<div className="flex flex-1 items-center justify-center"><Spinner className="size-5 text-muted-foreground" /></div>}>
+            <EditorTabView tabRoot={route.tabRoot} editorId={route.editorId} cwd={route.cwd} />
+          </Suspense>
         ) : route.view === "new" ? (
           <NewThread projectPath={route.projectPath} agentId={route.agentId} tabRoot={route.tabRoot ?? null} />
         ) : route.view === "settings" ? (

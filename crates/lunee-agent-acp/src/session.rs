@@ -795,6 +795,12 @@ impl AcpSession {
             let ItemKind::Request(request) = &pending.draft.kind else {
                 unreachable!()
             };
+            if resolution == RequestResolution::TimedOut && !request.can_auto_deny {
+                return Err(AgentError::new(
+                    ErrorCode::BadRequest,
+                    "This interaction cannot time out",
+                ));
+            }
             (
                 pending.wire_id.clone(),
                 pending.protocol.reply(&request.body, &resolution)?,

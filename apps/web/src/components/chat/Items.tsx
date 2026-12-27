@@ -36,7 +36,8 @@ import { actions, useStore } from "~/state/store";
 import { AgentIcon } from "../AgentIcon";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
-import { DotLoader, Kbd, Spinner } from "../ui/primitives";
+import { Kbd, Spinner } from "../ui/primitives";
+import { detectApprovalRisks } from "./approvalRisk";
 import { ChildOutcome, exitCodeOf } from "./ChildOutcome";
 import { Markdown } from "./Markdown";
 import { recordedLabel } from "./optionChoices";
@@ -244,8 +245,7 @@ export const AgentMessage = memo(function AgentMessage({ item }: { item: ItemOf<
   const text = useDeferredValue(item.text);
   return (
     <div data-find-text data-quote-source className="min-w-0 px-0.5 text-sm leading-relaxed text-foreground">
-      {text ? <Markdown text={text} agentMessage streaming={item.streaming || text !== item.text} className={item.streaming ? "streaming" : undefined} /> : null}
-      {item.streaming && !item.text ? <DotLoader size={12} className="text-foreground/70" /> : null}
+      {text ? <Markdown text={text} agentMessage streaming={item.streaming || text !== item.text} /> : null}
     </div>
   );
 });
@@ -601,19 +601,47 @@ export const RequestItem = memo(function RequestItem({ item, threadId }: { item:
   }
   const primary = body.options.findIndex((option) => option.kind === "allow_once");
   const select = (optionId: string) => void actions.respond(threadId, item.requestId, { type: "selected", optionId });
+  const risks = detectApprovalRisks(item.title, item.detail);
+  const highRisk = risks.length > 0;
   return (
-    <div className="overflow-hidden rounded-xl border border-warning/40 bg-warning-surface/60 shadow-composer">
+    <div
+      className={cn(
+        "overflow-hidden rounded-xl border shadow-composer",
+        highRisk ? "border-destructive/50 bg-destructive/5" : "border-warning/40 bg-warning-surface/60",
+      )}
+    >
       <div className="flex items-start gap-2.5 px-3.5 pt-3">
-        <ShieldQuestionIcon className="mt-0.5 size-4 shrink-0 text-warning-foreground" />
+        {highRisk ? (
+          <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-destructive-foreground" />
+        ) : (
+          <ShieldQuestionIcon className="mt-0.5 size-4 shrink-0 text-warning-foreground" />
+        )}
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-xs font-medium text-warning-foreground">
+          <div
+            className={cn(
+              "flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-xs font-medium",
+              highRisk ? "text-destructive-foreground" : "text-warning-foreground",
+            )}
+          >
             <span>{t("request.waiting")}</span>
             {remainingMs != null ? (
-              <span className="font-normal tabular-nums text-warning-foreground/80">
+              <span className="font-normal tabular-nums opacity-80">
                 {t("request.autoDenyIn", { time: formatCountdown(remainingMs) })}
               </span>
             ) : null}
           </div>
+          {highRisk ? (
+            <div className="mt-1 flex flex-wrap gap-1">
+              {risks.map((kind) => (
+                <span
+                  key={kind}
+                  className="inline-flex items-center gap-1 rounded bg-destructive/15 px-1.5 py-0.5 text-[11px] font-medium text-destructive-foreground"
+                >
+                  {t(`request.risk.${kind}`)}
+                </span>
+              ))}
+            </div>
+          ) : null}
           <div className="mt-0.5 text-sm font-medium text-foreground">{item.title}</div>
           {item.detail ? (
             <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg border bg-background/70 px-2.5 py-1.5 font-mono text-xs text-foreground/90">

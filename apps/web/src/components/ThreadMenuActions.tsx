@@ -1,4 +1,4 @@
-import { CircleCheckIcon, CircleDotIcon, CopyIcon, PlugIcon, SquareTerminalIcon, Trash2Icon, UnplugIcon } from "lucide-react";
+import { CircleCheckIcon, CircleDotIcon, CopyIcon, PlugIcon, SquareTerminalIcon, TimerOffIcon, Trash2Icon, UnplugIcon } from "lucide-react";
 import type { ThreadSummary } from "~/api/types";
 import { useT } from "~/i18n";
 import { copyThreadAsMarkdown } from "~/lib/exportThread";
@@ -6,7 +6,7 @@ import { managementOf, resumeCommand } from "~/lib/sessionManagement";
 import { copyText } from "~/lib/utils";
 import { actions, useCanManageHost, useIsLocalDesktop, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
-import { MenuItem, MenuItemHint, MenuSeparator } from "./ui/overlay";
+import { MenuCheckboxItem, MenuItem, MenuItemHint, MenuSeparator } from "./ui/overlay";
 
 export function copyThreadMarkdown(thread: ThreadSummary, agentName: string, t: ReturnType<typeof useT>) {
   void copyThreadAsMarkdown(thread, agentName)
@@ -64,6 +64,22 @@ export function toggleThreadArchive(thread: ThreadSummary, t: ReturnType<typeof 
       });
     }
   });
+}
+
+export function ThreadAutoDenyMenuItem({ thread }: { thread: ThreadSummary }) {
+  const t = useT();
+  const supported = useStore((s) => s.agents.find((agent) => agent.id === thread.agentId)?.capabilities.autoDeny);
+  if (!supported || thread.archived || (!thread.live && !thread.resumable)) return null;
+  return (
+    <MenuCheckboxItem
+      checked={!!thread.autoDeny}
+      closeOnClick
+      onCheckedChange={(autoDeny) => void actions.updateThread(thread.id, { autoDeny })}
+    >
+      <TimerOffIcon />
+      <span className="min-w-0 whitespace-normal leading-tight">{t("thread.autoDeny")}</span>
+    </MenuCheckboxItem>
+  );
 }
 
 export function ThreadResumeMenuItem({ thread, cwd }: { thread: ThreadSummary; cwd: string | null }) {

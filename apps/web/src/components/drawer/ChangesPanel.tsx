@@ -141,6 +141,40 @@ export function useEditedFiles(threadId: string) {
   return useMemo(() => editedFiles(items ?? []), [items]);
 }
 
+export interface TurnEdits {
+  turnId: string;
+  label: string | null;
+  number: number;
+  files: EditedFile[];
+}
+
+/** Groups the files edited by tool calls under the user turn that caused them. */
+export function turnsWithEdits(items: Item[]): TurnEdits[] {
+  const grouped = new Map<string, Item[]>();
+  const labels = new Map<string, string>();
+  const order: string[] = [];
+  for (const item of items) {
+    if (!item.turnId) continue;
+    if (!grouped.has(item.turnId)) {
+      grouped.set(item.turnId, []);
+      order.push(item.turnId);
+    }
+    grouped.get(item.turnId)!.push(item);
+    if (item.type === "user_message" && !labels.has(item.turnId)) {
+      const text = item.content
+        .flatMap((block) => (block.type === "text" ? [block.text] : []))
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (text) labels.set(item.turnId, text.length > 100 ? `${text.slice(0, 99)}…` : text);
+    }
+  }
+  return order
+    .map((turnId, index) => ({ turnId, label: labels.get(turnId) ?? null, number: index + 1, files: editedFiles(grouped.get(turnId) ?? []) }))
+    .filter((turn) => turn.files.length > 0)
+    .reverse();
+}
+
 const STATUS_LETTER: Record<string, string> = { modified: "M", added: "A", deleted: "D", renamed: "R", untracked: "U" };
 const STATUS_CLASS: Record<string, string> = {
   modified: "text-warning-foreground",
@@ -292,6 +326,56 @@ function Expanded({ children }: { children: React.ReactNode }) {
   return <div className="mx-2 mt-0.5 mb-2 overflow-hidden rounded-lg border bg-muted/60 dark:bg-white/[0.02]">{children}</div>;
 }
 
+function EditedFilesList({
+  files,
+  threadId,
+  open,
+  setOpen,
+  prefix,
+}: {
+  files: EditedFile[];
+  threadId: string;
+  open: Record<string, boolean>;
+  setOpen: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
+  prefix: string;
+}) {
+  return (
+    <>
+      {files.map((file) => {
+        const key = `${prefix}:${file.path}`;
+        return (
+          <div key={file.path}>
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => setOpen((cur) => ({ ...cur, [key]: !cur[key] }))}
+              className="flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-xs hover:bg-accent/60"
+            >
+              <ChevronRightIcon className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open[key] && "rotate-90")} />
+              <span className="min-w-0 flex-1 truncate font-mono">{file.path}</span>
+              <Counts additions={file.additions} deletions={file.deletions} />
+            </div>
+            {open[key] ? (
+              <Expanded>
+                {file.omitted.length > 0 ? (
+                  <div className="flex justify-center px-3 py-2">
+                    <ToolBodyLoader threadId={threadId} itemIds={file.omitted} />
+                  </div>
+                ) : null}
+                {file.blocks.map((block, index) => (
+                  <div key={index} className={cn(index > 0 && "border-t")}>
+                    <DiffBlock block={block} bare />
+                  </div>
+                ))}
+              </Expanded>
+            ) : null}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 export function ChangesPanel({ threadId, embedded }: { threadId: string; embedded?: boolean }) {
   const t = useT();
   const summary = useStore((s) => s.threads[threadId] ?? s.open[threadId]?.summary);
@@ -300,8 +384,11 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
   const status = useStore((s) => (cwd ? s.gitStatus[cwd] : undefined));
   const statusError = useStore((s) => (cwd ? s.gitStatusErrors[cwd] : undefined));
   const edited = useEditedFiles(threadId);
+  const items = useStore((s) => s.open[threadId]?.items);
+  const turns = useMemo(() => turnsWithEdits(items ?? []), [items]);
 
   const [mode, setMode] = useState<GitDiffMode>("uncommitted");
+  const [turnId, setTurnId] = useState<string | null>(null);
   const [view, setView] = useState<"changes" | "graph" | "branches" | "pr">("changes");
   const [branchQuery, setBranchQuery] = useState("");
   const [newBranchName, setNewBranchName] = useState("");
@@ -514,9 +601,15 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
     toast.success("已将 Review 评论发送到输入框");
   };
 
-  const files = mode === "uncommitted" ? (repo?.files ?? []) : (modeFiles ?? []);
-  const showEdited = mode === "uncommitted" && view === "changes" && edited.length > 0 && files.length === 0;
-  const activeKeys = showEdited ? edited.map((f) => `e:${f.path}`) : files.map((f) => `g:${f.path}`);
+  const turnMode = view === "changes" && turnId !== null;
+  const selectedTurn = turnMode ? (turns.find((turn) => turn.turnId === turnId) ?? turns[0] ?? null) : null;
+  const files = turnMode ? [] : mode === "uncommitted" ? (repo?.files ?? []) : (modeFiles ?? []);
+  const showEdited = !turnMode && mode === "uncommitted" && view === "changes" && edited.length > 0 && files.length === 0;
+  const activeKeys = turnMode
+    ? (selectedTurn?.files.map((file) => `t:${file.path}`) ?? [])
+    : showEdited
+      ? edited.map((f) => `e:${f.path}`)
+      : files.map((f) => `g:${f.path}`);
   const allExpanded = activeKeys.length > 0 && activeKeys.every((k) => open[k]);
 
   const toggleAll = () => {
@@ -527,7 +620,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
     const next: Record<string, boolean> = {};
     for (const k of activeKeys) next[k] = true;
     setOpen(next);
-    if (!showEdited) {
+    if (!showEdited && !turnMode) {
       for (const f of files) enqueueDiff(f, `g:${f.path}`);
     }
   };
@@ -806,7 +899,10 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                 <button
                   key={m}
                   type="button"
-                  onClick={() => setMode(m)}
+                  onClick={() => {
+                    setTurnId(null);
+                    setMode(m);
+                  }}
                   className={cn(
                     "rounded px-1.5 py-0.5 transition-colors",
                     mode === m ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
@@ -815,6 +911,17 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                   {m === "uncommitted" ? "未提交" : m === "all" ? "全部" : "已提交"}
                 </button>
               ))}
+              <button
+                type="button"
+                disabled={turns.length === 0 && !turnMode}
+                onClick={() => setTurnId((current) => (current ? null : (turns[0]?.turnId ?? null)))}
+                className={cn(
+                  "ms-auto rounded px-1.5 py-0.5 transition-colors disabled:cursor-not-allowed disabled:opacity-45",
+                  turnMode ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {t("changes.turnChanges")}
+              </button>
             </div>
           ) : null}
         </div>
@@ -1015,6 +1122,29 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
             </div>
           ) : (
             <>
+              {turnMode ? (
+                selectedTurn ? (
+                  <>
+                    <div className="mb-1 px-2 pt-1 pb-1.5 text-xs text-muted-foreground">
+                      <select
+                        aria-label={t("changes.turnChanges")}
+                        value={selectedTurn.turnId}
+                        onChange={(event) => setTurnId(event.target.value)}
+                        className="max-w-full rounded border bg-muted/40 px-1.5 py-0.5 text-xs outline-none focus:border-ring"
+                      >
+                        {turns.map((turn) => (
+                          <option key={turn.turnId} value={turn.turnId}>
+                            {turn.label ?? t("changes.turn", { n: turn.number })}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <EditedFilesList files={selectedTurn.files} threadId={threadId} open={open} setOpen={setOpen} prefix="t" />
+                  </>
+                ) : (
+                  <p className="px-2 py-6 text-center text-sm text-muted-foreground">{t("changes.notRepoEmpty")}</p>
+                )
+              ) : null}
               {statusError ? <p className="px-2 pt-1 pb-1.5 text-xs wrap-anywhere text-destructive-foreground">{statusError}</p> : null}
               {files.length > 0 ? (
                 <div className="mb-1 flex items-center justify-between px-2 pt-1 pb-1.5 text-xs text-muted-foreground">
@@ -1039,37 +1169,10 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                   <div className="mb-1 px-2 pt-1 pb-1.5 text-xs text-muted-foreground">
                     {repo ? t("changes.cleanEdited") : t("changes.notRepo")}
                   </div>
-                  {edited.map((file) => (
-                    <div key={file.path}>
-                      <div
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => setOpen((cur) => ({ ...cur, [`e:${file.path}`]: !cur[`e:${file.path}`] }))}
-                        className="flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-xs hover:bg-accent/60"
-                      >
-                        <ChevronRightIcon className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open[`e:${file.path}`] && "rotate-90")} />
-                        <span className="min-w-0 flex-1 truncate font-mono">{file.path}</span>
-                        <Counts additions={file.additions} deletions={file.deletions} />
-                      </div>
-                      {open[`e:${file.path}`] ? (
-                        <Expanded>
-                          {file.omitted.length > 0 ? (
-                            <div className="flex justify-center px-3 py-2">
-                              <ToolBodyLoader threadId={threadId} itemIds={file.omitted} />
-                            </div>
-                          ) : null}
-                          {file.blocks.map((block, index) => (
-                            <div key={index} className={cn(index > 0 && "border-t")}>
-                              <DiffBlock block={block} bare />
-                            </div>
-                          ))}
-                        </Expanded>
-                      ) : null}
-                    </div>
-                  ))}
+                  <EditedFilesList files={edited} threadId={threadId} open={open} setOpen={setOpen} prefix="e" />
                 </>
               ) : null}
-              {files.length === 0 && !showEdited && !statusError ? (
+              {files.length === 0 && !showEdited && !turnMode && !statusError ? (
                 <p className="px-2 py-6 text-center text-sm text-muted-foreground">{repo ? t("changes.clean") : t("changes.notRepoEmpty")}</p>
               ) : null}
             </>

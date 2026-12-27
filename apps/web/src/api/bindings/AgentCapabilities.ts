@@ -24,4 +24,4 @@ sideQuestionHistory: boolean,
 /**
  * `agents.mentions` lists entries of the agent's own catalogue for the composer's `@` menu.
  */
-mentionTargets: boolean, sessionManagement: SessionManagement, };
+mentionTargets: boolean, sessionManagement: SessionManagement, autoDeny: boolean, };

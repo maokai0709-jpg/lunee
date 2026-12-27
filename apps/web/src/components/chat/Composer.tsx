@@ -6,7 +6,7 @@ import type { AgentInfo, ConfigOption, ContentBlock, MentionKind, MentionTarget,
 import { useT } from "~/i18n";
 import { extractContextTerms } from "~/lib/audioRecorder";
 import { basename, contextLevel } from "~/lib/format";
-import { getDesktopChrome, listenFileDrops, pickSystemFiles } from "~/lib/desktopChrome";
+import { getDesktopChrome, listenFileDrops, pickSystemFiles, readClipboardImage } from "~/lib/desktopChrome";
 import { sendsMessage } from "~/lib/keyboard";
 import { insertBlock } from "~/lib/quote";
 import { cn } from "~/lib/utils";
@@ -14,7 +14,7 @@ import { usePrefs } from "~/state/prefs";
 import type { DraftAttachment } from "~/state/draftStorage";
 import { actions, emptyDraft, isSending, nextAttachmentId, shownOutgoing, useStore } from "~/state/store";
 import { addAttachment, AttachmentError, IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_MESSAGE_IMAGE_BYTES, removeAttachment } from "~/api/attachments";
-import { toast } from "~/state/toast";
+import { errorMessage, toast } from "~/state/toast";
 import { Menu, MenuItem, MenuItemHint, MenuPopup, MenuTrigger, Popover, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
 import { OptionPicker, composerControlClass } from "./OptionPicker";
@@ -575,6 +575,9 @@ export function Composer(props: ComposerProps) {
     if (rejected.length) toast.error(t("composer.imageTooLarge"));
   };
 
+  const addFilesRef = useRef(addFiles);
+  addFilesRef.current = addFiles;
+
   const hasContent = draft.trim().length > 0 || attachments.length > 0;
   const leavingCommand = props.readOnly ? null : threadLeavingCommand(draft, props.commands);
   const canSend = hasContent && !props.readOnly && !props.sendBlocked && !leavingCommand && !sending;
@@ -870,6 +873,11 @@ export function Composer(props: ComposerProps) {
             if (images.length > 0) {
               event.preventDefault();
               void addFiles(images);
+            } else if (!data.getData("text/plain")) {
+              readClipboardImage().then(
+                (image) => image && addFilesRef.current([image]),
+                (failure) => toast.error(t("composer.pasteImageFailed", { error: errorMessage(failure) })),
+              );
             }
           }}
           onKeyDown={(event) => {

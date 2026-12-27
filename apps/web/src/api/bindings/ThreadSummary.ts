@@ -37,4 +37,4 @@ internal: boolean, unseenFailureId: string | null,
  * A question the agent asked without waiting is still unanswered. It outlives its turn, so
  * an idle thread can have one.
  */
-openQuestion: boolean, };
+openQuestion: boolean, autoDeny: boolean, };

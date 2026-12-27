@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { checkClipboardImage } from "./smoke-clipboard.mjs";
 
 assert.equal(process.platform, "linux");
 assert.equal(process.argv.length, 3, "Provide one Lunee AppImage");
@@ -227,3 +228,5 @@ int main(int argc, char **argv) {
   }
   await rm(scratch, { recursive: true, force: true });
 }
+
+await checkClipboardImage(image);

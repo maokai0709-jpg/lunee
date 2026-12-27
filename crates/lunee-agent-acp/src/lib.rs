@@ -1195,6 +1195,7 @@ impl Agent for AcpAgent {
                 endpoint: None,
             },
             capabilities: AgentCapabilities {
+                auto_deny: true,
                 mid_turn_input: self.steering,
                 history_edit: self.history_edit_capabilities(),
                 session_management: self.session_management(None),
@@ -1285,6 +1286,7 @@ impl Agent for AcpAgent {
             Ok((runtime, live)) => {
                 let caps = &runtime.capabilities;
                 info.capabilities = AgentCapabilities {
+                    auto_deny: true,
                     image_input: caps.image,
                     mid_turn_input: caps.steering || caps.kiro_steering,
                     resume: caps.load || caps.resume,

@@ -1,6 +1,7 @@
 import {
   BellIcon,
   BotIcon,
+  ChartColumnIcon,
   ChevronDownIcon,
   CircleCheckIcon,
   DownloadIcon,
@@ -39,6 +40,7 @@ import type {
   StorageKind,
   StoragePartKind,
   StorageStatus,
+  UsageStatsResult,
   VoiceSettings,
 } from "~/api/types";
 import { RpcFailure } from "~/api/protocol";
@@ -146,6 +148,7 @@ const SECTIONS: { id: SettingsSection; icon: typeof BotIcon }[] = [
   { id: "notifications", icon: BellIcon },
   { id: "keyboard", icon: KeyboardIcon },
   { id: "agents", icon: BotIcon },
+  { id: "usage", icon: ChartColumnIcon },
   { id: "voice", icon: MicIcon },
   { id: "remote", icon: GlobeIcon },
   { id: "storage", icon: HardDriveIcon },
@@ -192,6 +195,7 @@ export function SettingsView({ section }: { section: SettingsSection }) {
             {section === "notifications" ? <NotificationsSection /> : null}
             {section === "keyboard" ? <KeyboardSection /> : null}
             {section === "agents" ? <AgentsSection /> : null}
+            {section === "usage" ? <UsageSection /> : null}
             {section === "voice" ? <VoiceSection /> : null}
             {section === "remote" ? <RemoteSection /> : null}
             {section === "storage" ? <StorageSection /> : null}
@@ -1179,7 +1183,7 @@ function CloseToTraySetting() {
   );
 }
 
-function RemoteResumeSetting({ error }: { error: string | null }) {
+function RemoteResumeSetting({ onSaved }: { onSaved: () => void }) {
   const t = useT();
   const { settings, update } = useSettings();
   const [saving, setSaving] = useState(false);
@@ -1187,10 +1191,7 @@ function RemoteResumeSetting({ error }: { error: string | null }) {
   return (
     <Row
       label={label}
-      hint={<>
-        {t("settings.remoteResumeHint")}
-        {error ? <span role="alert" className="mt-0.5 block text-destructive-foreground">{t("settings.remoteResumeFailed", { error })}</span> : null}
-      </>}
+      hint={t("settings.remoteResumeHint")}
     >
       <Switch
         aria-label={label}
@@ -1198,7 +1199,7 @@ function RemoteResumeSetting({ error }: { error: string | null }) {
         disabled={!settings || saving}
         onCheckedChange={(remoteResume) => {
           setSaving(true);
-          void update({ remoteResume }).finally(() => setSaving(false));
+          void update({ remoteResume }).then(onSaved).finally(() => setSaving(false));
         }}
       />
     </Row>
@@ -1471,6 +1472,17 @@ function RemoteSection() {
               {t("settings.remoteStop")}
             </Button>
           </Row> : null}
+          {remote.restoring ? <Row
+            label={t("settings.remoteRestoring")}
+            hint={<>
+              {t("settings.remoteRestoringHint")}
+              {remote.resumeError ? <span role="status" className="mt-0.5 block text-warning-foreground">{t("settings.remoteRestoringError", { error: remote.resumeError })}</span> : null}
+            </>}
+          >
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => set({ enabled: false, tailscaleServe: false, lan: false })}>
+              {t("settings.remoteStop")}
+            </Button>
+          </Row> : null}
           {!address ? <Row
             label={t("settings.tailscale")}
             hint={t("settings.remoteEnableHint")}
@@ -1542,7 +1554,7 @@ function RemoteSection() {
           </form> : null}
         </Group>
         <Group className="mt-4">
-          <RemoteResumeSetting error={remote.resumeError} />
+          <RemoteResumeSetting onSaved={refresh} />
         </Group>
       </div> : null}
 
@@ -2507,6 +2519,14 @@ function NotificationsSection() {
                 onCheckedChange={(onError) => patchNotif({ onError })}
               />
             </Row>
+            <Row label={t("settings.notificationsHidePreview")} hint={t("settings.notificationsHidePreviewHint")}>
+              <Switch
+                checked={notif.hidePreview}
+                disabled={disabled}
+                aria-label={t("settings.notificationsHidePreview")}
+                onCheckedChange={(hidePreview) => patchNotif({ hidePreview })}
+              />
+            </Row>
           </Group>
         </>
       ) : null}
@@ -2551,7 +2571,105 @@ function NotificationsSection() {
   );
 }
 
+function UsageSection() {
+  const t = useT();
+  const agents = useStore((s) => s.agents);
+  const connection = useStore((s) => s.connection);
+  const [stats, setStats] = useState<UsageStatsResult | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (connection !== "open") {
+      setLoading(false);
+      return;
+    }
+    let alive = true;
+    setLoading(true);
+    client()
+      .request("usage.stats", {})
+      .then((result) => {
+        if (!alive) return;
+        setStats(result);
+        setError(null);
+      })
+      .catch((failure) => {
+        if (alive) setError(errorMessage(failure));
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [connection]);
+  const number = (value: number | null | undefined) => value == null ? "—" : value.toLocaleString();
+  const money = (value: number | null | undefined) => value == null ? "—" : `$${value.toFixed(2)}`;
+  const threadTotal = stats?.agents.reduce((sum, agent) => sum + agent.threads, 0) ?? 0;
+  return (
+    <section className="space-y-6 py-4">
+      <div>
+        <h2 className="text-sm font-medium">{t("settings.usage")}</h2>
+        <p className="mt-1 text-xs text-muted-foreground">{t("usage.hint")}</p>
+      </div>
+      {connection !== "open" ? (
+        <p className="text-xs text-muted-foreground">{t(connection === "closed" ? "conn.lost" : "conn.connecting")}</p>
+      ) : loading ? (
+        <div className="flex justify-center py-8"><Spinner className="size-4 text-muted-foreground" /></div>
+      ) : error ? (
+        <p className="text-xs text-destructive-foreground">{error}</p>
+      ) : !stats || threadTotal === 0 ? (
+        <p className="text-sm text-muted-foreground">{t("usage.empty")}</p>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="rounded-lg border p-3"><div className="text-xs text-muted-foreground">{t("item.input")}</div><div className="mt-1 font-mono text-sm tabular-nums">{number(stats.usage.input)}</div></div>
+            <div className="rounded-lg border p-3"><div className="text-xs text-muted-foreground">{t("item.output")}</div><div className="mt-1 font-mono text-sm tabular-nums">{number(stats.usage.output)}</div></div>
+            <div className="rounded-lg border p-3"><div className="text-xs text-muted-foreground">{t("usage.cost")}</div><div className="mt-1 font-mono text-sm tabular-nums">{money(stats.usage.costUsd)}</div></div>
+            <div className="rounded-lg border p-3"><div className="text-xs text-muted-foreground">{t("usage.threads")}</div><div className="mt-1 font-mono text-sm tabular-nums">{threadTotal.toLocaleString()}</div></div>
+          </div>
+          <div className="space-y-2">
+            <div className="text-xs font-medium text-muted-foreground">{t("usage.byAgent")}</div>
+            <div className="divide-y rounded-lg border">
+              {stats.agents.map((row) => {
+                const agent = agents.find((entry) => entry.id === row.agentId);
+                return (
+                  <div key={row.agentId} className="flex items-center gap-2.5 px-3 py-2 text-xs">
+                    <AgentIcon agentId={row.agentId} className="size-5 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate font-medium">{agent?.name ?? row.agentId}</span>
+                    <span className="shrink-0 text-muted-foreground">{row.threads} {t("usage.threads")}</span>
+                    <span className="shrink-0 font-mono tabular-nums">{number((row.usage.input ?? 0) + (row.usage.output ?? 0))}</span>
+                    <span className="w-16 shrink-0 text-right font-mono tabular-nums text-muted-foreground">{money(row.usage.costUsd)}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          <div className="space-y-2">
+            <div className="text-xs font-medium text-muted-foreground">{t("usage.recent")}</div>
+            <div className="divide-y rounded-lg border">
+              {stats.threads.map((row) => (
+                <button
+                  key={row.threadId}
+                  type="button"
+                  onClick={() => actions.navigate({ view: "thread", threadId: row.threadId })}
+                  className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-2 text-left text-xs hover:bg-accent/60"
+                >
+                  <span className="min-w-0 flex-1 truncate">{row.title || row.threadId}</span>
+                  <span className="shrink-0 text-muted-foreground">{row.agentId}</span>
+                  <span className="w-20 shrink-0 text-right font-mono tabular-nums">{number(row.usage.input)}{" / "}{number(row.usage.output)}</span>
+                  <span className="w-16 shrink-0 text-right font-mono tabular-nums text-muted-foreground">{money(row.usage.costUsd)}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 function StorageSection() {
+
   const t = useT();
   const remoteClient = useStore((s) => s.app?.remoteClient ?? false);
   const local = useIsLocalDesktop();

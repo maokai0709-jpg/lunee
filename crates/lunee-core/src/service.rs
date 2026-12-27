@@ -15,7 +15,7 @@ use serde_json::Value;
 use tokio::sync::{broadcast, watch, Mutex, Notify};
 
 use crate::{
-    bad_request, files,
+    bad_request, files, forge,
     home::{AgentState, Home},
     internal, not_found, now, page_limit, rate_limits,
     registry::Registry,
@@ -63,7 +63,13 @@ pub struct Core {
     agent_config_epochs: std::sync::Mutex<HashMap<String, u64>>,
     /// When cached options were last checked against their agent, by `option_key`.
     options_checked: std::sync::Mutex<HashMap<String, std::time::Instant>>,
+    /// When each thread's token usage was last persisted, to avoid rewriting `state.json` on every streaming tick.
+    usage_written: std::sync::Mutex<HashMap<String, (std::time::Instant, TokenUsage)>>,
     updater: RwLock<Arc<dyn UpdateDriver>>,
+    /// Remote access was turned on from Settings and still is.
+    remote_on: AtomicBool,
+    /// The last restart was an update that should bring remote access back.
+    restarted_remote: AtomicBool,
     system_metrics: crate::system_metrics::SystemMetricsCollector,
     pub home: Home,
 }
@@ -112,6 +118,17 @@ impl Core {
             }
         }
         let external_rate_limits = rate_limits::load(home.root()).unwrap_or_default();
+        let restarted = home
+            .change_state(|state| state.restart.take())
+            .ok()
+            .flatten();
+        let mut restarted_remote = false;
+        if let Some(restart) = restarted {
+            if (0..crate::updater::RESTART_WITHIN_MS).contains(&(now() - restart.at)) {
+                home.log(&format!("Restarted as {}", env!("CARGO_PKG_VERSION")));
+                restarted_remote = restart.remote;
+            }
+        }
         Arc::new(Self {
             home,
             registry: RwLock::new(Arc::new(registry)),
@@ -142,7 +159,10 @@ impl Core {
             idle_options: Default::default(),
             agent_config_epochs: Default::default(),
             options_checked: Default::default(),
+            usage_written: Default::default(),
             updater: RwLock::new(Arc::new(GithubReleasesUpdater)),
+            remote_on: AtomicBool::new(false),
+            restarted_remote: AtomicBool::new(restarted_remote),
             system_metrics: crate::system_metrics::SystemMetricsCollector::new(),
         })
     }
@@ -190,7 +210,7 @@ impl Core {
         });
     }
 
-    pub(crate) fn notify(&self, params: NotifyParams) {
+    pub(crate) fn notify(&self, mut params: NotifyParams) {
         let settings = self.home.settings();
         if settings.notifications_enabled
             && matches!(
@@ -198,6 +218,10 @@ impl Core {
                 NotificationMode::Notifications | NotificationMode::NotificationsAndSound
             )
         {
+            if settings.notifications.hide_preview {
+                params.title = "Lunee".to_owned();
+                params.body = "New activity".to_owned();
+            }
             let _ = self.notify_tx.send(params);
         }
     }
@@ -641,7 +665,7 @@ impl Core {
         self.broadcast(Arc::new(event));
     }
 
-    pub(crate) fn app_info(&self, remote_client: bool) -> AppInfo {
+    pub fn app_info(&self, remote_client: bool) -> AppInfo {
         AppInfo {
             version: env!("CARGO_PKG_VERSION").into(),
             protocol_version: PROTOCOL_VERSION,
@@ -1769,6 +1793,7 @@ impl Core {
                     thread.archived = archived;
                 }
             }
+            thread.auto_deny = overlay.auto_deny;
             if let Some(pinned) = overlay.pinned {
                 thread.pinned = pinned;
             }
@@ -1784,6 +1809,15 @@ impl Core {
                 "Could not remember {id} as created in Lunee: {error}"
             ));
         }
+    }
+
+    pub(crate) fn auto_deny(&self, id: &str) -> bool {
+        self.home.read_state(|state| {
+            state
+                .threads
+                .get(id)
+                .is_some_and(|overlay| overlay.auto_deny)
+        })
     }
 
     pub(crate) fn created_here(&self, id: &str) -> bool {
@@ -1847,6 +1881,9 @@ impl Core {
             if let Some(archived) = params.archived {
                 overlay.archived = Some(archived);
                 overlay.archived_at = archived.then_some(current_updated_at);
+            }
+            if let Some(enabled) = params.auto_deny {
+                overlay.auto_deny = enabled;
             }
             if params.pinned.is_some() {
                 overlay.pinned = params.pinned;
@@ -2162,6 +2199,7 @@ impl Core {
                     project.pinned = overlay.pinned;
                     project.hidden = overlay.hidden;
                     project.added = overlay.added;
+                    project.scripts.clone_from(&overlay.scripts);
                 }
             }
         });
@@ -2242,6 +2280,200 @@ impl Core {
             }
         })?;
         self.project_changed(&path)
+    }
+
+    pub(crate) fn set_project_scripts(&self, params: ProjectScriptsParams) -> Result<Project> {
+        let path = files::normalize(Path::new(&params.path))
+            .to_string_lossy()
+            .into_owned();
+        if !self.projects()?.iter().any(|project| project.path == path) {
+            return Err(not_found("Unknown project"));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut scripts = Vec::with_capacity(params.scripts.len().min(20));
+        for (index, script) in params.scripts.into_iter().take(20).enumerate() {
+            let name = script.name.trim();
+            let command = script.command.trim();
+            if name.is_empty() || command.is_empty() {
+                return Err(bad_request("Script name and command cannot be empty"));
+            }
+            if name.chars().count() > 80 || command.chars().count() > 4096 {
+                return Err(bad_request("Script name or command is too long"));
+            }
+            let id = if script.id.trim().is_empty() || !seen.insert(script.id.clone()) {
+                let id = format!("script-{}", index + 1);
+                if !seen.insert(id.clone()) {
+                    return Err(bad_request("Duplicate script id"));
+                }
+                id
+            } else {
+                script.id.trim().to_owned()
+            };
+            scripts.push(ProjectScript {
+                id,
+                name: name.to_owned(),
+                command: command.to_owned(),
+                auto_run: script.auto_run,
+            });
+        }
+        self.home.change_state(|state| {
+            state.projects.entry(path.clone()).or_default().scripts = scripts;
+        })?;
+        self.project_changed(&path)
+    }
+
+    pub(crate) fn thread_issues(&self, thread_id: &str) -> Result<ThreadIssuesResult> {
+        if self.store.get(thread_id)?.is_none() {
+            return Err(not_found("Unknown thread"));
+        }
+        Ok(ThreadIssuesResult {
+            issues: self
+                .home
+                .read_state(|state| state.issues.get(thread_id).cloned())
+                .unwrap_or_default(),
+        })
+    }
+
+    pub(crate) async fn link_issue(
+        &self,
+        params: ThreadIssueLinkParams,
+    ) -> Result<ThreadIssuesResult> {
+        let summary = self
+            .store
+            .get(&params.thread_id)?
+            .ok_or_else(|| not_found("Unknown thread"))?;
+        let cwd = summary
+            .cwd
+            .as_deref()
+            .ok_or_else(|| bad_request("This thread has no working folder"))?;
+        let issue = forge::link_issue(Path::new(cwd), &params.reference).await?;
+        let issues = self.home.change_state(|state| {
+            let entry = state.issues.entry(params.thread_id.clone()).or_default();
+            entry.retain(|linked| linked.id != issue.id);
+            entry.push(issue);
+            if entry.len() > 20 {
+                let excess = entry.len() - 20;
+                entry.drain(..excess);
+            }
+            entry.clone()
+        })?;
+        Ok(ThreadIssuesResult { issues })
+    }
+
+    pub(crate) fn unlink_issue(
+        &self,
+        params: ThreadIssueUnlinkParams,
+    ) -> Result<ThreadIssuesResult> {
+        let issues = self.home.change_state(|state| {
+            let entry = state.issues.entry(params.thread_id.clone()).or_default();
+            entry.retain(|linked| linked.id != params.issue_id);
+            let next = entry.clone();
+            if entry.is_empty() {
+                state.issues.remove(&params.thread_id);
+                Vec::new()
+            } else {
+                next
+            }
+        })?;
+        Ok(ThreadIssuesResult { issues })
+    }
+
+    pub(crate) fn record_usage(&self, summary: &ThreadSummary, usage: &ThreadUsage, force: bool) {
+        const USAGE_FLUSH_INTERVAL: Duration = Duration::from_secs(5);
+        let Some(effective) = usage.total.clone().or_else(|| usage.last_turn.clone()) else {
+            return;
+        };
+        {
+            let mut written = self.usage_written.lock().unwrap();
+            if let Some((at, previous)) = written.get(&summary.id) {
+                if previous == &effective {
+                    return;
+                }
+                if !force && at.elapsed() < USAGE_FLUSH_INTERVAL {
+                    return;
+                }
+            }
+            written.insert(
+                summary.id.clone(),
+                (std::time::Instant::now(), effective.clone()),
+            );
+        }
+        let updated_at = now();
+        let _ = self.home.change_state(|state| {
+            state.usage.insert(
+                summary.id.clone(),
+                crate::home::UsageRecord {
+                    agent_id: summary.agent_id.clone(),
+                    title: summary.title.clone(),
+                    cwd: summary.cwd.clone(),
+                    updated_at,
+                    usage: effective,
+                },
+            );
+            while state.usage.len() > 2000 {
+                let Some(oldest) = state
+                    .usage
+                    .iter()
+                    .min_by_key(|(_, record)| record.updated_at)
+                    .map(|(id, _)| id.clone())
+                else {
+                    break;
+                };
+                state.usage.remove(&oldest);
+            }
+        });
+    }
+
+    pub(crate) fn usage_stats(&self) -> Result<UsageStatsResult> {
+        let mut records: Vec<_> = self.home.read_state(|state| {
+            state
+                .usage
+                .iter()
+                .map(|(thread_id, record)| (thread_id.clone(), record.clone()))
+                .collect()
+        });
+        let mut total = TokenUsage::default();
+        let mut agents: BTreeMap<String, (u32, TokenUsage)> = BTreeMap::new();
+        for (_, record) in &records {
+            add_token_usage(&mut total, &record.usage);
+            let entry = agents.entry(record.agent_id.clone()).or_default();
+            entry.0 += 1;
+            add_token_usage(&mut entry.1, &record.usage);
+        }
+        let mut agents: Vec<_> = agents
+            .into_iter()
+            .map(|(agent_id, (threads, usage))| UsageAgent {
+                agent_id,
+                threads,
+                usage,
+            })
+            .collect();
+        agents.sort_by(|left, right| {
+            right
+                .usage
+                .cost_usd
+                .unwrap_or_default()
+                .total_cmp(&left.usage.cost_usd.unwrap_or_default())
+                .then_with(|| token_count(&right.usage).cmp(&token_count(&left.usage)))
+        });
+        records.sort_by_key(|left| std::cmp::Reverse(left.1.updated_at));
+        let threads = records
+            .into_iter()
+            .take(100)
+            .map(|(thread_id, record)| UsageThread {
+                thread_id,
+                agent_id: record.agent_id,
+                title: record.title,
+                cwd: record.cwd,
+                updated_at: record.updated_at,
+                usage: record.usage,
+            })
+            .collect();
+        Ok(UsageStatsResult {
+            usage: total,
+            agents,
+            threads,
+        })
     }
 
     fn project_changed(&self, path: &str) -> Result<Project> {
@@ -2452,6 +2684,29 @@ impl Core {
 
     pub fn set_updater(&self, driver: Arc<dyn UpdateDriver>) {
         *self.updater.write().unwrap() = driver;
+    }
+
+    pub(crate) fn set_remote_on(&self, on: bool) {
+        self.remote_on.store(on, Ordering::Release);
+    }
+
+    pub(crate) fn remote_on_before_update(&self) -> bool {
+        self.restarted_remote.load(Ordering::Acquire)
+    }
+
+    /// Called right before an update restarts Lunee, so remote access comes back with it.
+    pub fn expect_restart(&self) {
+        let restart = crate::updater::Restart {
+            at: now(),
+            remote: self.remote_on.load(Ordering::Acquire),
+        };
+        if let Err(error) = self
+            .home
+            .change_state(|state| state.restart = Some(restart))
+        {
+            self.home
+                .log(&format!("Could not prepare the restart: {error}"));
+        }
     }
 
     pub(crate) async fn check_update(&self, remote_client: bool) -> Result<UpdateCheckResult> {
@@ -2694,6 +2949,7 @@ pub(crate) fn summary(agent_id: &str, record: SessionRecord) -> ThreadSummary {
         origin: record.origin,
         status: ThreadStatus::Idle,
         unseen_failure_id: None,
+        auto_deny: false,
         open_question: false,
         live: false,
         resumable: record.resumable,
@@ -2704,6 +2960,34 @@ pub(crate) fn summary(agent_id: &str, record: SessionRecord) -> ThreadSummary {
         pinned: false,
         internal: record.internal,
     }
+}
+
+fn add_optional_u64(target: &mut Option<u64>, value: Option<u64>) {
+    if let Some(value) = value {
+        *target = Some(target.unwrap_or_default().saturating_add(value));
+    }
+}
+
+fn add_optional_f64(target: &mut Option<f64>, value: Option<f64>) {
+    if let Some(value) = value {
+        *target = Some(target.unwrap_or_default() + value);
+    }
+}
+
+fn add_token_usage(target: &mut TokenUsage, value: &TokenUsage) {
+    add_optional_u64(&mut target.input, value.input);
+    add_optional_u64(&mut target.cached_input, value.cached_input);
+    add_optional_u64(&mut target.output, value.output);
+    add_optional_u64(&mut target.reasoning, value.reasoning);
+    add_optional_f64(&mut target.cost_usd, value.cost_usd);
+    add_optional_f64(&mut target.credits, value.credits);
+}
+
+fn token_count(usage: &TokenUsage) -> u64 {
+    usage
+        .input
+        .unwrap_or_default()
+        .saturating_add(usage.output.unwrap_or_default())
 }
 
 fn project_at(path: String) -> Project {
@@ -2722,6 +3006,7 @@ fn project_at(path: String) -> Project {
         last_activity_at: None,
         root_thread_count: 0,
         last_root_activity_at: None,
+        scripts: Vec::new(),
     }
 }
 
@@ -3109,6 +3394,7 @@ mod tests {
             core.store.attached(&thread, &thread.title).unwrap();
             if pinned {
                 core.update_thread(ThreadUpdateParams {
+                    auto_deny: None,
                     thread_id: thread.id,
                     pinned: Some(true),
                     archived: None,
@@ -3140,6 +3426,7 @@ mod tests {
         }
         let restored = core
             .update_thread(ThreadUpdateParams {
+                auto_deny: None,
                 thread_id: "deepseek:first".into(),
                 pinned: None,
                 archived: Some(false),
@@ -3216,6 +3503,7 @@ mod tests {
         let mut events = core.events.subscribe();
         let update = |core: &Core, pinned| {
             core.update_thread(ThreadUpdateParams {
+                auto_deny: None,
                 thread_id: thread.id.clone(),
                 pinned,
                 title: None,
@@ -3517,6 +3805,7 @@ mod tests {
             (2, Some(13))
         );
         core.update_thread(ThreadUpdateParams {
+            auto_deny: None,
             thread_id: "codex:root".into(),
             title: None,
             archived: Some(true),
@@ -4353,5 +4642,110 @@ mod tests {
         .await
         .expect("background rate_limits must publish AgentChanged");
         assert_eq!(updated.rate_limits[0].used_percent, 23.0);
+    }
+
+    #[test]
+    fn update_restart_remembers_remote_access_once() {
+        let root = tempfile::tempdir().unwrap();
+        let open = || Home::open(root.path().join(".lunee"), root.path().into()).unwrap();
+
+        let core = Core::new(open(), Registry::default());
+        core.set_remote_on(true);
+        core.expect_restart();
+        drop(core);
+
+        let core = Core::new(open(), Registry::default());
+        assert!(core.remote_on_before_update());
+        drop(core);
+
+        let core = Core::new(open(), Registry::default());
+        assert!(!core.remote_on_before_update());
+    }
+
+    #[test]
+    fn workspace_scripts_are_stored_on_the_host() {
+        let root = tempfile::tempdir().unwrap();
+        let core = Core::new(
+            Home::open(root.path().join(".lunee"), root.path().into()).unwrap(),
+            Registry::default(),
+        );
+        let repo = root.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        let path = files::normalize(&repo).to_string_lossy().into_owned();
+        core.add_project(ProjectAddParams { path: path.clone() })
+            .unwrap();
+        let saved = core
+            .set_project_scripts(ProjectScriptsParams {
+                path: path.clone(),
+                scripts: vec![ProjectScript {
+                    id: "setup".into(),
+                    name: "Setup".into(),
+                    command: "npm install".into(),
+                    auto_run: true,
+                }],
+            })
+            .unwrap();
+        assert_eq!(saved.scripts.len(), 1);
+        assert_eq!(saved.scripts[0].command, "npm install");
+        assert!(saved.scripts[0].auto_run);
+        let listed = core
+            .projects()
+            .unwrap()
+            .into_iter()
+            .find(|project| project.path == path)
+            .unwrap();
+        assert_eq!(listed.scripts, saved.scripts);
+    }
+
+    #[test]
+    fn usage_stats_sum_threads_by_agent() {
+        let root = tempfile::tempdir().unwrap();
+        let core = Core::new(
+            Home::open(root.path().join(".lunee"), root.path().into()).unwrap(),
+            Registry::default(),
+        );
+        let usage = |input, output, cost| TokenUsage {
+            input: Some(input),
+            output: Some(output),
+            cost_usd: Some(cost),
+            ..Default::default()
+        };
+        core.home
+            .change_state(|state| {
+                state.usage.insert(
+                    "t1".into(),
+                    crate::home::UsageRecord {
+                        agent_id: "claude".into(),
+                        title: "First".into(),
+                        cwd: None,
+                        updated_at: 1,
+                        usage: usage(10, 5, 0.5),
+                    },
+                );
+                state.usage.insert(
+                    "t2".into(),
+                    crate::home::UsageRecord {
+                        agent_id: "codex".into(),
+                        title: "Second".into(),
+                        cwd: None,
+                        updated_at: 2,
+                        usage: usage(20, 7, 0.25),
+                    },
+                );
+            })
+            .unwrap();
+        let stats = core.usage_stats().unwrap();
+        assert_eq!(stats.usage.input, Some(30));
+        assert_eq!(stats.usage.output, Some(12));
+        assert_eq!(stats.usage.cost_usd, Some(0.75));
+        assert_eq!(stats.threads[0].thread_id, "t2");
+        assert_eq!(stats.agents.len(), 2);
+        let claude = stats
+            .agents
+            .iter()
+            .find(|agent| agent.agent_id == "claude")
+            .unwrap();
+        assert_eq!(claude.threads, 1);
+        assert_eq!(claude.usage.input, Some(10));
     }
 }

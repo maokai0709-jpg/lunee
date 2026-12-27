@@ -67,6 +67,7 @@ impl Agent for Fake {
                 endpoint: None,
             },
             capabilities: AgentCapabilities {
+                auto_deny: true,
                 resume: true,
                 list_sessions: true,
                 image_input: true,
@@ -438,9 +439,15 @@ impl FakeSession {
                             label: "Allow once".into(),
                             kind: PermissionOptionKind::AllowOnce,
                         },
+                        PermissionOption {
+                            id: "deny".into(),
+                            label: "Deny".into(),
+                            kind: PermissionOptionKind::RejectOnce,
+                        },
                     ],
                 },
                 blocking: true,
+                can_auto_deny: true,
                 expires_at: None,
                 resolution: None,
             }),
@@ -519,11 +526,12 @@ impl Session for FakeSession {
 
     async fn respond(&self, id: &str, resolution: RequestResolution) -> Result<()> {
         assert_eq!(id, "permission");
-        assert_eq!(
-            resolution,
-            RequestResolution::Selected {
-                option_id: "allow".into()
-            }
+        assert!(
+            resolution == RequestResolution::TimedOut
+                || resolution
+                    == RequestResolution::Selected {
+                        option_id: "allow".into()
+                    }
         );
         for item in self.items.lock().unwrap().iter_mut() {
             if let ItemKind::Request(request) = &mut item.kind {

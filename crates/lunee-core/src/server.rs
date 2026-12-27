@@ -37,6 +37,7 @@ use tokio::{
 use crate::{attachments, internal, Core};
 
 mod auth;
+mod hosts;
 mod lan;
 mod rpc;
 mod tailscale;
@@ -71,6 +72,7 @@ pub struct Server {
 struct HttpState {
     core: Arc<Core>,
     auth: auth::Auth,
+    hosts: hosts::Hosts,
     address: SocketAddr,
     web_dir: Option<PathBuf>,
     stopping: watch::Receiver<bool>,
@@ -78,6 +80,7 @@ struct HttpState {
     sending: Arc<rpc::Sending>,
     pdf_streams: Arc<Semaphore>,
     terminals: Arc<crate::terminal::TerminalManager>,
+    lsp: Arc<crate::lsp::LspManager>,
     uploads: Semaphore,
     /// The app as served on the LAN listener while serving. It holds this state, so it is
     /// taken out at shutdown to break the cycle.
@@ -105,6 +108,7 @@ impl Server {
         let state = Arc::new(HttpState {
             core,
             auth: auth::Auth::new(),
+            hosts: hosts::Hosts::new()?,
             address,
             web_dir: std::env::var_os("LUNEE_WEB_DIR").map(PathBuf::from),
             stopping,
@@ -112,6 +116,7 @@ impl Server {
             sending: Arc::default(),
             pdf_streams: Arc::new(Semaphore::new(MAX_CONCURRENT_PDF_STREAMS)),
             terminals: Arc::new(crate::terminal::TerminalManager::default()),
+            lsp: Arc::new(crate::lsp::LspManager::default()),
             uploads: Semaphore::new(MAX_CONCURRENT_UPLOADS),
             lan_router: Mutex::new(None),
         });
@@ -165,13 +170,13 @@ impl Server {
         let sessions = tokio::spawn(core.clone().session_worker());
         let rate_limits = tokio::spawn(core.clone().rate_limits_worker());
         let push = tokio::spawn(core.clone().push_worker());
-        let serve_watch = tokio::spawn({
+        let remote = tokio::spawn({
             let state = state.clone();
-            async move { state.auth.watch_serve(&state).await }
+            async move { state.auth.keep_up(&state).await }
         });
-        let resume = tokio::spawn({
+        let host_watch = tokio::spawn({
             let state = state.clone();
-            async move { state.auth.resume(&state).await }
+            async move { hosts::watch(state).await }
         });
         let result = axum::serve(
             self.listener,
@@ -182,10 +187,10 @@ impl Server {
             self.stop.send_replace(true);
         })
         .await;
-        resume.abort();
-        let _ = resume.await;
-        serve_watch.abort();
-        let _ = serve_watch.await;
+        remote.abort();
+        host_watch.abort();
+        let _ = remote.await;
+        let _ = host_watch.await;
         state.lan_router.lock().unwrap().take();
         state.auth.stop().await;
         history.abort();
@@ -666,6 +671,15 @@ async fn websocket(mut socket: WebSocket, state: Arc<HttpState>, host: RequestHo
                 }
                 match event {
                     Ok(event) if !connection.accepts(&event) => continue,
+                    Ok(event)
+                        if matches!(
+                            &*event,
+                            lunee_proto::rpc::ServerEvent::LspMessage { .. }
+                                | lunee_proto::rpc::ServerEvent::LspExit { .. }
+                        ) && !client.manages_host(&state.core.home) =>
+                    {
+                        continue;
+                    }
                     Ok(event) if matches!(&*event, lunee_proto::rpc::ServerEvent::AppResync {}) => {
                         if !resync_queued.load(Ordering::Acquire) {
                             resync_pending = true;

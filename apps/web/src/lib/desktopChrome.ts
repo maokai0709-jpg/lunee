@@ -196,9 +196,9 @@ export function switchToLocalHost(openAdd = false) {
   location.assign(`http://lunee-host.invalid/local${openAdd ? "?add=1" : ""}`);
 }
 
-export async function switchToRemoteHost(origin: string) {
+export async function switchToRemoteHost(origin: string, session?: string) {
   if (isLocalDesktopShell()) {
-    await window.__TAURI_INTERNALS__!.invoke!("open_host", { address: origin });
+    await window.__TAURI_INTERNALS__!.invoke!("open_host", { address: origin, session: session ?? null });
     return;
   }
   location.assign(`http://lunee-host.invalid/switch?origin=${encodeURIComponent(origin)}`);
@@ -245,6 +245,14 @@ export async function pickSystemFiles(): Promise<string[]> {
   } catch {
     return [];
   }
+}
+
+/** The image on the clipboard when the webview withholds it from the page, as WebKitGTK does before 2.54.1. */
+export async function readClipboardImage(): Promise<File | null> {
+  const invoke = state.platform === "linux" ? window.__TAURI_INTERNALS__?.invoke : undefined;
+  if (!invoke) return null;
+  const png = await invoke("clipboard_image");
+  return png instanceof ArrayBuffer && png.byteLength > 0 ? new File([png], "image.png", { type: "image/png" }) : null;
 }
 
 export type FileDropEvent = { kind: "over" } | { kind: "leave" } | { kind: "drop"; paths: string[] };

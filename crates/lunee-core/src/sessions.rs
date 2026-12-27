@@ -19,6 +19,7 @@ use crate::{
     service::CachedOptions, Core,
 };
 
+const AUTO_DENY_AFTER: Duration = Duration::from_secs(120);
 const DORMANT_THREADS: usize = 64;
 const RETAINED_EVENTS: usize = 256;
 const RETAINED_SENDS: usize = 256;
@@ -72,6 +73,8 @@ pub(crate) struct Thread {
     listing: Mutex<()>,
     /// Orders writes of side answers.
     side_answers_write: Mutex<()>,
+    /// Orders persisted queue writes by timeline sequence, outside `state`.
+    queue_write: Mutex<u64>,
 }
 
 /// Options a new session started with, and the key of its agent's cache they belong under.
@@ -88,6 +91,7 @@ struct Timeline {
     status: ThreadStatus,
     /// Requests the agent waits on.
     pending: HashMap<String, usize>,
+    auto_denials: HashMap<String, (i64, tokio::task::AbortHandle)>,
     /// Open questions the agent does not wait on. They outlive their turn and session.
     questions: HashMap<String, usize>,
     /// Answers to `questions` on their way to the agent, whose user messages settle nothing else.
@@ -446,6 +450,21 @@ impl Core {
             .await?;
         let (cached, _) = self.cached_thread_options(&summary);
         let mut state = Timeline::new(summary);
+        let restored = self.home.thread_queue(id);
+        if !restored.is_empty() {
+            let max_seq = restored
+                .iter()
+                .filter_map(|msg| {
+                    msg.id
+                        .rsplit_once(':')
+                        .and_then(|(_, n)| n.parse::<u64>().ok())
+                })
+                .max()
+                .unwrap_or(0);
+            state.queue_seq = max_seq.max(restored.len() as u64);
+            state.queue_held = true;
+            state.queue = restored.into_iter().collect();
+        }
         state.options = cached.options;
         state.commands = cached.commands;
         state.set_children(self.store.children(id)?);
@@ -957,7 +976,17 @@ impl Thread {
             options_write: Mutex::new(()),
             listing: Mutex::new(()),
             side_answers_write: Mutex::new(()),
+            queue_write: Mutex::new(0),
         }
+    }
+
+    fn persist_queue(&self, core: &Core, thread_id: &str, seq: u64, messages: Vec<QueuedMessage>) {
+        let mut last = self.queue_write.lock().unwrap();
+        if seq < *last {
+            return;
+        }
+        *last = seq;
+        core.home.set_thread_queue(thread_id, messages);
     }
 
     fn core(&self) -> Arc<Core> {
@@ -1396,7 +1425,7 @@ impl Thread {
         });
     }
 
-    fn handle(&self, generation: u64, event: SessionEvent) -> bool {
+    fn handle(self: &Arc<Self>, generation: u64, event: SessionEvent) -> bool {
         let Some(core) = self.core.upgrade() else {
             return false;
         };
@@ -1425,10 +1454,22 @@ impl Thread {
                 return true;
             }
             SessionEvent::Item(mut draft) => {
+                if let ItemKind::Request(request) = &mut draft.kind {
+                    if request.resolution.is_some() {
+                        state.cancel_auto_deny(&request.request_id);
+                    } else if request.can_auto_deny
+                        && request.expires_at.is_none()
+                        && core.auto_deny(&state.summary.id)
+                    {
+                        request.expires_at =
+                            Some(state.schedule_auto_deny(self, &request.request_id));
+                    }
+                }
                 if let ItemKind::TurnEnd { run, .. } = &mut draft.kind {
                     if let Some(shown) = state.turn_run.take() {
                         run.fill(&shown);
                     }
+                    core.record_usage(&state.summary, &state.usage, true);
                 }
                 state.session_items = true;
                 if let ItemKind::UserMessage { content } = &draft.kind {
@@ -1509,6 +1550,7 @@ impl Thread {
                     );
                 }
                 state.report_usage(usage);
+                core.record_usage(&state.summary, &state.usage, false);
                 None
             }
             SessionEvent::AuthRequired => None,
@@ -1798,9 +1840,19 @@ impl Thread {
                 state.queue.push_back(QueuedMessage { id, content });
                 state.queue_held = false;
                 state.record_send(attempt);
-                let messages = state.queue.iter().cloned().collect();
-                state.emit(&core, ThreadEvent::Queue { messages });
-                if !state.active() {
+                let messages: Vec<QueuedMessage> = state.queue.iter().cloned().collect();
+                state.emit(
+                    &core,
+                    ThreadEvent::Queue {
+                        messages: messages.clone(),
+                    },
+                );
+                let thread_id = state.summary.id.clone();
+                let seq = state.seq;
+                let idle = !state.active();
+                drop(state);
+                self.persist_queue(&core, &thread_id, seq, messages);
+                if idle {
                     let thread = self.clone();
                     tokio::spawn(async move { thread.send_queued().await });
                 }
@@ -1866,7 +1918,7 @@ impl Thread {
         let Some(core) = self.core.upgrade() else {
             return;
         };
-        let (session, queued) = {
+        let (session, queued, thread_id, seq, messages) = {
             let mut state = self.state.lock().unwrap();
             if state.active() || state.queue_held {
                 return;
@@ -1877,39 +1929,69 @@ impl Thread {
             let Some(queued) = state.queue.pop_front() else {
                 return;
             };
-            let messages = state.queue.iter().cloned().collect();
-            state.emit(&core, ThreadEvent::Queue { messages });
-            (session, queued)
+            let messages: Vec<QueuedMessage> = state.queue.iter().cloned().collect();
+            state.emit(
+                &core,
+                ThreadEvent::Queue {
+                    messages: messages.clone(),
+                },
+            );
+            (
+                session,
+                queued,
+                state.summary.id.clone(),
+                state.seq,
+                messages,
+            )
         };
+        self.persist_queue(&core, &thread_id, seq, messages);
         if self
             .send_now(&core, session, queued.content.clone())
             .await
             .is_err()
         {
-            let mut state = self.state.lock().unwrap();
-            state.queue.push_front(queued);
-            state.queue_held = true;
-            let messages = state.queue.iter().cloned().collect();
-            state.emit(&core, ThreadEvent::Queue { messages });
+            let (thread_id, seq, messages) = {
+                let mut state = self.state.lock().unwrap();
+                state.queue.push_front(queued);
+                state.queue_held = true;
+                let messages: Vec<QueuedMessage> = state.queue.iter().cloned().collect();
+                state.emit(
+                    &core,
+                    ThreadEvent::Queue {
+                        messages: messages.clone(),
+                    },
+                );
+                (state.summary.id.clone(), state.seq, messages)
+            };
+            self.persist_queue(&core, &thread_id, seq, messages);
         }
     }
 
     pub(crate) fn cancel_queued(&self, queue_id: &str) -> Option<QueuedMessage> {
         let core = self.core();
-        let mut state = self.state.lock().unwrap();
-        let index = state.queue.iter().position(|entry| entry.id == queue_id)?;
-        let cancelled = state.queue.remove(index)?;
-        let messages = state.queue.iter().cloned().collect();
-        state.emit(&core, ThreadEvent::Queue { messages });
+        let (cancelled, thread_id, seq, messages) = {
+            let mut state = self.state.lock().unwrap();
+            let index = state.queue.iter().position(|entry| entry.id == queue_id)?;
+            let cancelled = state.queue.remove(index)?;
+            let messages: Vec<QueuedMessage> = state.queue.iter().cloned().collect();
+            state.emit(
+                &core,
+                ThreadEvent::Queue {
+                    messages: messages.clone(),
+                },
+            );
+            (cancelled, state.summary.id.clone(), state.seq, messages)
+        };
+        self.persist_queue(&core, &thread_id, seq, messages);
         Some(cancelled)
     }
 
     pub(crate) async fn interrupt(&self) -> Result<()> {
         let _operation = self.operations.lock().await;
         let core = self.core();
-        let session = {
+        let (session, cleared) = {
             let mut state = self.state.lock().unwrap();
-            if !state.queue.is_empty() {
+            let cleared = if !state.queue.is_empty() {
                 state.queue.clear();
                 state.emit(
                     &core,
@@ -1917,9 +1999,15 @@ impl Thread {
                         messages: Vec::new(),
                     },
                 );
-            }
-            state.session.clone()
+                Some((state.summary.id.clone(), state.seq))
+            } else {
+                None
+            };
+            (state.session.clone(), cleared)
         };
+        if let Some((thread_id, seq)) = cleared {
+            self.persist_queue(&core, &thread_id, seq, Vec::new());
+        }
         if let Some(session) = session {
             session.interrupt().await?;
         }
@@ -2140,6 +2228,9 @@ impl Thread {
     }
 
     pub(crate) async fn respond(self: &Arc<Self>, params: ThreadRespondParams) -> Result<()> {
+        if params.resolution == RequestResolution::TimedOut {
+            return Err(bad_request("Only the host can time out a request"));
+        }
         if let Some(index) = self.take_question(&params.request_id) {
             let thread = self.clone();
             // A client that disconnects meanwhile must not leave the question claimed.
@@ -2147,9 +2238,22 @@ impl Thread {
                 .await
                 .map_err(internal)?;
         }
+        self.respond_pending(params).await
+    }
+
+    async fn respond_pending(self: &Arc<Self>, params: ThreadRespondParams) -> Result<()> {
         let _operation = self.operations.lock().await;
         let (session, generation) = {
-            let state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap();
+            if params.resolution == RequestResolution::TimedOut {
+                let Some((_, timer)) = state.auto_denials.get(&params.request_id) else {
+                    return Ok(());
+                };
+                if timer.id() != tokio::task::id() || !self.core().auto_deny(&state.summary.id) {
+                    return Ok(());
+                }
+                state.auto_denials.remove(&params.request_id);
+            }
             if !state.pending.contains_key(&params.request_id) {
                 return Err(not_found("Request is no longer pending"));
             }
@@ -2161,10 +2265,26 @@ impl Thread {
                 state.generation,
             )
         };
-        session
+        let result = session
             .respond(&params.request_id, params.resolution.clone())
-            .await?;
+            .await;
         let core = self.core();
+        if let Err(error) = result {
+            if params.resolution == RequestResolution::TimedOut {
+                let mut state = self.state.lock().unwrap();
+                if state.generation == generation
+                    && !state.auto_denials.contains_key(&params.request_id)
+                {
+                    if let Some(&index) = state.pending.get(&params.request_id) {
+                        state.set_deadline(&core, index, None);
+                        let notice =
+                            state.notice(format!("Could not decline the tool request: {error}"));
+                        state.emit(&core, notice);
+                    }
+                }
+            }
+            return Err(error);
+        }
         {
             let mut state = self.state.lock().unwrap();
             if state.generation == generation {
@@ -2293,10 +2413,28 @@ impl Thread {
         }
     }
 
-    pub(crate) fn overlay_changed(&self) -> ThreadSummary {
+    pub(crate) fn overlay_changed(self: &Arc<Self>) -> ThreadSummary {
         let core = self.core();
         let mut state = self.state.lock().unwrap();
         let thread = core.overlay(state.summary.clone());
+        for (id, index) in state.pending.clone() {
+            let ItemKind::Request(request) = &state.items[index].kind else {
+                continue;
+            };
+            if !request.can_auto_deny || state.auto_denials.contains_key(&id) == thread.auto_deny {
+                continue;
+            }
+            if thread.auto_deny && request.expires_at.is_some() {
+                continue;
+            }
+            let deadline = if thread.auto_deny {
+                Some(state.schedule_auto_deny(self, &id))
+            } else {
+                state.cancel_auto_deny(&id);
+                None
+            };
+            state.set_deadline(&core, index, deadline);
+        }
         state.emit(
             &core,
             ThreadEvent::Summary {
@@ -2757,6 +2895,7 @@ impl Timeline {
             last_access: Instant::now(),
             raw_saved_at: None,
             pending: HashMap::new(),
+            auto_denials: HashMap::new(),
             questions: HashMap::new(),
             sent_answers: Vec::new(),
             queue: VecDeque::new(),
@@ -2894,6 +3033,9 @@ impl Timeline {
         self.items.clear();
         self.by_id.clear();
         self.tool_updates.clear();
+        for (_, (_, timer)) in self.auto_denials.drain() {
+            timer.abort();
+        }
         self.pending.clear();
         self.questions.clear();
         self.native_children.clear();
@@ -3417,13 +3559,55 @@ impl Timeline {
         }
     }
 
+    fn schedule_auto_deny(&mut self, thread: &Arc<Thread>, id: &str) -> i64 {
+        self.auto_denials
+            .entry(id.to_owned())
+            .or_insert_with(|| {
+                let thread = Arc::downgrade(thread);
+                let params = ThreadRespondParams {
+                    thread_id: self.summary.id.clone(),
+                    request_id: id.to_owned(),
+                    resolution: RequestResolution::TimedOut,
+                };
+                let due = tokio::time::Instant::now() + AUTO_DENY_AFTER;
+                let deadline = now() + AUTO_DENY_AFTER.as_millis() as i64;
+                let timer = tokio::spawn(async move {
+                    tokio::time::sleep_until(due).await;
+                    if let Some(thread) = thread.upgrade() {
+                        if let Some(_core) = thread.core.upgrade() {
+                            let _ = thread.respond_pending(params).await;
+                        }
+                    }
+                });
+                (deadline, timer.abort_handle())
+            })
+            .0
+    }
+
+    fn cancel_auto_deny(&mut self, id: &str) {
+        if let Some((_, timer)) = self.auto_denials.remove(id) {
+            timer.abort();
+        }
+    }
+
+    fn set_deadline(&mut self, core: &Core, index: usize, deadline: Option<i64>) {
+        let item = &mut self.items[index];
+        if let ItemKind::Request(request) = &mut item.kind {
+            request.expires_at = deadline;
+            let item = item.clone();
+            self.emit(core, ThreadEvent::ItemUpdated { item });
+        }
+    }
+
     fn resolve(&mut self, id: &str, resolution: RequestResolution) -> Option<ThreadEvent> {
+        self.cancel_auto_deny(id);
         let index = self
             .pending
             .remove(id)
             .or_else(|| self.questions.remove(id))?;
         let item = &mut self.items[index];
         if let ItemKind::Request(request) = &mut item.kind {
+            request.expires_at = None;
             request.resolution = Some(resolution);
         }
         if self.pending.is_empty() && self.status == ThreadStatus::AwaitingInput {
@@ -3764,6 +3948,7 @@ fn new_summary(
         origin: None,
         status: ThreadStatus::Idle,
         unseen_failure_id: None,
+        auto_deny: false,
         open_question: false,
         live: false,
         resumable: true,
@@ -4793,6 +4978,7 @@ mod tests {
     /// An agent that takes messages while it works, and echoes them like a live session.
     #[derive(Default)]
     struct Asker {
+        replies: Mutex<Vec<(String, RequestResolution)>>,
         sent: Mutex<Vec<String>>,
         refuse: std::sync::atomic::AtomicBool,
         thread: Mutex<Option<(std::sync::Weak<Thread>, u64)>>,
@@ -4825,8 +5011,15 @@ mod tests {
         async fn set_option(&self, _: &str, _: &str) -> Result<Vec<ConfigOption>> {
             unreachable!()
         }
-        async fn respond(&self, _: &str, _: RequestResolution) -> Result<()> {
-            panic!("the agent does not wait for these answers")
+        async fn respond(&self, id: &str, resolution: RequestResolution) -> Result<()> {
+            if self.refuse.load(Ordering::Relaxed) {
+                return Err(internal("refused"));
+            }
+            self.replies
+                .lock()
+                .unwrap()
+                .push((id.to_owned(), resolution));
+            Ok(())
         }
         async fn detach(&self) {}
         fn wire_log(&self) -> Arc<lunee_agent_api::WireLog> {
@@ -4972,6 +5165,7 @@ mod tests {
                         detail: None,
                         body: RequestBody::Questions { questions },
                         blocking: false,
+                        can_auto_deny: false,
                         expires_at: None,
                         resolution: None,
                     }),
@@ -4979,6 +5173,116 @@ mod tests {
             );
         }
         (root, core, thread, session)
+    }
+
+    fn set_auto_deny(core: &Core, thread: &Arc<Thread>, enabled: bool) {
+        let id = thread.summary().id;
+        core.home
+            .change_state(|s| s.threads.entry(id).or_default().auto_deny = enabled)
+            .unwrap();
+        assert_eq!(thread.overlay_changed().auto_deny, enabled);
+    }
+
+    fn tool_request(thread: &Arc<Thread>, id: &str, native: Option<i64>) {
+        thread.handle(
+            0,
+            SessionEvent::Item(ItemDraft {
+                id: id.into(),
+                ts: None,
+                turn_id: Some("t1".into()),
+                kind: ItemKind::Request(InteractionRequest {
+                    request_id: id.into(),
+                    call_id: None,
+                    title: "Run tool?".into(),
+                    detail: None,
+                    body: RequestBody::Permission { options: vec![] },
+                    blocking: true,
+                    can_auto_deny: native.is_none(),
+                    expires_at: native,
+                    resolution: None,
+                }),
+            }),
+        );
+    }
+
+    fn deadline(thread: &Thread, id: &str) -> Option<i64> {
+        let state = thread.state.lock().unwrap();
+        let ItemKind::Request(request) = &state.items[state.by_id[id]].kind else {
+            unreachable!()
+        };
+        request.expires_at
+    }
+
+    async fn elapse(seconds: u64) {
+        tokio::time::advance(Duration::from_secs(seconds)).await;
+        tokio::task::yield_now().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn auto_deny_is_opt_in_and_never_affects_questions_or_native_timers() {
+        let (_root, core, thread, session) = asking(&["q"]);
+        tool_request(&thread, "r", None);
+        tool_request(&thread, "native", Some(42));
+        assert!(reply(&thread, "r", RequestResolution::TimedOut)
+            .await
+            .is_err());
+        assert_eq!(deadline(&thread, "r"), None);
+        elapse(130).await;
+        set_auto_deny(&core, &thread, true);
+        assert!(deadline(&thread, "r").is_some());
+        assert_eq!(deadline(&thread, "q"), None);
+        elapse(119).await;
+        set_auto_deny(&core, &thread, false);
+        assert_eq!(deadline(&thread, "r"), None);
+        assert_eq!(deadline(&thread, "native"), Some(42));
+        set_auto_deny(&core, &thread, true);
+        elapse(119).await;
+        assert!(session.replies.lock().unwrap().is_empty());
+        elapse(1).await;
+        assert_eq!(deadline(&thread, "r"), None);
+        assert_eq!(resolution(&thread, "r"), Some(RequestResolution::TimedOut));
+        assert_eq!(resolution(&thread, "q"), None);
+        assert_eq!(resolution(&thread, "native"), None);
+        assert_eq!(
+            session.replies.lock().unwrap().as_slice(),
+            &[("r".into(), RequestResolution::TimedOut)]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn manual_reply_cancels_only_its_timer_and_reused_ids_get_two_minutes() {
+        let (_root, core, thread, session) = asking(&[]);
+        set_auto_deny(&core, &thread, true);
+        tool_request(&thread, "a", None);
+        tool_request(&thread, "b", None);
+        elapse(60).await;
+        reply(&thread, "a", RequestResolution::Cancelled)
+            .await
+            .unwrap();
+        tool_request(&thread, "a", None);
+        elapse(60).await;
+        assert_eq!(resolution(&thread, "b"), Some(RequestResolution::TimedOut));
+        assert_eq!(resolution(&thread, "a"), None);
+        assert_eq!(status(&thread), ThreadStatus::AwaitingInput);
+        elapse(60).await;
+        assert_eq!(resolution(&thread, "a"), Some(RequestResolution::TimedOut));
+        assert_eq!(status(&thread), ThreadStatus::Running);
+        assert_eq!(session.replies.lock().unwrap().len(), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn failed_auto_deny_leaves_manual_approval_available() {
+        let (_root, core, thread, session) = asking(&[]);
+        set_auto_deny(&core, &thread, true);
+        session.refuse.store(true, Ordering::Relaxed);
+        tool_request(&thread, "r", None);
+        elapse(120).await;
+        assert_eq!(deadline(&thread, "r"), None);
+        assert_eq!(resolution(&thread, "r"), None);
+        session.refuse.store(false, Ordering::Relaxed);
+        reply(&thread, "r", RequestResolution::Cancelled)
+            .await
+            .unwrap();
     }
 
     fn answered(answers: &[(&str, &str)]) -> RequestResolution {
@@ -5323,7 +5627,7 @@ mod tests {
             .collect()
     }
 
-    fn confirm(thread: &Thread, generation: u64, turn: &str, stop_reason: StopReason) {
+    fn confirm(thread: &Arc<Thread>, generation: u64, turn: &str, stop_reason: StopReason) {
         let end = ItemDraft::turn_end(turn, stop_reason, None, None, None);
         let end_item_id = end.id.clone();
         thread.handle(generation, SessionEvent::Item(end));

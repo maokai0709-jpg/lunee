@@ -34,7 +34,7 @@ import { DeleteThreadDialog } from "../DeleteThreadDialog";
 import { RightDrawer } from "../RightDrawer";
 import { MobileSidebarButton } from "../Shell";
 import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
-import { ThreadConnectionMenuItem, ThreadCopyMarkdownMenuItem, ThreadDeleteMenuItem, ThreadResumeMenuItem, ThreadUnreadMenuItem, toggleThreadArchive } from "../ThreadMenuActions";
+import { ThreadAutoDenyMenuItem, ThreadConnectionMenuItem, ThreadCopyMarkdownMenuItem, ThreadDeleteMenuItem, ThreadResumeMenuItem, ThreadUnreadMenuItem, toggleThreadArchive } from "../ThreadMenuActions";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, Tip } from "../ui/overlay";
 import { Badge, Spinner } from "../ui/primitives";
@@ -53,7 +53,7 @@ let expandChildrenOnLoad = new URLSearchParams(location.search).get("expand") ==
 
 const MAX_AUTO_RETRIES = 2;
 
-export function ThreadView({ threadId }: { threadId: string }) {
+export function ThreadView({ threadId, embedded = false }: { threadId: string; embedded?: boolean }) {
   const t = useT();
   const thread = useStore((s) => s.open[threadId]);
   const summary = useStore((s) => s.threads[threadId] ?? s.open[threadId]?.summary);
@@ -124,7 +124,7 @@ export function ThreadView({ threadId }: { threadId: string }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {summary ? <ThreadHeader thread={thread} threadId={threadId} /> : <BareHeader loading={!failure} />}
+        {embedded ? null : summary ? <ThreadHeader thread={thread} threadId={threadId} /> : <BareHeader loading={!failure} />}
         {failure && !thread ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 px-(--workspace-gutter) text-center text-sm text-muted-foreground">
             {needsAuth(failure) && agent ? (
@@ -163,8 +163,8 @@ export function ThreadView({ threadId }: { threadId: string }) {
           </div>
         ) : (
           <>
-            <Timeline threadId={threadId} dockRequests isPrimary />
-            <div className="shrink-0 px-(--workspace-gutter) pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-14">
+            <Timeline threadId={threadId} dockRequests isPrimary={!embedded} />
+            <div className={cn("shrink-0 pb-[calc(0.75rem+env(safe-area-inset-bottom))]", embedded ? "px-2.5" : "px-(--workspace-gutter) sm:px-14")}>
               {thread ? (
                 <>
                   <DockedRequests thread={thread} />
@@ -175,7 +175,7 @@ export function ThreadView({ threadId }: { threadId: string }) {
           </>
         )}
       </div>
-      <RightDrawer threadId={threadId} />
+      {embedded ? null : <RightDrawer threadId={threadId} />}
     </div>
   );
 }
@@ -466,6 +466,7 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
                 {t("open.copyPath")}
               </MenuItem>
             ) : null}
+            <ThreadAutoDenyMenuItem thread={summary} />
             <ThreadConnectionMenuItem thread={summary} />
             <ThreadDeleteMenuItem thread={summary} onDelete={() => setDeleting(true)} />
             {cwd || source ? (

@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 import { RpcFailure } from "~/api/protocol";
+import type { Item } from "~/api/types";
 
 const request = vi.fn();
 const api = { request };
@@ -27,7 +28,7 @@ vi.hoisted(() => {
 });
 
 const { actions, useStore } = await import("~/state/store");
-const { ChangesPanel } = await import("./ChangesPanel");
+const { ChangesPanel, turnsWithEdits } = await import("./ChangesPanel");
 
 const panel = () => {
   // A static render reads the store's initial state.
@@ -62,4 +63,50 @@ it("keeps the last known changes beside the error until a read succeeds", async 
   await actions.refreshGitStatus("/repo");
   expect(panel()).toContain("Working tree is clean.");
   expect(panel()).not.toContain("Could not read Git status");
+});
+
+
+it("groups edited files under the user turn that caused them", () => {
+  const item = (value: Record<string, unknown>) => ({ id: "", ordinal: 0, ts: null, turnId: null, ...value }) as Item;
+  const items: Item[] = [
+    item({ id: "u1", ordinal: 1, turnId: "turn-1", type: "user_message", content: [{ type: "text", text: "fix the alpha parser" }] }),
+    item({
+      id: "c1",
+      ordinal: 2,
+      turnId: "turn-1",
+      type: "tool_call",
+      callId: "call-1",
+      kind: "edit",
+      name: "Edit",
+      title: "Edit src/a.ts",
+      status: "completed",
+      input: null,
+      output: null,
+      content: [{ type: "diff", path: "src/a.ts", oldText: "a", newText: "b", unified: null }],
+      locations: [],
+      childThreadIds: [],
+    }),
+    item({ id: "u2", ordinal: 3, turnId: "turn-2", type: "user_message", content: [{ type: "text", text: "now touch beta" }] }),
+    item({
+      id: "c2",
+      ordinal: 4,
+      turnId: "turn-2",
+      type: "tool_call",
+      callId: "call-2",
+      kind: "edit",
+      name: "Edit",
+      title: "Edit src/beta.ts",
+      status: "completed",
+      input: null,
+      output: null,
+      content: [{ type: "diff", path: "src/beta.ts", oldText: "a", newText: "b", unified: null }],
+      locations: [],
+      childThreadIds: [],
+    }),
+  ];
+  const turns = turnsWithEdits(items);
+  expect(turns.map((turn) => [turn.label, turn.files.map((file) => file.path)])).toEqual([
+    ["now touch beta", ["src/beta.ts"]],
+    ["fix the alpha parser", ["src/a.ts"]],
+  ]);
 });

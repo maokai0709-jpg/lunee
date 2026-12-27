@@ -153,6 +153,12 @@ fn main() {
             )
             .await
             .unwrap();
+            tokio::time::timeout(
+                Duration::from_secs(60),
+                exercise_recovery(&fake_bin, marker_port),
+            )
+            .await
+            .unwrap();
             #[cfg(feature = "claude")]
             tokio::time::timeout(Duration::from_secs(30), claude::exercise())
                 .await
@@ -220,6 +226,12 @@ async fn browser_fixture(path: &Path, cwd: &Path) {
         .unwrap();
 }
 
+fn fixture_file(name: &str) -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var_os("USERPROFILE").unwrap())
+        .join(".lunee")
+        .join(name)
+}
+
 fn fake_tailscale(port: &str) {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let args: Vec<_> = args.iter().map(String::as_str).collect();
@@ -227,7 +239,7 @@ fn fake_tailscale(port: &str) {
     match args.as_slice() {
         ["status", "--json"] => println!(
             "{}",
-            json!({"BackendState": "Running", "Self": {"DNSName": "lunee.example.test."}, "CurrentTailnet": {"MagicDNSEnabled": true}, "CertDomains": ["lunee.example.test"]})
+            json!({"BackendState": fs::read_to_string(fixture_file("tailscale-state")).unwrap_or_else(|_| "Running".into()), "Self": {"DNSName": "lunee.example.test."}, "CurrentTailnet": {"MagicDNSEnabled": true}, "CertDomains": ["lunee.example.test"]})
         ),
         ["serve", "status", "--json"] => {
             let existing = json!({"TCP":{"443":{"HTTPS":true}}});
@@ -246,8 +258,7 @@ fn fake_tailscale(port: &str) {
             }
         }
         ["serve", "--https=8443", target] => {
-            let stop = std::path::PathBuf::from(std::env::var_os("USERPROFILE").unwrap())
-                .join(".lunee/stop-serve-fixture");
+            let stop = fixture_file("stop-serve-fixture");
             let signal = std::net::TcpListener::bind(marker).unwrap();
             for mut connection in signal.incoming().flatten() {
                 if fs::remove_file(&stop).is_ok() {
@@ -256,6 +267,7 @@ fn fake_tailscale(port: &str) {
                 connection.write_all(target.as_bytes()).unwrap();
             }
         }
+        ["debug", "watch-ipn"] => std::thread::sleep(Duration::from_secs(60)),
         _ => panic!("Unexpected fake Tailscale invocation: {args:?}"),
     }
 }
@@ -829,9 +841,10 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
     .await
     .expect("desktop receives remote status after the Serve process exits");
     assert!(disabled["tailscale"]["serveUrl"].is_null());
+    assert_eq!(disabled["restoring"], true);
     assert_eq!(disabled["devices"][0]["id"], replacement_id);
     assert_eq!(socket_error(addr, REMOTE_ORIGIN).await, 403);
-    let restarted = first.call("remote.set", settings.clone()).await;
+    let restarted = remote_when(&mut second, |status| status["enabled"] == true).await;
     assert!(restarted["pairingExpiresAt"].is_null());
     assert_eq!(
         http(
@@ -2305,6 +2318,144 @@ async fn exercise_lan(addr: SocketAddr, desktop: &mut Client, home: &Path, marke
     desktop
         .call("remote.revokeDevice", json!({"deviceId": id}))
         .await;
+}
+
+/// The first published remote status that matches.
+async fn remote_when(client: &mut Client, matches: impl Fn(&Value) -> bool) -> Value {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let event = client.recv().await;
+            if event["event"] == "remote.updated" && matches(&event["data"]["status"]) {
+                return event["data"]["status"].clone();
+            }
+        }
+    })
+    .await
+    .expect("remote access did not reach the expected state")
+}
+
+/// Remote access comes back by itself whenever it is wanted: after a launch that beats Tailscale,
+/// and after the Serve process ends. Stopping it, or not asking for it at launch, wins.
+async fn exercise_recovery(fake_bin: &Path, marker_port: u16) {
+    struct Running {
+        client: Client,
+        stop: oneshot::Sender<()>,
+        serving: tokio::task::JoinHandle<std::io::Result<()>>,
+    }
+    async fn launch(fake_bin: &Path) -> Running {
+        let core = Core::new(reopen_home().await, Registry::new([]).unwrap());
+        let token = core.home.local_token();
+        let paths = std::env::var_os("PATH").unwrap_or_default();
+        std::env::set_var(
+            "PATH",
+            std::env::join_paths(
+                std::iter::once(fake_bin.to_owned()).chain(std::env::split_paths(&paths)),
+            )
+            .unwrap(),
+        );
+        let server = Server::bind(core, Some(0)).await.unwrap();
+        std::env::set_var("PATH", paths);
+        let addr = server.address();
+        let (stop, shutdown) = oneshot::channel();
+        let serving = tokio::spawn(server.serve(async {
+            let _ = shutdown.await;
+        }));
+        let origin = format!("http://{addr}");
+        let local = http(
+            addr,
+            "POST",
+            "/api/auth/local",
+            &[("Origin", &origin)],
+            Some(json!({"token": token})),
+        )
+        .await;
+        let session = local.body["session"].as_str().unwrap();
+        let mut client = Client::connect(addr, session, &origin).await;
+        client.call("app.hello", hello()).await;
+        Running {
+            client,
+            stop,
+            serving,
+        }
+    }
+    async fn quit(running: Running) {
+        drop(running.client);
+        running.stop.send(()).unwrap();
+        running.serving.await.unwrap().unwrap();
+    }
+    let state = fixture_file("tailscale-state");
+    let serve = json!({"enabled": true, "tailscaleServe": true});
+
+    let mut lunee = launch(fake_bin).await;
+    let resume = |on: bool| json!({"patch": {"remoteResume": on}});
+    lunee.client.call("settings.update", resume(true)).await;
+    fs::write(&state, "Stopped").unwrap();
+    let refused = lunee.client.request("remote.set", serve.clone()).await;
+    assert!(refused["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("Tailscale is disconnected"));
+    let status = lunee.client.call("remote.status", json!({})).await;
+    assert_eq!(status["restoring"], false, "a refused start is not retried");
+    fs::remove_file(&state).unwrap();
+    lunee.client.call("remote.set", serve.clone()).await;
+    quit(lunee).await;
+
+    fs::write(&state, "NoState").unwrap();
+    let mut lunee = launch(fake_bin).await;
+    let waiting = loop {
+        let status = lunee.client.call("remote.status", json!({})).await;
+        if !status["resumeError"].is_null() {
+            break status;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!(waiting["enabled"], false);
+    assert_eq!(waiting["restoring"], true);
+    assert_eq!(waiting["resumeError"], "Tailscale is still starting");
+    fs::remove_file(&state).unwrap();
+    let up = remote_when(&mut lunee.client, |status| status["enabled"] == true).await;
+    assert_eq!(up["restoring"], false);
+    assert!(up["resumeError"].is_null());
+
+    lunee.client.call("settings.update", resume(false)).await;
+    fs::write(&state, "Starting").unwrap();
+    fs::write(fixture_file("stop-serve-fixture"), []).unwrap();
+    drop(
+        TcpStream::connect(("127.0.0.1", marker_port))
+            .await
+            .unwrap(),
+    );
+    remote_when(&mut lunee.client, |status| status["restoring"] == true).await;
+    remote_when(&mut lunee.client, |status| !status["resumeError"].is_null()).await;
+    fs::remove_file(&state).unwrap();
+    remote_when(&mut lunee.client, |status| status["enabled"] == true).await;
+    quit(lunee).await;
+
+    let mut lunee = launch(fake_bin).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let status = lunee.client.call("remote.status", json!({})).await;
+    assert_eq!(status["enabled"], false, "not asked for at launch");
+    assert_eq!(status["restoring"], false);
+    lunee.client.call("settings.update", resume(true)).await;
+    quit(lunee).await;
+
+    fs::write(&state, "NeedsLogin").unwrap();
+    let mut lunee = launch(fake_bin).await;
+    assert_eq!(
+        lunee.client.call("remote.status", json!({})).await["restoring"],
+        true
+    );
+    let stopped = lunee
+        .client
+        .call("remote.set", json!({"enabled": false}))
+        .await;
+    assert_eq!(stopped["restoring"], false);
+    fs::remove_file(&state).unwrap();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let status = lunee.client.call("remote.status", json!({})).await;
+    assert_eq!(status["enabled"], false, "a stop while waiting is final");
+    quit(lunee).await;
 }
 
 async fn socket_error(addr: SocketAddr, origin: &str) -> u16 {

@@ -96,9 +96,16 @@ pub async fn desktop_recovery(
 }
 
 #[tauri::command]
-pub async fn open_host(window: WebviewWindow, address: String) -> Result<(), String> {
+pub async fn open_host(
+    window: WebviewWindow,
+    address: String,
+    session: Option<String>,
+) -> Result<(), String> {
     require_local_window(&window)?;
-    let (url, origin) = validate_remote_origin(&address)?;
+    let (mut url, origin) = validate_remote_origin(&address)?;
+    if let Some(session) = session.filter(|value| !value.is_empty()) {
+        url.set_fragment(Some(&format!("session={session}")));
+    }
     if let Some(allowed) = window.try_state::<AllowedHosts>() {
         let mut list = allowed.0.lock().unwrap();
         list.retain(|item| item != &origin);

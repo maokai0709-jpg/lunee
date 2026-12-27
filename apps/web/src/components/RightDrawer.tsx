@@ -2,10 +2,13 @@ import {
   ArrowLeftIcon,
   CornerDownRightIcon,
   ExternalLinkIcon,
+  FileCode2Icon,
   FolderTreeIcon,
   GitBranchIcon,
   Maximize2Icon,
   Minimize2Icon,
+  PlusIcon,
+  SquarePenIcon,
   TerminalSquareIcon,
   XIcon,
 } from "lucide-react";
@@ -20,14 +23,14 @@ import { ChildOutcome, callOfChild } from "./chat/ChildOutcome";
 import { Timeline } from "./chat/Timeline";
 import { ChangesPanel } from "./drawer/ChangesPanel";
 import { DrawerHeader } from "./drawer/DrawerHeader";
+import { EmbeddedAgentPanel } from "./drawer/EmbeddedAgentPanel";
 import { FilesPanel } from "./drawer/FilesPanel";
 import { PreviewPanel } from "./drawer/PreviewPanel";
-import { SidePanel } from "./drawer/SidePanel";
 import { TerminalPanel } from "./drawer/TerminalPanel";
 import { useMediaQuery, useNow } from "./hooks";
 import { RawLogPanel } from "./RawLogPanel";
 import { Button } from "./ui/button";
-import { Tip } from "./ui/overlay";
+import { Menu, MenuItem, MenuPopup, MenuTrigger, Tip } from "./ui/overlay";
 import { Spinner } from "./ui/primitives";
 
 const MAX_VIEWPORT_SHARE = 0.72;
@@ -36,13 +39,26 @@ function maxWidth() {
   return Math.max(DRAWER_MIN, Math.floor(window.innerWidth * MAX_VIEWPORT_SHARE));
 }
 
-type DockTab = "files" | "changes" | "terminal";
+type DockKind = "files" | "changes" | "terminal" | "preview" | "side";
 
-const DOCK_TABS: { id: DockTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: "files", label: "文件", icon: FolderTreeIcon },
-  { id: "changes", label: "Git", icon: GitBranchIcon },
-  { id: "terminal", label: "终端", icon: TerminalSquareIcon },
-];
+interface DockTabItem {
+  key: string;
+  kind: DockKind;
+  label?: string;
+  cwd?: string;
+  path?: string;
+  line?: number;
+}
+
+const DEFAULT_DOCK_TABS: DockTabItem[] = [{ key: "files", kind: "files" }];
+
+function dockTabIcon(kind: DockKind) {
+  if (kind === "files") return FolderTreeIcon;
+  if (kind === "changes") return GitBranchIcon;
+  if (kind === "terminal") return TerminalSquareIcon;
+  if (kind === "side") return SquarePenIcon;
+  return FileCode2Icon;
+}
 
 /** The right-side multi-tab workspace dock. */
 export function RightDrawer({ threadId }: { threadId: string }) {
@@ -53,15 +69,90 @@ export function RightDrawer({ threadId }: { threadId: string }) {
   const desktop = useMediaQuery("(min-width: 48rem)");
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const [maximized, setMaximized] = useState(false);
+  const [dockTabs, setDockTabs] = useState<DockTabItem[]>(DEFAULT_DOCK_TABS);
+  const [activeKey, setActiveKey] = useState<string>("files");
+  const [visitedTerminals, setVisitedTerminals] = useState<Record<string, boolean>>({});
+  const dockTabsRef = useRef(dockTabs);
+  dockTabsRef.current = dockTabs;
+  const activeKeyRef = useRef(activeKey);
+  activeKeyRef.current = activeKey;
+  const nextTermNum = useRef(1);
   const drag = useRef<{ x: number; width: number } | null>(null);
   const t = useT();
+
+  useEffect(() => {
+    if (!drawer) return;
+    if (drawer.kind === "preview") {
+      const key = `preview:${drawer.cwd}\n${drawer.path}`;
+      const prev = dockTabsRef.current;
+      const exists = prev.find((tab) => tab.key === key);
+      if (!exists) {
+        const next: DockTabItem[] = [
+          ...prev,
+          {
+            key,
+            kind: "preview",
+            label: basename(drawer.path) || drawer.path,
+            cwd: drawer.cwd,
+            path: drawer.path,
+            line: drawer.line,
+          },
+        ];
+        dockTabsRef.current = next;
+        setDockTabs(next);
+      } else if (exists.line !== drawer.line) {
+        const next = prev.map((tab) => (tab.key === key ? { ...tab, line: drawer.line } : tab));
+        dockTabsRef.current = next;
+        setDockTabs(next);
+      }
+      activeKeyRef.current = key;
+      setActiveKey(key);
+      return;
+    }
+    if (drawer.kind === "files" || drawer.kind === "changes" || drawer.kind === "side") {
+      const kind = drawer.kind;
+      const prev = dockTabsRef.current;
+      if (!prev.some((tab) => tab.kind === kind)) {
+        const next: DockTabItem[] = [...prev, { key: kind, kind }];
+        dockTabsRef.current = next;
+        setDockTabs(next);
+      }
+      activeKeyRef.current = kind;
+      setActiveKey(kind);
+      return;
+    }
+    if (drawer.kind === "terminal") {
+      const prev = dockTabsRef.current;
+      const curKey = activeKeyRef.current;
+      let targetKey: string;
+      if (prev.some((tab) => tab.key === curKey && tab.kind === "terminal")) {
+        targetKey = curKey;
+      } else {
+        const existing = [...prev].reverse().find((tab) => tab.kind === "terminal");
+        if (existing) {
+          targetKey = existing.key;
+        } else {
+          const n = nextTermNum.current++;
+          targetKey = `terminal:${n}`;
+          const next: DockTabItem[] = [...prev, { key: targetKey, kind: "terminal", label: `${t("drawer.tab.terminal")} ${n}` }];
+          dockTabsRef.current = next;
+          setDockTabs(next);
+        }
+      }
+      activeKeyRef.current = targetKey;
+      setActiveKey(targetKey);
+      setVisitedTerminals((seen) => (seen[targetKey] ? seen : { ...seen, [targetKey]: true }));
+    }
+  }, [drawer, t]);
+
   if (!drawer) return null;
 
   const isDockKind =
     drawer.kind === "changes" ||
     drawer.kind === "files" ||
     drawer.kind === "terminal" ||
-    drawer.kind === "preview";
+    drawer.kind === "preview" ||
+    drawer.kind === "side";
 
   const width = maximized ? Math.floor(window.innerWidth * 0.85) : Math.min(dragWidth ?? saved, maxWidth());
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -84,11 +175,84 @@ export function RightDrawer({ threadId }: { threadId: string }) {
     setDragWidth(null);
   };
 
-  const openDockTab = (id: DockTab) => {
-    if (id === "changes") actions.openChangesDrawer();
-    else if (id === "files") actions.openFilesDrawer();
-    else actions.openTerminalDrawer();
+  const tabLabel = (tab: DockTabItem) => {
+    if (tab.label) return tab.label;
+    if (tab.kind === "files") return t("drawer.tab.files");
+    if (tab.kind === "changes") return t("drawer.tab.changes");
+    if (tab.kind === "side") return t("drawer.tab.agent");
+    return t("drawer.tab.terminal");
   };
+
+  const activateTab = (tab: DockTabItem) => {
+    activeKeyRef.current = tab.key;
+    setActiveKey(tab.key);
+    if (tab.kind === "terminal") {
+      setVisitedTerminals((seen) => (seen[tab.key] ? seen : { ...seen, [tab.key]: true }));
+    }
+    if (tab.kind === "changes") actions.openChangesDrawer();
+    else if (tab.kind === "files") actions.openFilesDrawer();
+    else if (tab.kind === "side") actions.openSideDrawer();
+    else if (tab.kind === "terminal") actions.openTerminalDrawer();
+    else if (tab.cwd && tab.path) actions.openPreviewDrawer(tab.cwd, tab.path, tab.line);
+  };
+
+  const addDockTab = (kind: "side" | "changes" | "terminal") => {
+    const cur = dockTabsRef.current;
+    if (kind === "terminal") {
+      const n = nextTermNum.current++;
+      const hasTerm = cur.some((tab) => tab.kind === "terminal");
+      const key = `terminal:${n}`;
+      const label = hasTerm ? `${t("drawer.tab.terminal")} ${n}` : t("drawer.tab.terminal");
+      const next: DockTabItem[] = [...cur, { key, kind: "terminal", label }];
+      dockTabsRef.current = next;
+      activeKeyRef.current = key;
+      setDockTabs(next);
+      setActiveKey(key);
+      setVisitedTerminals((seen) => ({ ...seen, [key]: true }));
+      actions.openTerminalDrawer();
+      return;
+    }
+    const existing = cur.find((tab) => tab.kind === kind);
+    if (existing) {
+      activateTab(existing);
+      return;
+    }
+    const created: DockTabItem = { key: kind, kind };
+    const next: DockTabItem[] = [...cur, created];
+    dockTabsRef.current = next;
+    activeKeyRef.current = kind;
+    setDockTabs(next);
+    setActiveKey(kind);
+    if (kind === "changes") actions.openChangesDrawer();
+    else actions.openSideDrawer();
+  };
+
+  const closeDockTab = (tabKey: string) => {
+    const cur = dockTabsRef.current;
+    const idx = cur.findIndex((tab) => tab.key === tabKey);
+    if (idx === -1) return;
+    if (cur[idx]?.kind === "files") return;
+    const nextTabs = cur.filter((tab) => tab.key !== tabKey);
+    setVisitedTerminals((seen) => {
+      if (!seen[tabKey]) return seen;
+      const copy = { ...seen };
+      delete copy[tabKey];
+      return copy;
+    });
+    if (nextTabs.length === 0) {
+      actions.closeDrawer();
+      return;
+    }
+    dockTabsRef.current = nextTabs;
+    setDockTabs(nextTabs);
+    if (activeKeyRef.current === tabKey) {
+      const fallback = nextTabs[Math.min(idx, nextTabs.length - 1)]!;
+      activateTab(fallback);
+    }
+  };
+
+  const terminalTabs = dockTabs.filter((tab) => tab.kind === "terminal");
+  const currentTab = dockTabs.find((tab) => tab.key === activeKey) ?? dockTabs[0];
 
   return (
     <>
@@ -105,29 +269,80 @@ export function RightDrawer({ threadId }: { threadId: string }) {
         {isDockKind ? (
           <>
             <DrawerHeader className="gap-1 px-2">
-              <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto no-scrollbar">
-                {DOCK_TABS.map(({ id, label, icon: Icon }) => {
-                  const active = drawer.kind === id;
+              <div role="tablist" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto no-scrollbar">
+                {dockTabs.map((tab) => {
+                  const Icon = dockTabIcon(tab.kind);
+                  const active = currentTab?.key === tab.key;
+                  const label = tabLabel(tab);
+                  const closable = tab.kind !== "files";
                   return (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => openDockTab(id)}
+                    <div
+                      key={tab.key}
+                      role="tab"
+                      aria-selected={active}
                       className={cn(
-                        "inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors",
+                        "group/tab relative flex h-7 max-w-36 shrink-0 items-center overflow-hidden rounded-md transition-colors",
                         active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
                       )}
                     >
-                      <Icon className="size-3.5 shrink-0" />
-                      <span className="@max-[22rem]:hidden">{label}</span>
-                    </button>
+                      <button
+                        type="button"
+                        title={tab.path ?? label}
+                        onClick={() => activateTab(tab)}
+                        className={cn(
+                          "inline-flex h-full min-w-0 cursor-pointer items-center gap-1 px-2 text-xs font-medium outline-none",
+                          closable && "group-hover/tab:pe-6 group-focus-within/tab:pe-6 pointer-coarse:pe-6",
+                        )}
+                      >
+                        <Icon className="size-3.5 shrink-0" />
+                        <span className="min-w-0 truncate">{label}</span>
+                      </button>
+                      {closable ? (
+                        <button
+                          type="button"
+                          aria-label={t("tabs.close")}
+                          title={t("tabs.close")}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            closeDockTab(tab.key);
+                          }}
+                          className="pointer-events-none absolute inset-y-0 end-0.5 my-auto inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity group-hover/tab:pointer-events-auto group-hover/tab:opacity-100 group-focus-within/tab:pointer-events-auto group-focus-within/tab:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-70 hover:bg-foreground/10 hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100"
+                        >
+                          <XIcon className="size-3" />
+                        </button>
+                      ) : null}
+                    </div>
                   );
                 })}
-                {drawer.kind === "preview" ? (
-                  <span className="inline-flex h-7 max-w-36 shrink-0 items-center gap-1 rounded-md bg-accent px-2 text-xs font-medium text-foreground">
-                    <span className="truncate">{basename(drawer.path) || drawer.path}</span>
-                  </span>
-                ) : null}
+                <Menu>
+                  <Tip label={t("drawer.tab.new")}>
+                    <MenuTrigger
+                      render={
+                        <button
+                          type="button"
+                          aria-label={t("drawer.tab.new")}
+                          className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+                        />
+                      }
+                    >
+                      <PlusIcon className="size-3.5" />
+                    </MenuTrigger>
+                  </Tip>
+                  <MenuPopup align="start" side="bottom" className="w-36">
+                    <MenuItem onClick={() => addDockTab("side")}>
+                      <SquarePenIcon className="size-3.5" />
+                      {t("drawer.tab.agent")}
+                    </MenuItem>
+                    <MenuItem onClick={() => addDockTab("changes")}>
+                      <GitBranchIcon className="size-3.5" />
+                      {t("drawer.tab.changes")}
+                    </MenuItem>
+                    <MenuItem onClick={() => addDockTab("terminal")}>
+                      <TerminalSquareIcon className="size-3.5" />
+                      {t("drawer.tab.terminal")}
+                    </MenuItem>
+                  </MenuPopup>
+                </Menu>
               </div>
               <div className="flex shrink-0 items-center gap-0.5">
                 <Tip label={maximized ? "还原" : "最大化"}>
@@ -152,18 +367,25 @@ export function RightDrawer({ threadId }: { threadId: string }) {
               <ChangesPanel threadId={threadId} embedded />
             ) : drawer.kind === "files" ? (
               <FilesPanel threadId={threadId} cwd={cwd} />
-            ) : drawer.kind === "terminal" ? (
-              <TerminalPanel cwd={cwd} />
-            ) : (
+            ) : drawer.kind === "side" ? (
+              <EmbeddedAgentPanel key={threadId} cwd={cwd} tabRoot={threadId} />
+            ) : drawer.kind === "preview" ? (
               <PreviewPanel key={`${drawer.cwd}\n${drawer.path}`} cwd={drawer.cwd} path={drawer.path} line={drawer.line} embedded />
-            )}
+            ) : null}
+            {terminalTabs.map((tab) => {
+              const visible = drawer.kind === "terminal" && currentTab?.key === tab.key;
+              if (!visible && !visitedTerminals[tab.key]) return null;
+              return (
+                <div key={tab.key} className={visible ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+                  <TerminalPanel cwd={cwd} />
+                </div>
+              );
+            })}
           </>
         ) : drawer.kind === "raw" ? (
           <RawLogPanel threadId={threadId} />
         ) : drawer.kind === "children" ? (
           <ChildSessionsList key={drawer.parentId} parentId={drawer.parentId} />
-        ) : drawer.kind === "side" ? (
-          <SidePanel key={threadId} threadId={threadId} />
         ) : (
           <ChildSessionPeek key={drawer.threadId} threadId={drawer.threadId} fromParentId={drawer.fromParentId} />
         )}

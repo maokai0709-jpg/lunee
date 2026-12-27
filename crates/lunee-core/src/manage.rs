@@ -154,6 +154,7 @@ impl Core {
             && params.title.is_none()
             && params.archived.is_none()
             && params.pinned.is_none()
+            && params.auto_deny.is_none()
         {
             let id = native_id_changed.as_deref().unwrap_or(&params.thread_id);
             let updated = self.overlay(self.known_summary(id)?);
@@ -195,6 +196,7 @@ impl Core {
                     return Err(crate::bad_request("Conversation changed during archive"));
                 }
                 self.apply_thread_update(ThreadUpdateParams {
+                    auto_deny: None,
                     thread_id: id.clone(),
                     archived: Some(true),
                     title: None,
@@ -270,6 +272,11 @@ impl Core {
             .await?;
             self.sessions.remove(id);
             let changes = self.store.remove(vec![id.to_owned()])?;
+            self.home.change_state(|state| {
+                state.issues.remove(id);
+                state.usage.remove(id);
+                state.queues.remove(id);
+            })?;
             self.session_change_gen.fetch_add(1, Ordering::AcqRel);
             self.publish_history(changes);
         }
@@ -602,6 +609,7 @@ mod tests {
 
     fn rename(title: &str) -> ThreadUpdateParams {
         ThreadUpdateParams {
+            auto_deny: None,
             thread_id: "codex:native".into(),
             title: Some(title.into()),
             archived: None,

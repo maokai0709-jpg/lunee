@@ -4,6 +4,7 @@ use clap::{Parser, Subcommand};
 use lunee_core::{home::Home, registry::Registry, server::Server, Core};
 use lunee_proto::rpc::{AuthenticateParams, SearchParams, ThreadsListParams};
 
+mod doctor;
 mod probe;
 
 #[derive(Parser)]
@@ -25,6 +26,7 @@ enum Command {
         remote_url: Option<String>,
     },
     Agents,
+    Doctor(doctor::Args),
     Probe(probe::Args),
     Threads {
         #[arg(long)]
@@ -61,10 +63,18 @@ async fn main() -> ExitCode {
 }
 
 async fn run(cli: Cli) -> Result<()> {
+    if let Command::Doctor(args) = cli.command {
+        let has_errors = doctor::run(args).await?;
+        if has_errors {
+            return Err("doctor found errors".into());
+        }
+        return Ok(());
+    }
     let home = Home::discover()?;
     let registry = Registry::from_settings(&home.settings())?;
     let core = Core::new(home, registry);
     let result = match cli.command {
+        Command::Doctor(_) => unreachable!(),
         Command::Serve {
             port,
             open,

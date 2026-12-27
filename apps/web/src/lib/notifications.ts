@@ -11,6 +11,7 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   badgeEnabled: true,
   badgeScope: "attention",
   badgeClear: "on_thread_open",
+  hidePreview: false,
 };
 
 export function resolvedNotificationSettings(settings: Settings | null | undefined): NotificationSettings {

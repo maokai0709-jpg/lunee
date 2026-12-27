@@ -1213,6 +1213,14 @@ try {
     await textOnScreen("Browser regression prompt");
     await sendPrompt("Request approval before stop");
     await textOnScreen("Confirm?");
+    const toggleTimeout = async (checked) => {
+      await click('main header button[aria-label="More actions"]');
+      const option = '[role="menuitemcheckbox"][aria-checked="' + checked + '"]';
+      await click(option, "Auto-deny tool requests after 2 min");
+      await waitFor(() => evaluate(`!document.querySelector('[role="menu"]')`), "closed approval menu");
+    };
+    await toggleTimeout(false);
+    await textOnScreen("Auto-denies in");
     const beforeDisconnect = remoteHandshakes;
     remoteProxy.disconnect();
     await waitFor(() => remoteHandshakes > beforeDisconnect, "new WebSocket after transport loss");
@@ -1231,6 +1239,9 @@ try {
     await evaluate(`window.dispatchEvent(new Event("online"))`);
     await waitFor(() => remoteHandshakes > beforeStall, "new WebSocket after a silent transport stall");
     assert.equal(await lostToastCount(), 1, "one disconnect reports a batch of failed requests once");
+    await textOnScreen("Auto-denies in");
+    await toggleTimeout(true);
+    await waitFor(() => evaluate(`!document.body.innerText.includes("Auto-denies in")`), "cancelled timer");
     await click("button", "Allow once");
     await textOnScreen("Fake stream");
     await waitFor(() => evaluate(`!document.querySelector("[data-docked-request]")`), "approval after reconnect");
@@ -1238,6 +1249,30 @@ try {
 
     await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
     await waitFor(() => evaluate(`matchMedia("(pointer: coarse)").matches`), "touch composer input mode");
+    await evaluate(`(() => {
+      const createSource = AudioContext.prototype.createMediaStreamSource;
+      window.mobileTracks = [];
+      AudioContext.prototype.createMediaStreamSource = function (stream) {
+        const source = createSource.call(this, stream);
+        mobileTracks.push(stream.getAudioTracks()[0]);
+        if (mobileTracks.length === 2) {
+          AudioContext.prototype.createMediaStreamSource = createSource;
+          void this.suspend();
+        }
+        return source;
+      };
+    })()`);
+    for (const count of [1, 2]) {
+      await tap(dictate);
+      await visiblePoint(finish);
+      await delay(800);
+      await tap(finish);
+      await waitFor(() => evaluate(`document.querySelector("textarea")?.value === "Lunee voice input. ".repeat(${count}).trim()`),
+        `remote touch recording ${count} transcribed`);
+      assert(await evaluate(`mobileTracks.length === ${count} && mobileTracks.every(track => track.readyState === "ended")`));
+    }
+    await evaluate(`document.querySelector("textarea").select()`);
+    await press("Backspace", 8);
     await click("textarea");
     await send("Input.insertText", { text: "First mobile draft line" });
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });

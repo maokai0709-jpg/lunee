@@ -10,7 +10,8 @@ Agent sign-in, launch configuration, external apps, voice model setup and managi
 - **Persistent vs. one-tab pairing:** leave **Remember this browser** checked to reconnect from new tabs, or uncheck it on a shared device to keep the session in the current tab only. Give each device its own pairing so you can revoke one without affecting others.
 - **Disconnect resilience:** drafts, file mentions, and pending send receipts stay intact across page reloads; images remain in the current page. If a send cannot be confirmed after a host restart or drop, Lunee avoids duplicate sends and offers **Send anyway**.
 - **Background host:** in the desktop app, under **Settings → General**, enable **Keep running when the window closes** so closing the window keeps the core online for paired devices, and **Start at sign-in** to have Lunee waiting in the tray after the computer starts. Use **Quit** in the tray or menu bar to shut down.
-- **Resume at launch:** remote access starts turned off. Turn on **Resume remote access at launch** under Settings → Remote access to have Lunee restart it the same way when it was on as Lunee last quit. Right after sign-in Lunee retries for about a minute while Tailscale or Wi-Fi comes up; if it still fails, the reason appears under the switch. Stopping remote access yourself means it stays off next time.
+- **Resume at launch:** remote access starts turned off. Turn on **Resume remote access at launch** under Settings → Remote access to have Lunee restart it the same way when it was on as Lunee last quit. Stopping remote access yourself means it stays off next time.
+- **It comes back by itself:** once remote access is on, or due to resume at launch, Lunee keeps trying until it is up, however late Tailscale or Wi-Fi is, and also when Tailscale restarts later. Meanwhile Settings shows **Restoring remote access** with the reason, and a button to stop. Lunee does not connect Tailscale for you after you disconnected it or its sign-in expired. On Windows Tailscale's tray app does not have to be running.
 
 ## Tailscale Serve
 
@@ -31,7 +32,7 @@ For a phone on the same Wi-Fi, Ethernet, or a private overlay VPN such as Tailsc
 - The connection is plain HTTP and **not encrypted by Lunee**: use it only on networks you trust (such as home Wi-Fi or a private encrypted VPN like Tailscale/ZeroTier). The pairing code still keeps other devices from taking control.
 - Phone browsers allow the microphone and Web Push only over HTTPS, so voice input and push notifications are unavailable over plain HTTP.
 - Lunee lists only active private RFC 1918 (`10.x`, `172.16–31.x`, `192.168.x`) and recognized VPN overlay (`100.64.0.0/10` on Tailscale/ZeroTier/WireGuard) IPv4 interfaces and binds only the single chosen address (never `0.0.0.0`, a public IP, or an unrecognized carrier CGNAT address; same port as the desktop app when free). Windows asks about the firewall the first time; allow private networks.
-- If the computer's address changes (another Wi-Fi network, a new DHCP lease), stop and start access again on the new interface, and reopen the new address on the phone. **Resume remote access at launch** brings access back only at the exact address it was turned on at.
+- If the computer's address changes (another Wi-Fi network, a new DHCP lease), stop and start access again on the new interface, and reopen the new address on the phone. Lunee brings access back only at the exact address it was turned on at, so it never appears on a network you did not choose.
 - A phone paired over plain HTTP works only there. To use Tailscale Serve or an HTTPS reverse proxy from it, pair it again over that connection.
 
 ## Your own HTTPS reverse proxy

@@ -1623,6 +1623,7 @@ mod tests {
                 origin: None,
                 status: ThreadStatus::Error,
                 unseen_failure_id: None,
+                auto_deny: false,
                 open_question: false,
                 live: false,
                 resumable: true,

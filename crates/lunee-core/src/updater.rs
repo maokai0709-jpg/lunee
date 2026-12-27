@@ -2,7 +2,17 @@ use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use lunee_agent_api::{AgentError, Result};
 use lunee_proto::rpc::{ErrorCode, ServerEvent, UpdateCheckResult, UpdateInstallResult};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+
+pub(crate) const RESTART_WITHIN_MS: i64 = 10 * 60 * 1000;
+
+/// What an update's restart has to bring back.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Restart {
+    pub at: i64,
+    pub remote: bool,
+}
 
 pub const RELEASES_API_LATEST: &str =
     "https://api.github.com/repos/maokai0709-jpg/lunee/releases/latest";

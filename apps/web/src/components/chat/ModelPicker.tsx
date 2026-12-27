@@ -6,7 +6,7 @@ import { cn } from "~/lib/utils";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/overlay";
 import { composerControlClass } from "./OptionPicker";
 import { groupModels, matchesQuery, type ModelChoice } from "./modelGroups";
-import { extractMultiplier } from "./optionChoices";
+import { extractMultiplier, isLegacyModel } from "./optionChoices";
 
 /**
  * Paseo-style model browser for catalogs that span several providers / routing groups: a search box
@@ -155,6 +155,11 @@ export function ModelPicker({
                     {choice.label}
                     {choice.hint ? <span className="ms-1.5 font-mono text-2xs text-muted-foreground">{choice.hint}</span> : null}
                   </span>
+                  {isLegacyModel(choice.description, choice.label) ? (
+                    <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      {t("modelPicker.legacy")}
+                    </span>
+                  ) : null}
                   {(() => {
                     const multiplier = extractMultiplier(choice.description, choice.label);
                     return multiplier ? (

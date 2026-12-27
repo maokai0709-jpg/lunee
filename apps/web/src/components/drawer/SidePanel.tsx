@@ -12,7 +12,7 @@ import { DrawerHeader } from "./DrawerHeader";
 const NO_QUESTIONS: SideQuestion[] = [];
 const NO_ANSWERS: SideAnswer[] = [];
 
-export function SidePanel({ threadId }: { threadId: string }) {
+export function SidePanel({ threadId, embedded = false }: { threadId: string; embedded?: boolean }) {
   const t = useT();
   const answers = useStore((s) => s.open[threadId]?.sideAnswers ?? NO_ANSWERS);
   const questions = useStore((s) => s.sideQuestions[threadId] ?? NO_QUESTIONS);
@@ -48,21 +48,23 @@ export function SidePanel({ threadId }: { threadId: string }) {
 
   return (
     <>
-      <DrawerHeader>
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">{t("side.title")}</span>
-        {answers.length + questions.length > 0 ? (
-          <Tip label={t("side.clear")}>
-            <Button size="icon-sm" variant="ghost" aria-label={t("side.clear")} disabled={pending} onClick={() => actions.clearSide(threadId)}>
-              <Trash2Icon />
+      {embedded ? null : (
+        <DrawerHeader>
+          <span className="min-w-0 flex-1 truncate text-sm font-medium">{t("side.title")}</span>
+          {answers.length + questions.length > 0 ? (
+            <Tip label={t("side.clear")}>
+              <Button size="icon-sm" variant="ghost" aria-label={t("side.clear")} disabled={pending} onClick={() => actions.clearSide(threadId)}>
+                <Trash2Icon />
+              </Button>
+            </Tip>
+          ) : null}
+          <Tip label={t("common.close")}>
+            <Button size="icon-sm" variant="ghost" aria-label={t("common.close")} onClick={actions.closeDrawer}>
+              <XIcon />
             </Button>
           </Tip>
-        ) : null}
-        <Tip label={t("common.close")}>
-          <Button size="icon-sm" variant="ghost" aria-label={t("common.close")} onClick={actions.closeDrawer}>
-            <XIcon />
-          </Button>
-        </Tip>
-      </DrawerHeader>
+        </DrawerHeader>
+      )}
       <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
         {answers.length + questions.length === 0 ? <p className="m-auto max-w-64 text-center text-sm text-muted-foreground">{t("side.empty")}</p> : null}
         {answers.map((entry) => (

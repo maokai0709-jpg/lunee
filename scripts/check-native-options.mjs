@@ -196,7 +196,6 @@ const CLAUDE_FLAGS = {
 const CLAUDE_MODEL_FIELDS = {
   description: "lunee",
   displayName: "lunee",
-  overflow: "unused: every model is listed",
   resolvedModel: "lunee",
   supportedEffortLevels: "lunee",
   supportsAdaptiveThinking: "unused",
