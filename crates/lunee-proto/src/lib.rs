@@ -115,6 +115,9 @@ pub struct AgentCapabilities {
     // Some tool approvals can be declined without cancelling the turn.
     #[serde(default)]
     pub auto_deny: bool,
+    /// Supports isolated, non-persisted commit message generation from a diff.
+    #[serde(default)]
+    pub commit_message: bool,
 }
 
 /// What the agent's own interface lets Lunee do to a stored session.

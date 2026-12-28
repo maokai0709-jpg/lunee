@@ -1,10 +1,11 @@
-import { GaugeIcon } from "lucide-react";
-import { Fragment } from "react";
+import { GaugeIcon, RefreshCwIcon } from "lucide-react";
+import { Fragment, useState } from "react";
 import type { AgentInfo, RateLimit, ThreadUsage } from "~/api/types";
 import { type Translate, useT } from "~/i18n";
 import { cn } from "~/lib/utils";
 import { type UsageDisplay, usePrefs } from "~/state/prefs";
-import { useStore } from "~/state/store";
+import { actions, useStore } from "~/state/store";
+import { errorMessage, toast } from "~/state/toast";
 import { AgentIcon } from "../AgentIcon";
 import { useNow } from "../hooks";
 import { Popover, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
@@ -148,44 +149,28 @@ export function RateLimitBadge({ source }: { source: RateLimitSource }) {
   const t = useT();
   const display = usePrefs((s) => s.usageDisplay);
   const now = useNow(30_000);
+  const [refreshing, setRefreshing] = useState(false);
   const shown = headline(source.limits);
   const age = snapshotAge(source.updatedAt, now, t);
   const primaryKey = display === "used" ? "usage.used" : "usage.remaining";
   const secondaryKey = display === "used" ? "usage.remaining" : "usage.used";
   const labels = source.limits.map((limit) => limit.label);
   const summary = shown.map((limit) => `${shortLimitLabel(limit.label, labels)} ${t(primaryKey, { n: shownPercent(limit, display) })}`).join(", ");
-  const details = (
-    <div className="flex min-w-0 flex-col gap-1.5 py-0.5">
-      <span className="font-medium text-foreground">{t("usage.limits")}</span>
-      <div className="grid grid-cols-[auto_2.5rem_auto_auto_auto] items-center gap-x-2.5 gap-y-1 tabular-nums">
-        {source.limits.map((limit) => {
-          const tone = limitLevel(limit);
-          const reset = resetLabel(limit, now, t);
-          const other = display === "used" ? remainingPercent(limit) : usedPercent(limit);
-          return (
-            <Fragment key={limit.label}>
-              <span className="max-w-36 truncate text-muted-foreground">{limit.label}</span>
-              <UsageHairline fill={shownPercent(limit, display)} tone={tone} className="w-full" />
-              <span className={usageValueClass(tone)}>{t(primaryKey, { n: shownPercent(limit, display) })}</span>
-              <span className="text-muted-foreground">{t(secondaryKey, { n: other })}</span>
-              <span className="text-muted-foreground">{reset ?? ""}</span>
-              {limit.detail ? <span className="col-span-5 -mt-0.5 text-[11px] text-muted-foreground/80">{limit.detail}</span> : null}
-            </Fragment>
-          );
-        })}
-      </div>
-      {age || source.source || source.provider ? (
-        <div className="flex flex-col gap-0.5 text-muted-foreground">
-          {source.source ? <span>{source.source}</span> : null}
-          {age ? <span>{age}</span> : null}
-          {!source.source && source.provider ? <span>{t("usage.routed", { provider: source.provider })}</span> : null}
-        </div>
-      ) : null}
-    </div>
-  );
+  const handleRefresh = () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    void actions
+      .refreshAgents()
+      .catch((error) => toast.error(errorMessage(error)))
+      .finally(() => setRefreshing(false));
+  };
   return (
-    <Tip label={details} className="max-w-[min(28rem,calc(100vw-2rem))] px-2.5 py-1.5">
-      <span role="img" tabIndex={0} aria-label={`${t("usage.limits")}: ${summary}`} className={cn(usageChipClass, "gap-2.5")}>
+    <Popover>
+      <PopoverTrigger
+        type="button"
+        aria-label={`${t("usage.limits")}: ${summary}`}
+        className={cn(usageChipClass, "cursor-pointer gap-2.5")}
+      >
         {shown.map((limit) => {
           const tone = limitLevel(limit);
           const percent = shownPercent(limit, display);
@@ -197,8 +182,49 @@ export function RateLimitBadge({ source }: { source: RateLimitSource }) {
             </span>
           );
         })}
-      </span>
-    </Tip>
+      </PopoverTrigger>
+      <PopoverPopup side="top" align="end" sideOffset={8} className="w-auto max-w-[min(28rem,calc(100vw-2rem))] px-3 py-2 text-xs">
+        <div className="flex min-w-0 flex-col gap-1.5 py-0.5">
+          <div className="flex items-center justify-between gap-3">
+            <span className="font-medium text-foreground">{t("usage.limits")}</span>
+            <button
+              type="button"
+              disabled={refreshing}
+              aria-label={t("changes.refresh")}
+              title={t("changes.refresh")}
+              onClick={handleRefresh}
+              className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-60"
+            >
+              <RefreshCwIcon className={cn("size-3.5", refreshing && "animate-spin")} />
+            </button>
+          </div>
+          <div className="grid grid-cols-[auto_2.5rem_auto_auto_auto] items-center gap-x-2.5 gap-y-1 tabular-nums">
+            {source.limits.map((limit) => {
+              const tone = limitLevel(limit);
+              const reset = resetLabel(limit, now, t);
+              const other = display === "used" ? remainingPercent(limit) : usedPercent(limit);
+              return (
+                <Fragment key={limit.label}>
+                  <span className="max-w-36 truncate text-muted-foreground">{limit.label}</span>
+                  <UsageHairline fill={shownPercent(limit, display)} tone={tone} className="w-full" />
+                  <span className={usageValueClass(tone)}>{t(primaryKey, { n: shownPercent(limit, display) })}</span>
+                  <span className="text-muted-foreground">{t(secondaryKey, { n: other })}</span>
+                  <span className="text-muted-foreground">{reset ?? ""}</span>
+                  {limit.detail ? <span className="col-span-5 -mt-0.5 text-[11px] text-muted-foreground/80">{limit.detail}</span> : null}
+                </Fragment>
+              );
+            })}
+          </div>
+          {age || source.source || source.provider ? (
+            <div className="flex flex-col gap-0.5 text-muted-foreground">
+              {source.source ? <span>{source.source}</span> : null}
+              {age ? <span>{age}</span> : null}
+              {!source.source && source.provider ? <span>{t("usage.routed", { provider: source.provider })}</span> : null}
+            </div>
+          ) : null}
+        </div>
+      </PopoverPopup>
+    </Popover>
   );
 }
 
@@ -208,11 +234,20 @@ export function UsageOverviewButton() {
   const agents = useStore((s) => s.agents);
   const display = usePrefs((s) => s.usageDisplay);
   const now = useNow(30_000);
+  const [refreshing, setRefreshing] = useState(false);
 
   const entries = agents.filter((agent) => agent.installed && agent.rateLimits && agent.rateLimits.length > 0);
   if (entries.length === 0) return null;
 
   const primaryKey = display === "used" ? "usage.used" : "usage.remaining";
+  const handleRefresh = () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    void actions
+      .refreshAgents()
+      .catch((error) => toast.error(errorMessage(error)))
+      .finally(() => setRefreshing(false));
+  };
 
   return (
     <Popover>
@@ -228,7 +263,19 @@ export function UsageOverviewButton() {
       <PopoverPopup side="top" align="start" sideOffset={8} className="w-[min(24rem,calc(100vw-2rem))] overflow-hidden p-0">
         <div className="flex items-center justify-between border-b border-border/60 px-3 py-2">
           <span className="font-medium text-xs text-foreground">{t("usage.limits")}</span>
-          <span className="text-[11px] tabular-nums text-muted-foreground">{entries.length}</span>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] tabular-nums text-muted-foreground">{entries.length}</span>
+            <button
+              type="button"
+              disabled={refreshing}
+              aria-label={t("changes.refresh")}
+              title={t("changes.refresh")}
+              onClick={handleRefresh}
+              className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-60"
+            >
+              <RefreshCwIcon className={cn("size-3.5", refreshing && "animate-spin")} />
+            </button>
+          </div>
         </div>
         <div className="max-h-[min(32rem,70vh)] divide-y divide-border/50 overflow-y-auto">
           {entries.map((agent) => {

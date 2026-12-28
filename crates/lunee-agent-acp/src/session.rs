@@ -61,6 +61,7 @@ pub(crate) struct AcpSession {
     steering: bool,
     kiro_steering: bool,
     pub can_close: bool,
+    spec: Option<SpawnSpec>,
     /// The agent's own quota command, read again after each turn.
     quota: Option<(Arc<crate::quota::QuotaReader>, SpawnSpec)>,
     outbound: AsyncMutex<()>,
@@ -182,6 +183,7 @@ impl AcpSession {
             steering: capabilities.steering,
             kiro_steering: capabilities.kiro_steering,
             can_close: capabilities.close,
+            spec: capabilities.spec.clone(),
             quota: capabilities.quota.clone(),
             outbound: AsyncMutex::new(()),
             responses: AsyncMutex::new(()),
@@ -650,12 +652,70 @@ impl AcpSession {
                     "end_turn" | "max_tokens" | "max_turn_requests" | "refusal"
                 )
             });
-        let end_item_id = Self::finish_prompt(&mut state, reason);
+        let end_draft = Self::finish_prompt(&mut state, reason);
+        let end_item_id = end_draft.id.clone();
         if confirmed {
             state.emit(SessionEvent::TurnConfirmed { end_item_id });
         }
         drop(state);
         self.refresh_quota();
+        self.refresh_turn_credits(end_draft);
+    }
+
+    /// Reads per-turn credits from the agent's local transcript once a prompt settles when ACP did
+    /// not report them directly.
+    fn refresh_turn_credits(&self, mut draft: ItemDraft) {
+        let Some(spec) = self.spec.clone() else {
+            return;
+        };
+        let agent_id = self.connection.agent_id.clone();
+        if !matches!(agent_id.as_str(), "qoder-cn" | "codebuddy") {
+            return;
+        }
+        if matches!(
+            &draft.kind,
+            ItemKind::TurnEnd { usage: Some(usage), .. } if usage.credits.is_some()
+        ) {
+            return;
+        }
+        let Some(session) = self.connection.session(&self.id) else {
+            return;
+        };
+        let native_id = self.id.clone();
+        let session = Arc::downgrade(&session);
+        tokio::spawn(async move {
+            let credits = match agent_id.as_str() {
+                "qoder-cn" => crate::qoder_history::last_turn_credits(&spec, &native_id).await,
+                "codebuddy" => crate::codebuddy_history::last_turn_credits(&spec, &native_id).await,
+                _ => None,
+            };
+            let Some(credits) = credits else {
+                return;
+            };
+            let Some(session) = session.upgrade() else {
+                return;
+            };
+            let mut state = session.state.lock().unwrap();
+            if state.closed {
+                return;
+            }
+            if let ItemKind::TurnEnd { usage, .. } = &mut draft.kind {
+                let target = usage.get_or_insert_with(TokenUsage::default);
+                if target.credits.is_some() {
+                    return;
+                }
+                target.credits = Some(credits);
+            }
+            state.upsert(draft);
+            if state.turn.is_none() {
+                let last = state.usage.last_turn.get_or_insert_default();
+                if last.credits.is_none() {
+                    last.credits = Some(credits);
+                    let usage = state.usage.clone();
+                    state.emit(SessionEvent::Usage(usage));
+                }
+            }
+        });
     }
 
     /// Reads the agent's quota again after a turn and reports it as this thread's usage.
@@ -691,7 +751,7 @@ impl AcpSession {
         });
     }
 
-    fn finish_prompt(state: &mut State, reason: StopReason) -> String {
+    fn finish_prompt(state: &mut State, reason: StopReason) -> ItemDraft {
         state.flush_user();
         state.end_message();
         state.clear_steering();
@@ -717,12 +777,11 @@ impl AcpSession {
             },
             (None, _) => ItemDraft::turn_end(&turn.id, reason, end_ts, duration_ms, usage),
         };
-        let end_item_id = draft.id.clone();
-        state.upsert(draft);
+        state.upsert(draft.clone());
         state.turn = None;
         state.ended_messages.clear();
         state.status_after_input(reason == StopReason::Error);
-        end_item_id
+        draft
     }
 
     async fn steer(self: &Arc<Self>, turn_id: String, message: String) -> Result<()> {

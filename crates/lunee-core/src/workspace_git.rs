@@ -177,6 +177,8 @@ fn parse_status_z(bytes: &[u8]) -> (Vec<GitFileChange>, u32) {
         }
         let status = if x == b'?' && y == b'?' {
             "untracked"
+        } else if matches!((x, y), (b'U', _) | (_, b'U') | (b'A', b'A') | (b'D', b'D')) {
+            "conflict"
         } else if x == b'D' || y == b'D' {
             "deleted"
         } else if x == b'A' || y == b'A' {
@@ -839,6 +841,63 @@ pub(crate) async fn commit_files(
     })
 }
 
+pub(crate) struct CommitContext {
+    pub staged: bool,
+    pub diff_stat: String,
+    pub diff: String,
+    pub recent_subjects: Vec<String>,
+    pub untracked: Vec<String>,
+}
+
+pub(crate) async fn commit_context(cwd: &Path) -> Result<CommitContext> {
+    let root = repo_root(cwd).await?;
+    let status_out = git_exec(&root, &["status", "--porcelain=v1", "-z"], GIT_READ_TIMEOUT).await?;
+    let (files, staged_count) = if status_out.status.success() {
+        parse_status_z(&status_out.stdout)
+    } else {
+        (Vec::new(), 0)
+    };
+    let staged = staged_count > 0;
+    let stat_args: &[&str] = if staged {
+        &["diff", "--cached", "--stat", "--no-color"]
+    } else {
+        &["diff", "--stat", "--no-color"]
+    };
+    let diff_args: &[&str] = if staged {
+        &["diff", "--cached", "--no-ext-diff", "--no-color"]
+    } else {
+        &["diff", "--no-ext-diff", "--no-color"]
+    };
+    let diff_stat = git_opt(&root, stat_args).await.unwrap_or_default();
+    let diff = git_opt(&root, diff_args).await.unwrap_or_default();
+    let untracked = if staged {
+        Vec::new()
+    } else {
+        files
+            .into_iter()
+            .filter(|f| f.status == "untracked")
+            .map(|f| f.path)
+            .collect()
+    };
+    let recent_subjects = git_opt(&root, &["log", "-n", "5", "--format=%s"])
+        .await
+        .map(|s| {
+            s.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(CommitContext {
+        staged,
+        diff_stat,
+        diff,
+        recent_subjects,
+        untracked,
+    })
+}
+
 pub(crate) async fn stage(cwd: &Path, params: &GitStageParams) -> Result<GitOpResult> {
     let root = repo_root(cwd).await?;
     let unstage = params.unstage.unwrap_or(false);
@@ -1201,5 +1260,26 @@ mod tests {
                 .await
                 .is_none()
         );
+    }
+
+    #[test]
+    fn parse_status_z_marks_unmerged_entries_as_conflict() {
+        let bytes = b"UU src/a.rs\0AA src/b.rs\0DU src/c.rs\0M  src/d.rs\0?? src/e.rs\0";
+        let (files, staged) = parse_status_z(bytes);
+        let statuses: Vec<(&str, &str)> = files
+            .iter()
+            .map(|f| (f.path.as_str(), f.status.as_str()))
+            .collect();
+        assert_eq!(
+            statuses,
+            vec![
+                ("src/a.rs", "conflict"),
+                ("src/b.rs", "conflict"),
+                ("src/c.rs", "conflict"),
+                ("src/d.rs", "modified"),
+                ("src/e.rs", "untracked"),
+            ]
+        );
+        assert_eq!(staged, 4);
     }
 }

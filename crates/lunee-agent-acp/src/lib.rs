@@ -83,6 +83,7 @@ pub struct AcpAgent {
     delete_command: Option<DeleteCommand>,
     resume_command: Option<Vec<String>>,
     system_prompt_flag: Option<&'static str>,
+    text_gen_args: Option<&'static [&'static str]>,
     /// Whether `prepare_options_catalog` cycles through every model choice inside one probe
     /// session to cache per-model options (e.g. Antigravity thinking levels) up front.
     per_model_options: bool,
@@ -142,6 +143,7 @@ pub(crate) struct Capabilities {
     fork: bool,
     fork_point: Option<ForkPointProtocol>,
     antigravity_system_prompt_append: bool,
+    spec: Option<SpawnSpec>,
     quota: Option<(Arc<quota::QuotaReader>, SpawnSpec)>,
 }
 
@@ -166,6 +168,7 @@ impl AcpAgent {
             delete_command: None,
             resume_command: None,
             system_prompt_flag: None,
+            text_gen_args: None,
             per_model_options: false,
             unused: Arc::default(),
             prepared_ids: Arc::default(),
@@ -174,6 +177,11 @@ impl AcpAgent {
 
     pub fn with_system_prompt_flag(mut self, flag: &'static str) -> Self {
         self.system_prompt_flag = Some(flag);
+        self
+    }
+
+    pub fn with_text_gen_args(mut self, args: &'static [&'static str]) -> Self {
+        self.text_gen_args = Some(args);
         self
     }
 
@@ -417,6 +425,7 @@ impl AcpAgent {
                     ["append"]
                     .as_bool()
                     == Some(true),
+                spec: self.resolved_spec().ok(),
                 quota: self.quota.clone().zip(self.resolved_spec().ok()),
             },
             methods: array(&initial["authMethods"])
@@ -1196,6 +1205,7 @@ impl Agent for AcpAgent {
             },
             capabilities: AgentCapabilities {
                 auto_deny: true,
+                commit_message: self.text_gen_args.is_some(),
                 mid_turn_input: self.steering,
                 history_edit: self.history_edit_capabilities(),
                 session_management: self.session_management(None),
@@ -1219,6 +1229,89 @@ impl Agent for AcpAgent {
         let reader = self.quota.as_ref()?;
         let spec = self.resolved_spec().ok()?;
         reader.read(&spec, QUOTA_MAX_AGE).await
+    }
+
+    async fn generate_text(&self, prompt: &str) -> Result<String> {
+        let Some(args) = self.text_gen_args else {
+            return Err(AgentError::new(
+                ErrorCode::BadRequest,
+                format!(
+                    "{} does not support isolated commit message generation",
+                    self.name
+                ),
+            ));
+        };
+        let mut spec = self.resolved_spec()?;
+        spec.args = args.iter().map(Into::into).collect();
+        let (process, mut stdout) =
+            Process::spawn(spec, Arc::new(WireLog::new(0))).map_err(|error| {
+                AgentError::new(
+                    ErrorCode::AgentUnavailable,
+                    format!("Could not start {} for commit message: {error}", self.name),
+                )
+            })?;
+        let mut collected = String::new();
+        let outcome = tokio::time::timeout(Duration::from_secs(45), async {
+            for line in prompt.lines() {
+                process.send_line(line).await.map_err(|error| {
+                    AgentError::new(
+                        ErrorCode::AgentUnavailable,
+                        format!("Could not send prompt to {}: {error}", self.name),
+                    )
+                })?;
+            }
+            process.close_stdin();
+            while let Some(line) = stdout.recv().await {
+                let line = line.map_err(|error| {
+                    AgentError::new(
+                        ErrorCode::AgentUnavailable,
+                        format!("Failed reading {} output: {error}", self.name),
+                    )
+                })?;
+                if collected.len() + line.len() > 64 * 1024 {
+                    break;
+                }
+                if !collected.is_empty() {
+                    collected.push('\n');
+                }
+                collected.push_str(&line);
+            }
+            let status = process.wait().await.map_err(|error| {
+                AgentError::new(
+                    ErrorCode::AgentUnavailable,
+                    format!("{} process failed: {error}", self.name),
+                )
+            })?;
+            if !status.success() {
+                let detail = process.exit_detail().await;
+                return Err(AgentError::new(
+                    ErrorCode::AgentUnavailable,
+                    format!("{} commit message request failed{detail}", self.name),
+                ));
+            }
+            Ok(())
+        })
+        .await;
+        match outcome {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                let _ = process.kill().await;
+                return Err(error);
+            }
+            Err(_) => {
+                let _ = process.kill().await;
+                return Err(AgentError::new(
+                    ErrorCode::AgentUnavailable,
+                    format!("{} commit message request timed out", self.name),
+                ));
+            }
+        }
+        lunee_agent_api::clean_commit_message(&collected).ok_or_else(|| {
+            AgentError::new(
+                ErrorCode::AgentUnavailable,
+                format!("{} returned an empty commit message", self.name),
+            )
+        })
     }
 
     async fn info(&self) -> AgentInfo {
@@ -1287,6 +1380,7 @@ impl Agent for AcpAgent {
                 let caps = &runtime.capabilities;
                 info.capabilities = AgentCapabilities {
                     auto_deny: true,
+                    commit_message: self.text_gen_args.is_some(),
                     image_input: caps.image,
                     mid_turn_input: caps.steering || caps.kiro_steering,
                     resume: caps.load || caps.resume,

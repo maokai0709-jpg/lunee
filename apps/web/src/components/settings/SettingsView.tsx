@@ -1134,6 +1134,58 @@ function CommitText({
   );
 }
 
+function CommitMessageAgentSetting() {
+  const t = useT();
+  const { settings, update } = useSettings();
+  const agents = useStore((s) => s.agents);
+  const [saving, setSaving] = useState(false);
+  const capable = agents.filter(
+    (agent) => agent.installed && settings?.agents[agent.id]?.enabled === true && agent.capabilities.commitMessage,
+  );
+  const selected = settings?.commitMessageAgent ?? null;
+  const selectedAgent = selected ? agents.find((agent) => agent.id === selected) : undefined;
+  const selectedLabel = selected
+    ? selectedAgent?.name ?? selected
+    : t("settings.commitMessageAgentFollow");
+  return (
+    <Row
+      label={t("settings.commitMessageAgent")}
+      hint={capable.length ? t("settings.commitMessageAgentHint") : t("settings.commitMessageAgentNone")}
+    >
+      <Menu>
+        <MenuTrigger
+          disabled={!settings || saving}
+          render={<Button size="sm" variant="outline" className="min-w-40 justify-between" />}
+        >
+          <span className="truncate">{selectedLabel}</span>
+          <ChevronDownIcon className="size-3.5 opacity-70" />
+        </MenuTrigger>
+        <MenuPopup align="end" className="w-56">
+          <MenuRadioGroup
+            value={selected ?? "__follow__"}
+            onValueChange={(next: string) => {
+              setSaving(true);
+              void update({ commitMessageAgent: next === "__follow__" ? null : next }).finally(() => setSaving(false));
+            }}
+          >
+            <MenuRadioItem value="__follow__">{t("settings.commitMessageAgentFollow")}</MenuRadioItem>
+            {capable.map((agent) => (
+              <MenuRadioItem key={agent.id} value={agent.id}>
+                {agent.name}
+              </MenuRadioItem>
+            ))}
+            {selected && !capable.some((agent) => agent.id === selected) ? (
+              <MenuRadioItem value={selected} disabled>
+                {selectedLabel}
+              </MenuRadioItem>
+            ) : null}
+          </MenuRadioGroup>
+        </MenuPopup>
+      </Menu>
+    </Row>
+  );
+}
+
 /** Off by default: each title is a model request on the user's account that the user did not type. */
 function AutoTitleSetting() {
   const t = useT();
@@ -1977,6 +2029,7 @@ function ThreadsSection() {
       <SubTitle>{t("settings.titles")}</SubTitle>
       <Group>
         <AutoTitleSetting />
+        <CommitMessageAgentSetting />
       </Group>
       <SubTitle>{t("settings.permissions")}</SubTitle>
       <Group>

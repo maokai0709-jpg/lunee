@@ -25,6 +25,7 @@ import {
   Rows2Icon,
   SearchIcon,
   SendIcon,
+  SparklesIcon,
   Trash2Icon,
   Undo2Icon,
   WrapTextIcon,
@@ -41,7 +42,7 @@ import type {
   Item,
   ToolContent,
 } from "~/api/types";
-import { type MessageKey, useT } from "~/i18n";
+import { type MessageKey, useLang, useT } from "~/i18n";
 import { cn, copyText } from "~/lib/utils";
 import { actions, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
@@ -175,12 +176,13 @@ export function turnsWithEdits(items: Item[]): TurnEdits[] {
     .reverse();
 }
 
-const STATUS_LETTER: Record<string, string> = { modified: "M", added: "A", deleted: "D", renamed: "R", untracked: "U" };
+const STATUS_LETTER: Record<string, string> = { modified: "M", added: "A", deleted: "D", renamed: "R", untracked: "U", conflict: "C" };
 const STATUS_CLASS: Record<string, string> = {
   modified: "text-warning-foreground",
   added: "text-success-foreground",
   untracked: "text-success-foreground",
   deleted: "text-destructive-foreground",
+  conflict: "text-destructive-foreground",
   renamed: "text-info-foreground",
 };
 
@@ -378,6 +380,7 @@ function EditedFilesList({
 
 export function ChangesPanel({ threadId, embedded }: { threadId: string; embedded?: boolean }) {
   const t = useT();
+  const lang = useLang();
   const summary = useStore((s) => s.threads[threadId] ?? s.open[threadId]?.summary);
   const cwd = summary?.cwd ?? null;
   const canMention = !!summary?.resumable;
@@ -398,6 +401,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
   const [wrapLines, setWrapLines] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [acting, setActing] = useState(false);
+  const [generatingCommit, setGeneratingCommit] = useState(false);
   const [modeFiles, setModeFiles] = useState<GitFileChange[] | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [diffs, setDiffs] = useState<Record<string, DiffState>>({});
@@ -423,6 +427,10 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
   const activeLoadsRef = useRef(0);
 
   const repo = status?.isRepo ? status : null;
+  const conflictFiles = useMemo(
+    () => (repo?.files ?? []).filter((file) => file.status === "conflict"),
+    [repo?.files],
+  );
   const openCwd = repo?.root ?? cwd;
 
   const pumpQueue = () => {
@@ -529,8 +537,52 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
       refresh();
     } catch (err) {
       toast.error(errorMessage(err));
+      refresh();
     } finally {
       setActing(false);
+    }
+  };
+
+  const handoffConflictResolution = () => {
+    if (!canMention || conflictFiles.length === 0) return;
+    const branch = repo?.branch ?? "HEAD";
+    const list = conflictFiles.map((file) => `- ${file.path}`).join("\n");
+    mentionComposerText(
+      threadId,
+      `请帮我检查并解决当前分支（${branch}）的 Git 合并冲突：\n${list}\n\n要求：\n1. 逐个检查冲突标记，结合两侧意图做最小、正确的合并。\n2. 不要丢失任何有效改动，不要跳过验证或自动提交。\n3. 解决后说明每个冲突文件的处理方式并提示我确认是否继续提交/合并/变基。`,
+    );
+  };
+
+  const handoffCommitMessage = () => {
+    if (!canMention) return;
+    const scope = (repo?.stagedCount ?? 0) > 0 ? "已暂存（git diff --cached）" : "工作区（git diff）";
+    const langHint = lang.startsWith("zh") ? "使用英文 type/scope、简洁中文描述" : "使用简洁英文";
+    mentionComposerText(
+      threadId,
+      `请查看当前${scope}变更，遵循 Conventional Commits（${langHint}）为我生成一条简洁的 Git Commit 信息，只输出 Commit 信息本身，不要自动提交。`,
+    );
+  };
+
+  const generateCommitMessage = async () => {
+    if (!cwd || generatingCommit) return;
+    setGeneratingCommit(true);
+    try {
+      const res = await client().request("workspace.gitGenerateCommitMessage", {
+        cwd,
+        agentId: summary?.agentId ?? undefined,
+        language: lang,
+      });
+      setCommitMsg(res.message);
+    } catch (err) {
+      const msg = errorMessage(err);
+      if (canMention && /does not support/i.test(msg)) {
+        handoffCommitMessage();
+        toast.info("所选 Agent 不支持无会话后台生成 Commit 信息，已将生成请求填入当前输入框。");
+      } else {
+        toast.error(msg);
+      }
+    } finally {
+      setGeneratingCommit(false);
     }
   };
 
@@ -716,12 +768,12 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
           >
             {STATUS_LETTER[file.status] ?? "?"}
           </span>
-          <span className="flex min-w-0 flex-1 items-baseline font-mono text-xs">
-            <span className="truncate text-muted-foreground">{dir}</span>
-            <span className="shrink-0 text-foreground">{name}</span>
+          <span className="flex min-w-0 flex-1 items-baseline overflow-hidden font-mono text-xs">
+            {dir ? <span className="min-w-0 shrink truncate text-muted-foreground">{dir}</span> : null}
+            <span className="min-w-0 max-w-full shrink-0 truncate text-foreground">{name}</span>
           </span>
           <Counts additions={file.additions} deletions={file.deletions} />
-          <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/file:opacity-100 focus-within:opacity-100" onClick={(e) => e.stopPropagation()}>
+          <div className="hidden shrink-0 items-center gap-0.5 group-hover/file:flex group-focus-within/file:flex" onClick={(e) => e.stopPropagation()}>
             {mode === "uncommitted" && !commitSha && cwd ? (
               <>
                 <Tip label={file.staged ? "取消暂存" : "暂存"}>
@@ -1146,6 +1198,23 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                 )
               ) : null}
               {statusError ? <p className="px-2 pt-1 pb-1.5 text-xs wrap-anywhere text-destructive-foreground">{statusError}</p> : null}
+              {conflictFiles.length > 0 ? (
+                <div className="mx-1 mb-2 flex items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-2 text-xs">
+                  <span className="min-w-0 truncate text-destructive-foreground">
+                    检测到 {conflictFiles.length} 个合并冲突文件
+                  </span>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={!canMention}
+                    onClick={handoffConflictResolution}
+                    className="shrink-0"
+                  >
+                    <SparklesIcon className="size-3" />
+                    用 AI 解决冲突
+                  </Button>
+                </div>
+              ) : null}
               {files.length > 0 ? (
                 <div className="mb-1 flex items-center justify-between px-2 pt-1 pb-1.5 text-xs text-muted-foreground">
                   <span>{t("changes.workingTree", { n: files.length })}</span>
@@ -1199,10 +1268,20 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
             onChange={(e) => setCommitMsg(e.target.value)}
             className="w-full resize-none rounded-md border bg-background px-2.5 py-1.5 text-xs outline-none focus:border-ring"
           />
-          <div className="flex items-center justify-end gap-1.5">
+          <div className="flex items-center justify-between gap-1.5">
             <Button
               size="xs"
-              disabled={acting || !commitMsg.trim()}
+              variant="ghost-muted"
+              disabled={acting || generatingCommit || !repo.dirty}
+              onClick={() => void generateCommitMessage()}
+              title="根据当前变更生成 Commit 信息（仅回填输入框，不自动提交）"
+            >
+              {generatingCommit ? <Spinner className="size-3" /> : <SparklesIcon className="size-3" />}
+              生成
+            </Button>
+            <Button
+              size="xs"
+              disabled={acting || generatingCommit || !commitMsg.trim()}
               onClick={() => {
                 const msg = commitMsg.trim();
                 setCommitMsg("");

@@ -90,7 +90,7 @@ export function TerminalTabView({
               onClick={() => {
                 const cur = useStore.getState().rightDrawer;
                 if (cur && ["changes", "files", "terminal", "preview"].includes(cur.kind)) actions.closeDrawer();
-                else actions.openFilesDrawer();
+                else actions.reopenWorkspaceDrawer();
               }}
             >
               <PanelRightIcon />

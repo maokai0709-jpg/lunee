@@ -720,10 +720,105 @@ pub trait Agent: Send + Sync + 'static {
             "This agent cannot suggest a title",
         ))
     }
+
+    /// Runs a user-triggered isolated text-generation side request (for example generating a Git
+    /// commit message from a diff) without entering or persisting to any conversation.
+    async fn generate_text(&self, _prompt: &str) -> Result<String> {
+        Err(AgentError::new(
+            ErrorCode::BadRequest,
+            "This agent does not support commit message generation",
+        ))
+    }
     async fn shutdown(&self);
 }
 
 const TITLE_INPUT_MAX_CHARS: usize = 2_000;
+const COMMIT_DIFF_MAX_BYTES: usize = 16 * 1024;
+
+/// Formats a bounded Git diff summary into a prompt for commit message generation, following the
+/// repository's recent commit style and Conventional Commits when examples are unavailable.
+pub fn commit_message_prompt(
+    staged: bool,
+    diff_stat: &str,
+    diff: &str,
+    recent_subjects: &[String],
+    untracked: &[String],
+    language: Option<&str>,
+) -> Option<String> {
+    if diff_stat.trim().is_empty() && diff.trim().is_empty() && untracked.is_empty() {
+        return None;
+    }
+    let scope = if staged { "staged" } else { "working-tree" };
+    let mut prompt = String::from(
+        "Write a concise Git commit message for the changes below. Output only the commit message with no quotes, markdown fences, or commentary.\n\
+         Use Conventional Commits (for example `feat: ...`, `fix: ...`, `refactor: ...`) unless the recent commits clearly follow another style. \
+         Keep the subject line under 72 characters; add a short body separated by a blank line only when the diff spans multiple distinct changes.\n",
+    );
+    if let Some(lang) = language.map(str::trim).filter(|s| !s.is_empty()) {
+        if lang.starts_with("zh") {
+            prompt.push_str(
+                "Keep any Conventional Commit type/scope in English and write the description in concise Chinese.\n",
+            );
+        } else if lang != "en" {
+            prompt.push_str(&format!(
+                "Keep any Conventional Commit type/scope in English and write the description in concise {lang}.\n"
+            ));
+        }
+    }
+    if !recent_subjects.is_empty() {
+        prompt.push_str("\nRecent commit subjects:\n");
+        for subject in recent_subjects.iter().take(5) {
+            prompt.push_str("- ");
+            prompt.push_str(subject.trim());
+            prompt.push('\n');
+        }
+    }
+    prompt.push_str(&format!("\nChanged scope: {scope}\n"));
+    if !diff_stat.trim().is_empty() {
+        prompt.push_str("\nDiff stat:\n");
+        prompt.push_str(diff_stat.trim());
+        prompt.push('\n');
+    }
+    if !untracked.is_empty() {
+        prompt.push_str("\nUntracked files:\n");
+        for file in untracked.iter().take(40) {
+            prompt.push_str("- ");
+            prompt.push_str(file.trim());
+            prompt.push('\n');
+        }
+    }
+    if !diff.trim().is_empty() {
+        let mut cut = diff.len().min(COMMIT_DIFF_MAX_BYTES);
+        while cut > 0 && !diff.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        prompt.push_str("\nDiff:\n");
+        prompt.push_str(&diff[..cut]);
+        if cut < diff.len() {
+            prompt.push_str("\n...[diff truncated]\n");
+        }
+    }
+    Some(prompt)
+}
+
+/// Strips outer whitespace, surrounding quotes, and optional markdown fences from a generated
+/// commit message while preserving multi-line bodies.
+pub fn clean_commit_message(raw: &str) -> Option<String> {
+    let mut text = raw.trim();
+    if let Some(rest) = text.strip_prefix("```") {
+        let rest = rest
+            .split_once('\n')
+            .map_or(rest, |(_, body)| body)
+            .trim_end();
+        if let Some(inner) = rest.strip_suffix("```") {
+            text = inner.trim();
+        }
+    }
+    let text = text.trim_matches(|c| c == '"' || c == '\'').trim();
+    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    let cleaned = lines.join("\n").trim().to_owned();
+    (!cleaned.is_empty()).then_some(cleaned)
+}
 
 /// Formats the user's opening message into a short, self-contained prompt for automatic titling.
 /// Returns `None` when the message contains no text.

@@ -140,6 +140,26 @@ export interface TerminalTab {
 }
 
 const TERMINAL_TABS_KEY = "lunee:terminal-tabs";
+const LAST_DOCK_TAB_KEY = "lunee:last-dock-tab";
+type DockTab = "files" | "changes" | "terminal";
+
+function loadLastDockTab(): DockTab {
+  try {
+    const raw = localStorage.getItem(LAST_DOCK_TAB_KEY);
+    if (raw === "files" || raw === "changes" || raw === "terminal") return raw;
+  } catch {
+    // Ignore storage errors.
+  }
+  return "files";
+}
+
+function saveLastDockTab(tab: DockTab) {
+  try {
+    localStorage.setItem(LAST_DOCK_TAB_KEY, tab);
+  } catch {
+    // Ignore storage errors.
+  }
+}
 
 function loadTerminalTabs(): Record<string, TerminalTab[]> {
   try {
@@ -1823,15 +1843,25 @@ export const actions = {
   },
 
   openChangesDrawer() {
+    saveLastDockTab("changes");
     set({ rightDrawer: { kind: "changes" } });
   },
 
   openFilesDrawer() {
+    saveLastDockTab("files");
     set({ rightDrawer: { kind: "files" } });
   },
 
   openTerminalDrawer() {
+    saveLastDockTab("terminal");
     set({ rightDrawer: { kind: "terminal" } });
+  },
+
+  reopenWorkspaceDrawer() {
+    const tab = loadLastDockTab();
+    if (tab === "changes") actions.openChangesDrawer();
+    else if (tab === "terminal") actions.openTerminalDrawer();
+    else actions.openFilesDrawer();
   },
 
   openNewTerminalTab(tabRoot: string, cwd: string, shell?: string, initialCommand?: string) {
@@ -1981,7 +2011,12 @@ export const actions = {
   },
 
   toggleChangesDrawer() {
-    set({ rightDrawer: get().rightDrawer?.kind === "changes" ? null : { kind: "changes" } });
+    if (get().rightDrawer?.kind === "changes") {
+      set({ rightDrawer: null });
+    } else {
+      saveLastDockTab("changes");
+      set({ rightDrawer: { kind: "changes" } });
+    }
   },
 
   openChildrenDrawer(parentId: string) {

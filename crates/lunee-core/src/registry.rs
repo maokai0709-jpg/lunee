@@ -631,12 +631,50 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         default_args: &["--acp"],
         default_env: &[("SHARP_IGNORE_GLOBAL_LIBVIPS", "1")],
         runtime_scope: lunee_agent_acp::RuntimeScope::Shared,
-        quota: None,
+        quota: Some(lunee_agent_acp::QuotaCommand::QODER),
         delete: None,
         resume: None,
         system_prompt_flag: Some("--append-system-prompt"),
     },
 ];
+
+/// Non-interactive, non-persisted print flags for agents whose official CLI supports generating a
+/// single text response without saving a session or calling tools.
+#[cfg(feature = "acp")]
+fn preset_text_gen_args(id: &str) -> Option<&'static [&'static str]> {
+    match id {
+        "qoder-cn" => Some(&[
+            "-p",
+            "--no-session-persistence",
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--output-format",
+            "text",
+        ]),
+        "codebuddy" => Some(&[
+            "-p",
+            "--no-session-persistence",
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--permission-mode",
+            "dontAsk",
+            "--output-format",
+            "text",
+        ]),
+        "omp" => Some(&[
+            "-p",
+            "--no-session",
+            "--no-tools",
+            "--no-extensions",
+            "--no-skills",
+            "--mode",
+            "text",
+        ]),
+        _ => None,
+    }
+}
 
 fn built_ins(_settings: &Settings) -> Vec<Arc<dyn Agent>> {
     #[allow(unused_mut)]
@@ -712,6 +750,9 @@ fn built_ins(_settings: &Settings) -> Vec<Arc<dyn Agent>> {
             }
             if let Some(flag) = builtin.system_prompt_flag {
                 agent = agent.with_system_prompt_flag(flag);
+            }
+            if let Some(args) = preset_text_gen_args(builtin.id) {
+                agent = agent.with_text_gen_args(args);
             }
             #[cfg(feature = "antigravity-store")]
             if builtin.id == "antigravity" {

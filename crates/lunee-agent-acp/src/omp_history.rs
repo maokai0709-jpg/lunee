@@ -310,6 +310,12 @@ fn fill_turn_end(
     }
     if usage.is_none() {
         *usage = turn.usage.clone();
+    } else if let (Some(existing), Some(credits)) =
+        (usage.as_mut(), turn.usage.as_ref().and_then(|u| u.credits))
+    {
+        if existing.credits.is_none() {
+            existing.credits = Some(credits);
+        }
     }
     if run.model.is_none() {
         run.model.clone_from(&turn.model);

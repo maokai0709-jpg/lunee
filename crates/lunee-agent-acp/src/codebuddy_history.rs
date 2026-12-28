@@ -2,6 +2,7 @@
 //! read from CodeBuddy's own session transcripts (`~/.codebuddy/projects/*/<id>.jsonl`).
 
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -59,6 +60,33 @@ fn parse_usage(value: &Value, context_window: Option<u64>) -> Option<TokenUsage>
     })
 }
 
+fn positive_credit(value: &Value) -> Option<f64> {
+    value.as_f64().filter(|&v| v.is_finite() && v > 0.0)
+}
+
+fn step_key(entry: &Value) -> Option<String> {
+    let pd = &entry["providerData"];
+    pd["responseId"]
+        .as_str()
+        .or_else(|| entry["messageId"].as_str())
+        .or_else(|| entry["id"].as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn add_credit(
+    seen_steps: &mut HashSet<String>,
+    turn_credits: &mut f64,
+    entry: &Value,
+    credit: f64,
+    prefix: &str,
+) {
+    let counted = step_key(entry).is_none_or(|key| seen_steps.insert(format!("{prefix}:{key}")));
+    if counted {
+        *turn_credits += credit;
+    }
+}
+
 fn read_all_turns(path: &Path) -> Vec<TurnFacts> {
     let Ok(data) = fs::read_to_string(path) else {
         return Vec::new();
@@ -66,6 +94,18 @@ fn read_all_turns(path: &Path) -> Vec<TurnFacts> {
     let mut turns = Vec::new();
     let mut current: Option<TurnFacts> = None;
     let mut context_window: Option<u64> = None;
+    let mut seen_steps = HashSet::<String>::new();
+    let mut turn_credits = 0.0;
+    let finalize = |mut turn: TurnFacts, credits: f64, window: Option<u64>| -> TurnFacts {
+        if credits > 0.0 {
+            let usage = turn.usage.get_or_insert_with(|| TokenUsage {
+                context_window: window,
+                ..TokenUsage::default()
+            });
+            usage.credits = Some(credits);
+        }
+        turn
+    };
     for line in data.lines() {
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
             continue;
@@ -82,7 +122,9 @@ fn read_all_turns(path: &Path) -> Vec<TurnFacts> {
                     continue;
                 }
                 if let Some(prev) = current.take() {
-                    turns.push(prev);
+                    turns.push(finalize(prev, turn_credits, context_window));
+                    seen_steps.clear();
+                    turn_credits = 0.0;
                 }
                 current = Some(TurnFacts {
                     user_ts: ts,
@@ -101,6 +143,10 @@ fn read_all_turns(path: &Path) -> Vec<TurnFacts> {
                 if let Some(usage) = parse_usage(&entry["usage"], context_window) {
                     turn.usage = Some(usage);
                 }
+                if let Some(credit) = positive_credit(&entry["providerData"]["rawUsage"]["credit"])
+                {
+                    add_credit(&mut seen_steps, &mut turn_credits, &entry, credit, "raw");
+                }
             }
             Some("function_call") => {
                 if let Some(turn) = current.as_mut() {
@@ -109,6 +155,20 @@ fn read_all_turns(path: &Path) -> Vec<TurnFacts> {
                     }
                     if let Some(usage) = parse_usage(&entry["usage"], context_window) {
                         turn.usage = Some(usage);
+                    }
+                    if let Some(credit) =
+                        positive_credit(&entry["providerData"]["rawUsage"]["credit"])
+                    {
+                        add_credit(&mut seen_steps, &mut turn_credits, &entry, credit, "raw");
+                    }
+                }
+            }
+            Some("function_call_result") => {
+                if current.is_some() {
+                    if let Some(credit) =
+                        positive_credit(&entry["providerData"]["toolResult"]["usage"]["credit"])
+                    {
+                        add_credit(&mut seen_steps, &mut turn_credits, &entry, credit, "tool");
                     }
                 }
             }
@@ -130,9 +190,27 @@ fn read_all_turns(path: &Path) -> Vec<TurnFacts> {
         }
     }
     if let Some(last) = current {
-        turns.push(last);
+        turns.push(finalize(last, turn_credits, context_window));
     }
     turns
+}
+
+pub(crate) async fn last_turn_credits(spec: &SpawnSpec, native_id: &str) -> Option<f64> {
+    if !omp_history::valid_id(native_id) {
+        return None;
+    }
+    let root = projects_root(spec)?;
+    let id = native_id.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let path = find_session(&root, &id)?;
+        read_all_turns(&path)
+            .last()
+            .and_then(|turn| turn.usage.as_ref()?.credits)
+            .filter(|&credits| credits.is_finite() && credits > 0.0)
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 pub(crate) async fn enrich_replay(spec: &SpawnSpec, native_id: &str, transcript: &mut Transcript) {
@@ -159,13 +237,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_codebuddy_turn_timestamps_model_and_usage() {
+    fn reads_codebuddy_turn_timestamps_model_usage_and_credits() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("cb.jsonl");
         let lines = [
             r#"{"type":"session-meta","contextWindow":960000,"timestamp":1798133868491}"#,
             r#"{"type":"message","role":"user","timestamp":1798133867739,"providerData":{"startsNewUserRequest":true}}"#,
-            r#"{"type":"message","role":"assistant","timestamp":1798133883632,"model":"hy4.1-flash","usage":{"inputTokens":30787,"outputTokens":156,"inputTokensDetails":[{"cached_tokens":30592}],"outputTokensDetails":[{"reasoning_tokens":35}]}}"#,
+            r#"{"type":"function_call","id":"fc1","timestamp":1798133870000,"providerData":{"responseId":"r1","rawUsage":{"credit":0.55,"original_credit":0.9}}}"#,
+            r#"{"type":"function_call","id":"fc2","timestamp":1798133870050,"providerData":{"responseId":"r1","rawUsage":{"credit":0.55,"original_credit":0.9}}}"#,
+            r#"{"type":"function_call_result","id":"fr1","name":"Agent","timestamp":1798133875000,"providerData":{"toolResult":{"usage":{"credit":3.15}}}}"#,
+            r#"{"type":"message","role":"assistant","id":"a1","timestamp":1798133883632,"model":"hy4.1-flash","usage":{"inputTokens":30787,"outputTokens":156,"inputTokensDetails":[{"cached_tokens":30592}],"outputTokensDetails":[{"reasoning_tokens":35}]},"providerData":{"responseId":"r2","rawUsage":{"credit":0.03}}}"#,
             r#"{"type":"context-usage","timestamp":1798133883700,"contextTokens":30787}"#,
         ];
         fs::write(&path, lines.join("\n")).unwrap();
@@ -182,5 +263,6 @@ mod tests {
         assert_eq!(usage.reasoning, Some(35));
         assert_eq!(usage.context_used, Some(30787));
         assert_eq!(usage.context_window, Some(960000));
+        assert!((usage.credits.unwrap() - 3.73).abs() < 1e-9);
     }
 }

@@ -26,6 +26,8 @@ import type { GitCommitsResult } from "./bindings/GitCommitsResult";
 import type { GitDiffParams } from "./bindings/GitDiffParams";
 import type { GitDiffResult } from "./bindings/GitDiffResult";
 import type { GitDiscardParams } from "./bindings/GitDiscardParams";
+import type { GitGenerateCommitMessageParams } from "./bindings/GitGenerateCommitMessageParams";
+import type { GitGenerateCommitMessageResult } from "./bindings/GitGenerateCommitMessageResult";
 import type { GitMergeParams } from "./bindings/GitMergeParams";
 import type { GitOpResult } from "./bindings/GitOpResult";
 import type { GitRenameBranchParams } from "./bindings/GitRenameBranchParams";
@@ -211,6 +213,7 @@ export interface Methods {
   "workspace.gitCommitFiles": [GitCommitDiffParams, GitCommitFilesResult];
   "workspace.gitStage": [GitStageParams, GitOpResult];
   "workspace.gitCommit": [GitCommitParams, GitOpResult];
+  "workspace.gitGenerateCommitMessage": [GitGenerateCommitMessageParams, GitGenerateCommitMessageResult];
   "workspace.gitPull": [WorkspacePathParams, GitOpResult];
   "workspace.gitPush": [WorkspacePathParams, GitOpResult];
   "workspace.gitPullAndPush": [WorkspacePathParams, GitOpResult];

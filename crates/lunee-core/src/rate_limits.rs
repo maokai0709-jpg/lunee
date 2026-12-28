@@ -250,6 +250,263 @@ impl Core {
     }
 }
 
+const CODEBUDDY_AUTH_FILE: &str = "Tencent-Cloud.coding-copilot.info";
+const CODEBUDDY_MAX_AUTH_BYTES: u64 = 256 * 1024;
+const CODEBUDDY_CACHE_TTL: Duration = Duration::from_secs(30);
+const CODEBUDDY_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+type QuotaReading = (Vec<RateLimit>, i64);
+type QuotaCacheEntry = Option<(std::time::Instant, Option<QuotaReading>)>;
+
+fn codebuddy_cache() -> &'static tokio::sync::Mutex<QuotaCacheEntry> {
+    static CACHE: std::sync::OnceLock<tokio::sync::Mutex<QuotaCacheEntry>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| tokio::sync::Mutex::new(None))
+}
+
+fn codebuddy_http_client() -> Option<&'static reqwest::Client> {
+    static CLIENT: std::sync::OnceLock<Option<reqwest::Client>> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(CODEBUDDY_REQUEST_TIMEOUT)
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .ok()
+        })
+        .as_ref()
+}
+
+fn codebuddy_auth_path() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "macos")]
+    let base = std::env::var_os("HOME")
+        .map(|h| std::path::PathBuf::from(h).join("Library/Application Support"));
+    #[cfg(target_os = "windows")]
+    let base = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from);
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share"))
+        });
+    #[cfg(not(any(unix, windows)))]
+    let base: Option<std::path::PathBuf> = None;
+
+    base.map(|dir| {
+        dir.join("CodeBuddyExtension")
+            .join("Data")
+            .join("Public")
+            .join("auth")
+            .join(CODEBUDDY_AUTH_FILE)
+    })
+}
+
+fn codebuddy_endpoint(domain: &str) -> Option<&'static str> {
+    let host = domain.trim().to_ascii_lowercase();
+    if host.is_empty()
+        || host == "www.codebuddy.cn"
+        || host.ends_with(".codebuddy.cn")
+        || host == "copilot.tencent.com"
+        || host.ends_with(".copilot.tencent.com")
+        || host.ends_with(".copilot.qq.com")
+    {
+        return Some("https://copilot.tencent.com/billing/meter/get-user-resource-summary");
+    }
+    if host == "www.workbuddy.ai"
+        || host.ends_with(".workbuddy.ai")
+        || host == "www.codebuddy.ai"
+        || host.ends_with(".codebuddy.ai")
+    {
+        return Some("https://www.workbuddy.ai/billing/meter/get-user-resource-summary");
+    }
+    None
+}
+
+fn json_number(value: &Value) -> Option<f64> {
+    value
+        .as_f64()
+        .or_else(|| value.as_str().and_then(|s| s.trim().parse::<f64>().ok()))
+        .filter(|n| n.is_finite())
+}
+
+fn format_credits(value: f64) -> String {
+    if value.fract().abs() < 0.005 {
+        format!("{}", value.round() as i64)
+    } else {
+        format!("{value:.1}")
+    }
+}
+
+fn parse_codebuddy_summary(value: &Value) -> Vec<RateLimit> {
+    if value["code"].as_i64() != Some(0) {
+        return Vec::new();
+    }
+    let data = &value["data"];
+    let plan_name = data["SubscriptionPackageName"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let mut pools = Vec::new();
+    let mut total_used = 0.0;
+    let mut total_cap = 0.0;
+    if let Some(groups) = data["CreditGroups"].as_array() {
+        for group in groups {
+            let total = json_number(&group["CycleTotalCapacity"]).unwrap_or(0.0);
+            if total <= 0.0 {
+                continue;
+            }
+            let used = json_number(&group["CycleUsedCapacity"])
+                .or_else(|| {
+                    json_number(&group["CycleRemainCapacity"]).map(|rem| (total - rem).max(0.0))
+                })
+                .unwrap_or(0.0);
+            let label = match group["Kind"].as_str().unwrap_or_default() {
+                "plan_base" => "Plan",
+                "plan_bonus" => "Plan bonus",
+                "addon" => "Add-on",
+                "benefit" => "Benefit",
+                "model_exclusive" => "Model pack",
+                other if !other.is_empty() => other,
+                _ => continue,
+            };
+            let unit = group["CapacityUnit"].as_str().unwrap_or("credits");
+            let used_percent = ((used / total) * 100.0).clamp(0.0, 100.0);
+            total_used += used;
+            total_cap += total;
+            pools.push(RateLimit {
+                label: label.to_owned(),
+                used_percent,
+                resets_at: None,
+                detail: Some(format!(
+                    "{} / {} {unit}",
+                    format_credits(used),
+                    format_credits(total)
+                )),
+            });
+        }
+    }
+    let mut limits = Vec::new();
+    if pools.len() > 1 && total_cap > 0.0 {
+        let used_percent = ((total_used / total_cap) * 100.0).clamp(0.0, 100.0);
+        let detail = match plan_name {
+            Some(plan) => format!(
+                "{} / {} credits · {plan}",
+                format_credits(total_used),
+                format_credits(total_cap)
+            ),
+            None => format!(
+                "{} / {} credits",
+                format_credits(total_used),
+                format_credits(total_cap)
+            ),
+        };
+        limits.push(RateLimit {
+            label: "Credits".to_owned(),
+            used_percent,
+            resets_at: None,
+            detail: Some(detail),
+        });
+    } else if pools.len() == 1 {
+        if let (Some(plan), Some(first)) = (plan_name, pools.first_mut()) {
+            first.detail = Some(match first.detail.take() {
+                Some(d) => format!("{d} · {plan}"),
+                None => plan.to_owned(),
+            });
+        }
+    }
+    limits.extend(pools);
+    limits
+}
+
+/// Read-only CodeBuddy account quota query using the local sign-in strictly in memory for one
+/// request to CodeBuddy's own billing endpoint. Never stores, logs, or forwards credentials.
+pub(crate) async fn read_codebuddy_quota(force: bool) -> Option<QuotaReading> {
+    let mut cache = codebuddy_cache().lock().await;
+    if !force {
+        if let Some((at, reading)) = cache.as_ref() {
+            if at.elapsed() < CODEBUDDY_CACHE_TTL {
+                return reading.clone();
+            }
+        }
+    }
+    let reading = fetch_codebuddy_quota().await;
+    *cache = Some((std::time::Instant::now(), reading.clone()));
+    reading
+}
+
+async fn fetch_codebuddy_quota() -> Option<QuotaReading> {
+    let path = codebuddy_auth_path()?;
+    let (token, uid, domain, enterprise_id) = tokio::task::spawn_blocking(move || {
+        let meta = fs::symlink_metadata(&path).ok()?;
+        if !meta.is_file() || meta.len() > CODEBUDDY_MAX_AUTH_BYTES {
+            return None;
+        }
+        let file = open_plain(&path).ok()?;
+        let mut bytes = Vec::new();
+        file.take(CODEBUDDY_MAX_AUTH_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() as u64 > CODEBUDDY_MAX_AUTH_BYTES {
+            return None;
+        }
+        let parsed: Value = serde_json::from_slice(&bytes).ok()?;
+        let token = parsed["auth"]["accessToken"]
+            .as_str()
+            .filter(|s| !s.is_empty())?
+            .to_owned();
+        let uid = parsed["account"]["uid"]
+            .as_str()
+            .filter(|s| !s.is_empty())?
+            .to_owned();
+        let domain = parsed["auth"]["domain"]
+            .as_str()
+            .unwrap_or("www.codebuddy.cn")
+            .to_owned();
+        let enterprise_id = parsed["account"]["enterpriseId"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        Some((token, uid, domain, enterprise_id))
+    })
+    .await
+    .ok()
+    .flatten()?;
+
+    let endpoint = codebuddy_endpoint(&domain)?;
+    let client = codebuddy_http_client()?;
+    let mut request = client
+        .post(endpoint)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json")
+        .header("Accept-Language", "zh")
+        .header("User-Agent", "CodeBuddy/5.13.2")
+        .header("Authorization", format!("Bearer {token}"))
+        .header("X-User-Id", &uid)
+        .header(
+            "X-Domain",
+            if domain.is_empty() {
+                "www.codebuddy.cn"
+            } else {
+                domain.as_str()
+            },
+        )
+        .header("X-Product", "SaaS")
+        .header("X-IDE-Type", "CodeBuddy")
+        .body("{}");
+    if let Some(ent) = enterprise_id.as_deref() {
+        request = request.header("X-Enterprise-Id", ent);
+    }
+    let response = request.send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let body: Value = response.json().await.ok()?;
+    let limits = parse_codebuddy_summary(&body);
+    (!limits.is_empty()).then_some((limits, crate::now()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,5 +660,42 @@ mod tests {
             feed_wins(None)
         );
         assert_eq!(shown(Vec::new(), None, None), (None, None, None, false));
+    }
+
+    #[test]
+    fn codebuddy_summary_parses_nonzero_credit_groups_and_checks_hosts() {
+        assert_eq!(
+            codebuddy_endpoint("www.codebuddy.cn"),
+            Some("https://copilot.tencent.com/billing/meter/get-user-resource-summary")
+        );
+        assert_eq!(
+            codebuddy_endpoint("www.workbuddy.ai"),
+            Some("https://www.workbuddy.ai/billing/meter/get-user-resource-summary")
+        );
+        assert_eq!(codebuddy_endpoint("evil.example"), None);
+
+        let payload = serde_json::json!({
+            "code": 0,
+            "msg": "OK",
+            "data": {
+                "SubscriptionPackageName": "体验版",
+                "CreditGroups": [
+                    {"Kind": "plan_base", "CycleTotalCapacity": "500", "CycleUsedCapacity": "100", "CycleRemainCapacity": "400", "CapacityUnit": "credits"},
+                    {"Kind": "plan_bonus", "CycleTotalCapacity": "0", "CycleUsedCapacity": "0", "CycleRemainCapacity": "0", "CapacityUnit": "credits"},
+                    {"Kind": "benefit", "CycleTotalCapacity": "3000", "CycleUsedCapacity": "0", "CycleRemainCapacity": "3000", "CapacityUnit": "credits"}
+                ]
+            }
+        });
+        let limits = parse_codebuddy_summary(&payload);
+        assert_eq!(limits.len(), 3);
+        assert_eq!(limits[0].label, "Credits");
+        assert_eq!(
+            limits[0].detail.as_deref(),
+            Some("100 / 3500 credits · 体验版")
+        );
+        assert_eq!(limits[1].label, "Plan");
+        assert!((limits[1].used_percent - 20.0).abs() < 1e-9);
+        assert_eq!(limits[2].label, "Benefit");
+        assert!(parse_codebuddy_summary(&serde_json::json!({"code": 1})).is_empty());
     }
 }

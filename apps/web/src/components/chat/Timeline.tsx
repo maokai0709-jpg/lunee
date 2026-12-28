@@ -576,7 +576,7 @@ function TimelineRows({ rows, model, items, threadId, isPrimary }: { rows: Segme
     [observed, items],
   );
 
-  const { turnKey, seedTs, hasVisibleLive } = useMemo(() => {
+  const { turnKey, seedTs } = useMemo(() => {
     let lastEndIdx = -1;
     for (let index = items.length - 1; index >= 0; index -= 1) {
       if (items[index]!.type === "turn_end") {
@@ -589,12 +589,11 @@ function TimelineRows({ rows, model, items, threadId, isPrimary }: { rows: Segme
     return {
       turnKey: lastEndIdx >= 0 ? items[lastEndIdx]!.id : "init",
       seedTs: firstUser?.ts ?? null,
-      hasVisibleLive: tail.some((entry) => entry.type !== "agent_message" && isUnsettled(entry)),
     };
   }, [items]);
 
   const outgoing = useStore((s) => isPrimary && !!shownOutgoing(s, threadId));
-  const showWorkingRow = working && !outgoing && !hasVisibleLive && rows.at(-1) === model.segments.at(-1);
+  const showWorkingRow = working && !outgoing && rows.at(-1) === model.segments.at(-1);
 
   return (
     <ThreadCwdContext value={cwd}>

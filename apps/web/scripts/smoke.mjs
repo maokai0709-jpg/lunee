@@ -405,7 +405,7 @@ try {
   await textOnScreen("Confirm?");
   assert.equal(await evaluate("window.completionNotifications"), 0, "startup idle status cannot send a completion notification");
   await visiblePoint('button[aria-label="Stop"]');
-  await waitFor(() => evaluate(`Boolean(document.querySelector('[role="img"][aria-label*="5h"][aria-label*="7d"]'))`), "both short rate-limit labels");
+  await waitFor(() => evaluate(`Boolean(document.querySelector('button[aria-label*="5h"][aria-label*="7d"]'))`), "both short rate-limit labels");
   await waitFor(() => evaluate(`document.querySelector('img[alt="Image"]')?.naturalWidth === 1`), "sent attachment");
   await textOnScreen("Fake stream");
   await click("textarea[data-composer]");

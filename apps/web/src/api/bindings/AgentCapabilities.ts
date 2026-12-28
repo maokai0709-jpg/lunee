@@ -24,4 +24,8 @@ sideQuestionHistory: boolean,
 /**
  * `agents.mentions` lists entries of the agent's own catalogue for the composer's `@` menu.
  */
-mentionTargets: boolean, sessionManagement: SessionManagement, autoDeny: boolean, };
+mentionTargets: boolean, sessionManagement: SessionManagement, autoDeny: boolean, 
+/**
+ * Supports isolated, non-persisted commit message generation from a diff.
+ */
+commitMessage: boolean, };

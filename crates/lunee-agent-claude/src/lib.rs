@@ -284,6 +284,7 @@ impl Agent for ClaudeAgent {
             auth: account_info(None, base_url.as_deref(), false),
             capabilities: AgentCapabilities {
                 auto_deny: true,
+                commit_message: true,
                 image_input: true,
                 mid_turn_input: true,
                 resume: true,
@@ -332,6 +333,7 @@ impl Agent for ClaudeAgent {
             auth: account_info(account, base_url.as_deref(), auth_required),
             capabilities: AgentCapabilities {
                 auto_deny: true,
+                commit_message: true,
                 image_input: true,
                 mid_turn_input: true,
                 resume: true,
@@ -670,15 +672,22 @@ impl Agent for ClaudeAgent {
             &request,
             model.as_deref(),
             strict_mcp,
+            false,
         )
         .await;
         match first {
             Ok(title) => Ok(title),
             Err(_) if model.is_some() => {
-                run_claude_title(&base, &self.projects, &request, None, strict_mcp).await
+                run_claude_title(&base, &self.projects, &request, None, strict_mcp, false).await
             }
             Err(error) => Err(error),
         }
+    }
+
+    async fn generate_text(&self, prompt: &str) -> Result<String> {
+        let base = self.spawn_spec()?.clone();
+        let strict_mcp = !has_managed_mcp_config();
+        run_claude_title(&base, &self.projects, prompt, None, strict_mcp, true).await
     }
 
     async fn shutdown(&self) {
@@ -729,6 +738,7 @@ async fn run_claude_title(
     prompt: &str,
     model: Option<&str>,
     strict_mcp: bool,
+    raw: bool,
 ) -> Result<String> {
     let dir = EphemeralDir::create("lunee-claude-title").map_err(|error| {
         AgentError::new(
@@ -818,7 +828,47 @@ async fn run_claude_title(
             ));
         }
     }
-    parse_claude_title(&collected)
+    if raw {
+        parse_claude_raw(&collected)
+    } else {
+        parse_claude_title(&collected)
+    }
+}
+
+fn parse_claude_raw(stdout: &str) -> Result<String> {
+    if let Some(error) = claude_json_error(stdout) {
+        return Err(AgentError::new(ErrorCode::AgentUnavailable, error));
+    }
+    let parsed: Value = serde_json::from_str(stdout.trim()).map_err(|_| {
+        AgentError::new(
+            ErrorCode::AgentUnavailable,
+            "Claude Code returned invalid output",
+        )
+    })?;
+    let rows: Vec<&Value> = match parsed.as_array() {
+        Some(items) => items.iter().collect(),
+        None => vec![&parsed],
+    };
+    let text = rows
+        .into_iter()
+        .rev()
+        .find_map(|row| {
+            (string(row, "type") == Some("result") || rows_has_single_result(row))
+                .then(|| string(row, "result"))
+                .flatten()
+        })
+        .ok_or_else(|| {
+            AgentError::new(
+                ErrorCode::AgentUnavailable,
+                "Claude Code returned empty output",
+            )
+        })?;
+    lunee_agent_api::clean_commit_message(text).ok_or_else(|| {
+        AgentError::new(
+            ErrorCode::AgentUnavailable,
+            "Claude Code returned empty output",
+        )
+    })
 }
 
 fn claude_json_error(stdout: &str) -> Option<String> {

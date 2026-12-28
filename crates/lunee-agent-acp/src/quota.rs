@@ -16,11 +16,22 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use crate::mapping::{array, timestamp};
 
+/// How a quota command exchanges messages with the agent binary.
+#[derive(Clone, Copy)]
+enum QuotaProtocol {
+    /// Run `args`, read a single JSON value from stdout, and wait for exit 0.
+    StdoutJson,
+    /// Speak Qoder SDK daemon control frames (`daemon.initialize` → `daemon.get_usage_info`).
+    QoderSdkDaemon,
+}
+
 /// A native command that prints account quota, and how to read its output.
 #[derive(Clone, Copy)]
 pub struct QuotaCommand {
     pub args: &'static [&'static str],
     pub parse: fn(&Value) -> Vec<RateLimit>,
+    protocol: QuotaProtocol,
+    extra_env: &'static [(&'static str, &'static str)],
     #[cfg(windows)]
     windows_env: &'static [(&'static str, &'static str)],
 }
@@ -31,8 +42,21 @@ impl QuotaCommand {
     pub const ANTIGRAVITY: Self = Self {
         args: &["--log-file", NULL_DEVICE, "usage", "--json"],
         parse: antigravity_usage,
+        protocol: QuotaProtocol::StdoutJson,
+        extra_env: &[],
         #[cfg(windows)]
         windows_env: &[("AGY_CLI_DISABLE_AUTO_UPDATE", "true")],
+    };
+
+    /// `qoderclicn --sdk` / `qodercli --sdk` daemon control query (`daemon.get_usage_info`).
+    /// Uses the CLI's own built-in sign-in without starting a conversation or reading tokens.
+    pub const QODER: Self = Self {
+        args: &["--sdk"],
+        parse: qoder_usage,
+        protocol: QuotaProtocol::QoderSdkDaemon,
+        extra_env: &[("QODER_AGENT_SDK_DAEMON", "1")],
+        #[cfg(windows)]
+        windows_env: &[],
     };
 }
 
@@ -78,6 +102,12 @@ impl QuotaReader {
         }
         let mut spec = spec.clone();
         spec.args = self.command.args.iter().map(Into::into).collect();
+        spec.env.extend(
+            self.command
+                .extra_env
+                .iter()
+                .map(|&(key, value)| (key.into(), value.into())),
+        );
         #[cfg(windows)]
         spec.env.extend(
             self.command
@@ -85,7 +115,11 @@ impl QuotaReader {
                 .iter()
                 .map(|&(key, value)| (key.into(), value.into())),
         );
-        let reading = run(spec).await.and_then(|output| {
+        let output = match self.command.protocol {
+            QuotaProtocol::StdoutJson => run(spec).await,
+            QuotaProtocol::QoderSdkDaemon => run_qoder_sdk(spec).await,
+        };
+        let reading = output.and_then(|output| {
             let limits = (self.command.parse)(&serde_json::from_str(output.trim()).ok()?);
             let observed = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -122,6 +156,178 @@ async fn run(spec: SpawnSpec) -> Option<String> {
         let _ = process.kill().await;
     }
     output
+}
+
+async fn run_qoder_sdk(spec: SpawnSpec) -> Option<String> {
+    let (process, mut stdout) = Process::spawn(spec, Arc::new(WireLog::new(0))).ok()?;
+    let init = serde_json::json!({
+        "type": "control_request",
+        "request_id": "q1",
+        "request": {
+            "type": "daemon.initialize",
+            "daemon_protocol_version": 2,
+            "sdk_version": "1.0.58",
+            "capabilities": ["multi_session_v2"],
+            "auth": { "type": "qodercli" }
+        }
+    });
+    let usage = serde_json::json!({
+        "type": "control_request",
+        "request_id": "q2",
+        "request": { "type": "daemon.get_usage_info" }
+    });
+    let result = tokio::time::timeout(TIMEOUT, async {
+        process.send_line(init.to_string()).await.ok()?;
+        let mut initialized = false;
+        let mut seen = 0usize;
+        while let Some(line) = stdout.recv().await {
+            let line = line.ok()?;
+            seen += line.len();
+            if seen > MAX_OUTPUT_BYTES {
+                return None;
+            }
+            let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
+                continue;
+            };
+            let response = &value["response"];
+            if response["request_id"].as_str() == Some("q1") && !initialized {
+                if response["subtype"].as_str() != Some("success") {
+                    return None;
+                }
+                initialized = true;
+                process.send_line(usage.to_string()).await.ok()?;
+            } else if response["request_id"].as_str() == Some("q2") {
+                if response["subtype"].as_str() != Some("success") {
+                    return None;
+                }
+                let data = response.get("response").and_then(|r| r.get("usage"))?;
+                return serde_json::to_string(data).ok();
+            }
+        }
+        None
+    })
+    .await
+    .ok()
+    .flatten();
+    let _ = process.kill().await;
+    result
+}
+
+const MAX_RESET_MILLIS: i64 = 4_102_444_800_000;
+
+fn format_credit_number(value: f64) -> String {
+    if value.fract().abs() < 0.005 {
+        format!("{}", value.round() as i64)
+    } else {
+        format!("{value:.1}")
+    }
+}
+
+fn qoder_bucket(label: &str, value: &Value, org: bool) -> Option<RateLimit> {
+    let obj = value.as_object()?;
+    let used = obj.get("used").and_then(Value::as_f64).unwrap_or(0.0);
+    let remaining = obj.get("remaining").and_then(Value::as_f64);
+    let total = if org {
+        remaining
+            .map(|rem| used + rem)
+            .or_else(|| obj.get("total").and_then(Value::as_f64))
+            .or_else(|| obj.get("cap").and_then(Value::as_f64))
+    } else {
+        obj.get("total")
+            .and_then(Value::as_f64)
+            .or_else(|| obj.get("cap").and_then(Value::as_f64))
+            .or_else(|| remaining.map(|rem| used + rem))
+    }?;
+    if !total.is_finite() || total <= 0.0 {
+        return None;
+    }
+    let used_percent = obj
+        .get("percentage")
+        .and_then(Value::as_f64)
+        .unwrap_or_else(|| (used / total) * 100.0)
+        .clamp(0.0, 100.0);
+    let unit = obj.get("unit").and_then(Value::as_str).unwrap_or("credits");
+    Some(RateLimit {
+        label: label.to_owned(),
+        used_percent,
+        resets_at: None,
+        detail: Some(format!(
+            "{} / {} {unit}",
+            format_credit_number(used),
+            format_credit_number(total)
+        )),
+    })
+}
+
+fn qoder_usage(value: &Value) -> Vec<RateLimit> {
+    let resets_at = value["expiresAt"]
+        .as_i64()
+        .filter(|&at| (1_000_000_000_000..=MAX_RESET_MILLIS).contains(&at));
+    let user_type = value["userType"].as_str().filter(|s| !s.is_empty());
+    let mut total_used = 0.0;
+    let mut total_cap = 0.0;
+    let mut counted = 0usize;
+    let mut pools = Vec::new();
+    for (key, label, org) in [
+        ("userQuota", "Plan credits", false),
+        ("addOnQuota", "Add-on credits", false),
+        ("orgResourcePackage", "Org credits", true),
+    ] {
+        let bucket = &value[key];
+        if let Some(mut entry) = qoder_bucket(label, bucket, org) {
+            entry.resets_at = resets_at;
+            if let Some(used) = bucket["used"].as_f64() {
+                total_used += used;
+            }
+            let cap = if org {
+                bucket["remaining"]
+                    .as_f64()
+                    .map(|rem| bucket["used"].as_f64().unwrap_or(0.0) + rem)
+                    .or_else(|| bucket["total"].as_f64())
+            } else {
+                bucket["total"].as_f64().or_else(|| bucket["cap"].as_f64())
+            };
+            if let Some(cap) = cap.filter(|&c| c > 0.0) {
+                total_cap += cap;
+                counted += 1;
+            }
+            pools.push(entry);
+        }
+    }
+    let mut limits = Vec::new();
+    if counted > 1 && total_cap > 0.0 {
+        let pct = value["totalUsagePercentage"]
+            .as_f64()
+            .unwrap_or_else(|| (total_used / total_cap) * 100.0)
+            .clamp(0.0, 100.0);
+        let detail = match user_type {
+            Some(plan) => format!(
+                "{} / {} credits · {plan}",
+                format_credit_number(total_used),
+                format_credit_number(total_cap)
+            ),
+            None => format!(
+                "{} / {} credits",
+                format_credit_number(total_used),
+                format_credit_number(total_cap)
+            ),
+        };
+        limits.push(RateLimit {
+            label: "Credits".to_owned(),
+            used_percent: pct,
+            resets_at,
+            detail: Some(detail),
+        });
+    } else if counted == 1 {
+        if let (Some(plan), Some(first)) = (user_type, pools.first_mut()) {
+            first.detail = Some(match first.detail.take() {
+                Some(d) => format!("{d} · {plan}"),
+                None => plan.to_owned(),
+            });
+        }
+    }
+    limits.extend(pools);
+    limits
 }
 
 /// Reads `agy usage --json`: model groups, each with a 5-hour and a weekly bucket reporting the
@@ -195,5 +401,41 @@ mod tests {
         assert_eq!(limits[2].resets_at, None);
         assert!(antigravity_usage(&json!({"status": "ERROR"})).is_empty());
         assert!(antigravity_usage(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn reads_qoder_usage_pools_and_ignores_sentinel_expiry() {
+        let output = json!({
+            "userType": "personal_standard",
+            "totalUsagePercentage": 1,
+            "expiresAt": 253_402_214_400_000_i64,
+            "userQuota": {"total": 0, "used": 0, "remaining": 0, "percentage": 0, "unit": "credits"},
+            "addOnQuota": {"total": 2500, "used": 0, "remaining": 2500, "percentage": 1, "unit": "credits"}
+        });
+        let limits = qoder_usage(&output);
+        assert_eq!(limits.len(), 1);
+        assert_eq!(limits[0].label, "Add-on credits");
+        assert!((limits[0].used_percent - 1.0).abs() < 1e-9);
+        assert_eq!(limits[0].resets_at, None);
+        assert_eq!(
+            limits[0].detail.as_deref(),
+            Some("0 / 2500 credits · personal_standard")
+        );
+
+        let multi = json!({
+            "userType": "pro",
+            "totalUsagePercentage": 25,
+            "expiresAt": 1_800_000_000_000_i64,
+            "userQuota": {"total": 1000, "used": 200, "remaining": 800, "percentage": 20, "unit": "credits"},
+            "addOnQuota": {"total": 1000, "used": 300, "remaining": 700, "percentage": 30, "unit": "credits"}
+        });
+        let limits = qoder_usage(&multi);
+        assert_eq!(limits.len(), 3);
+        assert_eq!(limits[0].label, "Credits");
+        assert_eq!(limits[0].resets_at, Some(1_800_000_000_000));
+        assert_eq!(
+            limits[0].detail.as_deref(),
+            Some("500 / 2000 credits · pro")
+        );
     }
 }

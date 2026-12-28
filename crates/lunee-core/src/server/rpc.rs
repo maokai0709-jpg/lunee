@@ -752,6 +752,47 @@ async fn call(
             let cwd = workspace_cwd(state, client, &params.cwd)?;
             output(crate::workspace_git::commit(&cwd, &params).await?)
         }
+        "workspace.gitGenerateCommitMessage" => {
+            let params: GitGenerateCommitMessageParams = parse(params)?;
+            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let core = &state.core;
+            let settings = core.home.settings();
+            let agent_id = settings
+                .commit_message_agent
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    params
+                        .agent_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                })
+                .ok_or_else(|| bad_request("No agent configured for commit message generation"))?;
+            if !settings.agents.get(agent_id).is_some_and(|cfg| cfg.enabled) {
+                return Err(bad_request(format!("Agent is disabled: {agent_id}")));
+            }
+            let agent = core
+                .registry()
+                .get(agent_id)
+                .map_err(|_| bad_request(format!("Agent is unavailable: {agent_id}")))?;
+            let ctx = crate::workspace_git::commit_context(&cwd).await?;
+            let prompt = lunee_agent_api::commit_message_prompt(
+                ctx.staged,
+                &ctx.diff_stat,
+                &ctx.diff,
+                &ctx.recent_subjects,
+                &ctx.untracked,
+                params.language.as_deref(),
+            )
+            .ok_or_else(|| bad_request("No changes to summarize"))?;
+            let message = agent.generate_text(&prompt).await?;
+            output(GitGenerateCommitMessageResult {
+                message,
+                agent_id: agent_id.to_owned(),
+            })
+        }
         "workspace.gitPull" => {
             let params: WorkspacePathParams = parse(params)?;
             let cwd = workspace_cwd(state, client, &params.cwd)?;
@@ -1185,6 +1226,7 @@ fn management_patch(patch: &Value) -> bool {
             "idleReleaseMinutes" => value.is_u64(),
             "notifications" => value.is_object(),
             "systemPrompt" => value.is_string() || value.is_null(),
+            "commitMessageAgent" => value.is_string() || value.is_null(),
             "agents" => value.as_object().is_some_and(|agents| {
                 agents.values().all(|agent| {
                     agent
@@ -1211,6 +1253,9 @@ fn management_never_accepts_launch_configuration() {
     assert!(management_patch(&json!({"systemPrompt":"be concise"})));
     assert!(management_patch(&json!({"systemPrompt":null})));
     assert!(!management_patch(&json!({"systemPrompt":123})));
+    assert!(management_patch(&json!({"commitMessageAgent":"qoder-cn"})));
+    assert!(management_patch(&json!({"commitMessageAgent":null})));
+    assert!(!management_patch(&json!({"commitMessageAgent":123})));
     assert!(!management_patch(
         &json!({"idleReleaseMinutes":5, "port":5})
     ));

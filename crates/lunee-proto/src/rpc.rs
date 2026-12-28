@@ -1258,6 +1258,27 @@ pub struct GitOpResult {
     pub status: GitStatusResult,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GitGenerateCommitMessageParams {
+    pub cwd: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub language: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GitGenerateCommitMessageResult {
+    pub message: String,
+    pub agent_id: String,
+}
+
 // --- workspace file explorer & editor ---------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -2145,6 +2166,10 @@ pub struct Settings {
     /// Optional global system prompt sent when starting a new session.
     /// Empty or omitted sends nothing.
     pub system_prompt: Option<String>,
+    /// Agent id used to generate Git commit messages from diffs.
+    /// `None` uses the current conversation's agent.
+    #[serde(default)]
+    pub commit_message_agent: Option<String>,
 }
 
 #[test]
@@ -2172,6 +2197,7 @@ impl Default for Settings {
             voice: VoiceSettings::default(),
             auto_title: false,
             system_prompt: None,
+            commit_message_agent: None,
         }
     }
 }

@@ -4,13 +4,14 @@
 //! session's project directory from Qoder CN's own session files.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
 
 use lunee_agent_api::{SessionRecord, Transcript};
+use lunee_proto::TokenUsage;
 use serde_json::Value;
 
 use crate::{
@@ -247,6 +248,10 @@ fn is_tool_result_only(content: &Value) -> bool {
     })
 }
 
+fn positive_credit(value: &Value) -> Option<f64> {
+    value.as_f64().filter(|&v| v.is_finite() && v > 0.0)
+}
+
 fn read_all_turns(path: &Path) -> Vec<TurnFacts> {
     let Ok(data) = fs::read_to_string(path) else {
         return Vec::new();
@@ -255,6 +260,15 @@ fn read_all_turns(path: &Path) -> Vec<TurnFacts> {
     let mut current: Option<TurnFacts> = None;
     let mut active_model: Option<String> = None;
     let mut active_effort: Option<String> = None;
+    let mut seen_ids = HashSet::<String>::new();
+    let mut turn_credits = 0.0;
+    let finalize = |mut turn: TurnFacts, credits: f64| -> TurnFacts {
+        if credits > 0.0 {
+            let usage = turn.usage.get_or_insert_with(TokenUsage::default);
+            usage.credits = Some(credits);
+        }
+        turn
+    };
     for line in data.lines() {
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
             continue;
@@ -277,7 +291,9 @@ fn read_all_turns(path: &Path) -> Vec<TurnFacts> {
                     continue;
                 }
                 if let Some(prev) = current.take() {
-                    turns.push(prev);
+                    turns.push(finalize(prev, turn_credits));
+                    seen_ids.clear();
+                    turn_credits = 0.0;
                 }
                 current = Some(TurnFacts {
                     user_ts: ts,
@@ -306,14 +322,41 @@ fn read_all_turns(path: &Path) -> Vec<TurnFacts> {
                 if turn.effort.is_none() {
                     turn.effort.clone_from(&active_effort);
                 }
+                if let Some(credits) = positive_credit(&entry["message"]["usage"]["credits"]) {
+                    let counted = entry["message"]["id"]
+                        .as_str()
+                        .filter(|id| !id.is_empty())
+                        .is_none_or(|id| seen_ids.insert(id.to_owned()));
+                    if counted {
+                        turn_credits += credits;
+                    }
+                }
             }
             _ => {}
         }
     }
     if let Some(last) = current {
-        turns.push(last);
+        turns.push(finalize(last, turn_credits));
     }
     turns
+}
+
+pub(crate) async fn last_turn_credits(spec: &SpawnSpec, native_id: &str) -> Option<f64> {
+    if !valid_id(native_id) {
+        return None;
+    }
+    let root = projects_root(spec)?;
+    let id = native_id.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let (path, _) = find_session(&root, &id)?;
+        read_all_turns(&path)
+            .last()
+            .and_then(|turn| turn.usage.as_ref()?.credits)
+            .filter(|&credits| credits.is_finite() && credits > 0.0)
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 pub(crate) async fn enrich_replay(spec: &SpawnSpec, native_id: &str, transcript: &mut Transcript) {
@@ -340,21 +383,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn enrich_replay_reads_qoder_timestamps_model_and_effort() {
+    fn enrich_replay_reads_qoder_timestamps_model_effort_and_credits() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("qoder.jsonl");
         let lines = [
             r#"{"type":"runtime-config","model":"mmodel_latest","reasoningEffort":"high","timestamp":1797231214313}"#,
             r#"{"type":"user","isSidechain":false,"timestamp":"2026-12-14T06:53:34.000Z","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}"#,
-            r#"{"type":"user","isSidechain":false,"timestamp":"2026-12-14T06:53:36.000Z","message":{"role":"user","content":[{"type":"tool_result","content":"ok"}]}}"#,
-            r#"{"type":"assistant","isSidechain":false,"timestamp":"2026-12-14T06:53:39.000Z","message":{"role":"assistant","model":"mmodel_latest","content":[{"type":"text","text":"done"}]}}"#,
+            r#"{"type":"assistant","isSidechain":false,"timestamp":"2026-12-14T06:53:36.000Z","message":{"id":"m1","role":"assistant","model":"mmodel_latest","usage":{"credits":1.25,"original_credits":2.0},"content":[{"type":"text","text":"step1"}]}}"#,
+            r#"{"type":"assistant","isSidechain":false,"timestamp":"2026-12-14T06:53:37.000Z","message":{"id":"m1","role":"assistant","model":"mmodel_latest","usage":{"credits":1.25,"original_credits":2.0},"content":[{"type":"text","text":"step1-dup"}]}}"#,
+            r#"{"type":"user","isSidechain":false,"timestamp":"2026-12-14T06:53:38.000Z","message":{"role":"user","content":[{"type":"tool_result","content":"ok"}]}}"#,
+            r#"{"type":"assistant","isSidechain":false,"timestamp":"2026-12-14T06:53:39.000Z","message":{"id":"m2","role":"assistant","model":"mmodel_latest","usage":{"credits":0.5,"original_credits":0.8},"content":[{"type":"text","text":"done"}]}}"#,
+            r#"{"type":"user","isSidechain":false,"timestamp":"2026-12-14T06:53:40.000Z","message":{"role":"user","content":[{"type":"text","text":"no-credit"}]}}"#,
+            r#"{"type":"assistant","isSidechain":false,"timestamp":"2026-12-14T06:53:41.000Z","message":{"id":"m3","role":"assistant","model":"mmodel_latest","content":[{"type":"text","text":"ok"}]}}"#,
         ];
         fs::write(&path, lines.join("\n")).unwrap();
         let turns = read_all_turns(&path);
-        assert_eq!(turns.len(), 1);
+        assert_eq!(turns.len(), 2);
         assert!(turns[0].completed);
         assert_eq!(turns[0].end_ts.unwrap() - turns[0].user_ts.unwrap(), 5_000);
         assert_eq!(turns[0].model.as_deref(), Some("mmodel_latest"));
         assert_eq!(turns[0].effort.as_deref(), Some("high"));
+        assert_eq!(turns[0].usage.as_ref().and_then(|u| u.credits), Some(1.75));
+        assert!(turns[1].usage.is_none());
     }
 }

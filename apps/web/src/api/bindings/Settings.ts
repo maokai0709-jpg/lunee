@@ -43,4 +43,9 @@ autoTitle: boolean,
  * Optional global system prompt sent when starting a new session.
  * Empty or omitted sends nothing.
  */
-systemPrompt: string | null, };
+systemPrompt: string | null, 
+/**
+ * Agent id used to generate Git commit messages from diffs.
+ * `None` uses the current conversation's agent.
+ */
+commitMessageAgent: string | null, };

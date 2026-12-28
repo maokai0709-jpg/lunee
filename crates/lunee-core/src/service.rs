@@ -780,7 +780,16 @@ impl Core {
             };
             tasks.spawn(async move {
                 let _guard = guard;
-                agent.info().await
+                let mut info = agent.info().await;
+                if info.id == "codebuddy" && info.installed && info.rate_limits.is_empty() {
+                    if let Some((limits, at)) =
+                        crate::rate_limits::read_codebuddy_quota(refresh).await
+                    {
+                        info.rate_limits = limits;
+                        info.rate_limits_updated_at = Some(at);
+                    }
+                }
+                info
             });
         }
         let stream_progress = !refresh
@@ -869,11 +878,22 @@ impl Core {
         tokio::spawn(async move {
             let mut tasks = tokio::task::JoinSet::new();
             for (id, agent, epoch) in targets {
-                tasks.spawn(async move { (id, epoch, agent.rate_limits().await) });
+                tasks.spawn(async move {
+                    let reading = match agent.rate_limits().await {
+                        Some(reading) => Some(reading),
+                        None if id == "codebuddy" => {
+                            crate::rate_limits::read_codebuddy_quota(false).await
+                        }
+                        None => None,
+                    };
+                    (id, epoch, reading)
+                });
             }
-            while let Some(Ok((id, epoch, Some((limits, _))))) = tasks.join_next().await {
-                if !core.is_shutting_down() && core.agent_config_epoch(&id) == epoch {
-                    core.record_agent_rate_limits(&id, limits);
+            while let Some(result) = tasks.join_next().await {
+                if let Ok((id, epoch, Some((limits, _)))) = result {
+                    if !core.is_shutting_down() && core.agent_config_epoch(&id) == epoch {
+                        core.record_agent_rate_limits(&id, limits);
+                    }
                 }
             }
         });

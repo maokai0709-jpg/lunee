@@ -132,6 +132,7 @@ impl Agent for CodexAgent {
             },
             capabilities: AgentCapabilities {
                 auto_deny: true,
+                commit_message: true,
                 image_input: true,
                 mid_turn_input: true,
                 resume: true,
@@ -576,15 +577,25 @@ impl Agent for CodexAgent {
             model.as_deref(),
             effort.as_deref(),
             &mcp_servers,
+            false,
         )
         .await;
         match first {
             Ok(title) => Ok(title),
             Err(_) if model.is_some() => {
-                run_codex_title(&base, &request, None, None, &mcp_servers).await
+                run_codex_title(&base, &request, None, None, &mcp_servers, false).await
             }
             Err(error) => Err(error),
         }
+    }
+
+    async fn generate_text(&self, prompt: &str) -> Result<String> {
+        let base = self
+            .spec
+            .as_ref()
+            .ok_or_else(|| unavailable(self.missing_binary_message))?
+            .clone();
+        run_codex_title(&base, prompt, None, None, &[], true).await
     }
 
     async fn shutdown(&self) {
@@ -616,6 +627,7 @@ async fn run_codex_title(
     model: Option<&str>,
     effort: Option<&str>,
     mcp_servers: &[String],
+    raw: bool,
 ) -> Result<String> {
     let dir = EphemeralDir::create("lunee-codex-title").map_err(|error| {
         unavailable(format!("Could not prepare Codex title workspace: {error}"))
@@ -726,8 +738,14 @@ async fn run_codex_title(
         }
     }
     let text = std::fs::read_to_string(&output_path)
-        .map_err(|_| unavailable("Codex did not write a title"))?;
-    lunee_agent_api::clean_title(&text).ok_or_else(|| unavailable("Codex returned an empty title"))
+        .map_err(|_| unavailable("Codex did not write output"))?;
+    if raw {
+        lunee_agent_api::clean_commit_message(&text)
+            .ok_or_else(|| unavailable("Codex returned empty output"))
+    } else {
+        lunee_agent_api::clean_title(&text)
+            .ok_or_else(|| unavailable("Codex returned an empty title"))
+    }
 }
 
 fn auth_methods(requirements: &Value) -> Vec<AuthMethod> {
