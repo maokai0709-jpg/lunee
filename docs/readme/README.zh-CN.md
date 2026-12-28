@@ -47,9 +47,33 @@
 - **固定项目与跨工具历史。** 添加并固定项目目录，即使暂无会话也不会消失；支持跨工具全文检索（含中文）、查看关联子会话以及任意会话的原始通信日志。
 - **轻量原生与清晰数据边界。** 单一 Rust 核心 + 系统 WebView（无 Electron、无内置 Node/Chromium）。Lunee 自身数据仅写入 `~/.lunee`（可用 `LUNEE_HOME` 覆盖），其他工具的数据只读访问，不污染项目目录，退出时清理受管子进程。
 - **用量限额与每轮积分。** 输入框限额弹窗与左下角多 Agent 用量总览均支持点击打开和手动刷新；支持 **Antigravity**、**Qoder CN**、**CodeBuddy** 账号额度读取，并从 **Qoder CN** / **CodeBuddy** 原生会话记录提取每轮实际扣费积分。
-- **日常体验细节。** 10 套内置与自定义主题、8 种界面语言、底部主机系统资源监控、运行中底部持续加载动画与耗时计时、右侧栏关闭重开记住上次标签页、可选离线语音输入，以及窗口内远程主机切换。
+- **悬浮玻璃 UI 与设置 2.0。** 三栏圆角毛玻璃悬浮布局与间隙拖动条、左侧分组搜索设置导航与 3 档玻璃通透度切换、4 套素纸 + 4 套鲜活 + 3 套壁纸玻璃主题、提交图与行内代码跟随主题色、官方矢量重构彩色 Agent 图标、8 种界面语言、底部主机系统资源监控、可选离线语音输入与窗口内远程主机切换。
+- **ACP 选项直出、图片持久化与通用删除。** 新建 ACP 会话自动准备选项（取消「首条消息后才能查看」限制），手动刷新丢弃旧准备会话并同步更新模型与可用积分倍率；用户发送图片统一持久化至 `~/.lunee/attachments/sent/`（跨重启保留，并支持本地图片魔数校验内联）；无单条删除接口的 Agent 也支持在 Lunee 内永久移除并说明范围。
 
 ## 支持的 Agent
+
+<p align="center">
+  <img src="../../apps/web/src/assets/agents/claude.svg" width="28" height="28" alt="Claude Code">&nbsp;&nbsp;
+  <img src="../../apps/web/src/assets/agents/codex.svg" width="28" height="28" alt="Codex">&nbsp;&nbsp;
+  <img src="../../apps/web/src/assets/agents/antigravity.svg" width="28" height="28" alt="Antigravity">&nbsp;&nbsp;
+  <img src="../../apps/web/src/assets/agents/codebuddy.svg" width="28" height="28" alt="CodeBuddy">&nbsp;&nbsp;
+  <img src="../../apps/web/src/assets/agents/qoder.svg" width="28" height="28" alt="Qoder CN">&nbsp;&nbsp;
+  <img src="../../apps/web/src/assets/agents/gemini.svg" width="28" height="28" alt="Gemini CLI">&nbsp;&nbsp;
+  <img src="../../apps/web/src/assets/agents/cursor.svg" width="28" height="28" alt="Cursor">&nbsp;&nbsp;
+  <img src="../../apps/web/src/assets/agents/devin.svg" width="28" height="28" alt="Devin">&nbsp;&nbsp;
+  <img src="../../apps/web/src/assets/agents/kiro.svg" width="28" height="28" alt="Kiro">&nbsp;&nbsp;
+  <img src="../../apps/web/src/assets/agents/qwen-code.svg" width="28" height="28" alt="Qwen Code">&nbsp;&nbsp;
+  <img src="../../apps/web/src/assets/agents/deepseek.svg" width="28" height="28" alt="DeepSeek Harness">&nbsp;&nbsp;
+  <img src="../../apps/web/src/assets/agents/copilot.svg" width="28" height="28" alt="GitHub Copilot">&nbsp;&nbsp;
+  <img src="../../apps/web/src/assets/agents/cline.svg" width="28" height="28" alt="Cline">&nbsp;&nbsp;
+  <img src="../../apps/web/src/assets/agents/goose.svg" width="28" height="28" alt="Goose">&nbsp;&nbsp;
+  <img src="../../apps/web/src/assets/agents/grok.svg" width="28" height="28" alt="Grok">&nbsp;&nbsp;
+  <img src="../../apps/web/src/assets/agents/kilo.svg" width="28" height="28" alt="Kilo">&nbsp;&nbsp;
+  <img src="../../apps/web/src/assets/agents/amp.svg" width="28" height="28" alt="Amp">&nbsp;&nbsp;
+  <img src="../../apps/web/src/assets/agents/vibe.svg" width="28" height="28" alt="Mistral Vibe">&nbsp;&nbsp;
+  <img src="../../apps/web/src/assets/agents/trae.svg" width="28" height="28" alt="TRAE CLI">&nbsp;&nbsp;
+  <img src="../../apps/web/src/assets/agents/rovo.svg" width="28" height="28" alt="Rovo CLI">
+</p>
 
 | 分类 | Agent | 接入方式 |
 |---|---|---|
@@ -136,11 +160,22 @@ cargo test --workspace
 - [贡献指南](../../CONTRIBUTING.md) — 开发流程与约定
 - [第三方许可说明](../../THIRD_PARTY_NOTICES.md) — 内置 `herdr-core` 许可信息
 
+## 内置壁纸玻璃主题
+
+<table>
+  <tr>
+    <td align="center"><img src="../../apps/web/src/assets/wallpapers/sunset.webp" width="260" alt="日落玻璃"><br><sub>日落玻璃 / Sunset Glass</sub></td>
+    <td align="center"><img src="../../apps/web/src/assets/wallpapers/fjord.webp" width="260" alt="峡湾薄雾"><br><sub>峡湾薄雾 / Fjord Mist</sub></td>
+    <td align="center"><img src="../../apps/web/src/assets/wallpapers/aurora.webp" width="260" alt="极光玻璃"><br><sub>极光玻璃 / Aurora Glass</sub></td>
+  </tr>
+</table>
+
 ## 致谢
 
-- [T3 Code](https://github.com/pingdotgg/t3code) — UI/UX 参考与 MIT 许可的展示组件（见 [apps/web/THIRD_PARTY_NOTICES.md](../../apps/web/THIRD_PARTY_NOTICES.md)）。
 - [Agent Client Protocol](https://agentclientprotocol.com) — 跨编码 Agent 的统一 stdio 协议。
 - [herdr-core](https://herdr.dev) — 桌面端内置的持久化终端侧车（Apache-2.0，包含 MIT 的 `libghostty-vt` 与 MIT / Apache-2.0 的 `simdutf`）。
+- [`@lobehub/icons-static-svg`](https://github.com/lobehub/lobe-icons)（MIT）与 [Simple Icons](https://simpleicons.org)（CC0）— 用于标识各 Agent 的矢量图标来源。
+- 少量 MIT 许可的基础 UI / 工具代码来源于 [T3 Code](https://github.com/pingdotgg/t3code)（T3 主题已在 0.1.5 全部移除；对应 MIT 许可声明仍依法保留于 [apps/web/THIRD_PARTY_NOTICES.md](../../apps/web/THIRD_PARTY_NOTICES.md)）。
 
 ## 许可证
 

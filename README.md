@@ -47,9 +47,33 @@ It launches the official agent binaries already installed on your machine, keeps
 - **Pinned projects & cross-tool history.** Pin workspace folders in the sidebar even before they have threads, search full transcripts across tools (including CJK), inspect linked child sessions, and open the raw protocol log drawer for any thread.
 - **Light native runtime & clean data boundaries.** One Rust core + OS WebView (no Electron or bundled Node/Chromium). Lunee writes its own state under `~/.lunee` (`LUNEE_HOME` overrides), reads vendor stores read-only, never modifies your project files silently, and cleans up managed child processes on exit.
 - **Usage limits & per-turn credits.** Click-to-open rate-limit popover in the composer and a bottom-left usage overview across agents — both with manual refresh. Reads account quota via native commands or read-only billing endpoints (including **Antigravity**, **Qoder CN**, and **CodeBuddy**), and shows native per-turn billed credits from **Qoder CN** and **CodeBuddy** transcripts.
-- **Polished everyday details.** 10 built-in & custom themes, 8 UI languages, live host system metrics footer, persistent bottom running indicator with elapsed timer, remembered right-dock tab across close/reopen, optional offline voice input, and in-window remote host switching.
+- **Floating glass UI & Settings 2.0.** Three-pane frosted glass layout with rounded panels and gap resize handles, grouped Settings sidebar with search and 3-step glass strength, 4 paper + 4 vivid + 3 wallpaper glass themes, theme-synced commit graph & inline code accents, official recolored agent SVG icons, 8 UI languages, live host system metrics footer, optional offline voice input, and in-window remote host switching.
+- **Direct ACP options, persistent images & session delete.** Automatically prepares options when opening a new thread with ACP agents, discards stale prepared sessions on manual refresh (updating model lists and available credit multipliers), persists user-sent images under `~/.lunee/attachments/sent/` across restarts (plus local-image hydration), and allows removing conversations from Lunee even when an agent offers no single-session delete command.
 
 ## Supported agents
+
+<p align="center">
+  <img src="apps/web/src/assets/agents/claude.svg" width="28" height="28" alt="Claude Code">&nbsp;&nbsp;
+  <img src="apps/web/src/assets/agents/codex.svg" width="28" height="28" alt="Codex">&nbsp;&nbsp;
+  <img src="apps/web/src/assets/agents/antigravity.svg" width="28" height="28" alt="Antigravity">&nbsp;&nbsp;
+  <img src="apps/web/src/assets/agents/codebuddy.svg" width="28" height="28" alt="CodeBuddy">&nbsp;&nbsp;
+  <img src="apps/web/src/assets/agents/qoder.svg" width="28" height="28" alt="Qoder CN">&nbsp;&nbsp;
+  <img src="apps/web/src/assets/agents/gemini.svg" width="28" height="28" alt="Gemini CLI">&nbsp;&nbsp;
+  <img src="apps/web/src/assets/agents/cursor.svg" width="28" height="28" alt="Cursor">&nbsp;&nbsp;
+  <img src="apps/web/src/assets/agents/devin.svg" width="28" height="28" alt="Devin">&nbsp;&nbsp;
+  <img src="apps/web/src/assets/agents/kiro.svg" width="28" height="28" alt="Kiro">&nbsp;&nbsp;
+  <img src="apps/web/src/assets/agents/qwen-code.svg" width="28" height="28" alt="Qwen Code">&nbsp;&nbsp;
+  <img src="apps/web/src/assets/agents/deepseek.svg" width="28" height="28" alt="DeepSeek Harness">&nbsp;&nbsp;
+  <img src="apps/web/src/assets/agents/copilot.svg" width="28" height="28" alt="GitHub Copilot">&nbsp;&nbsp;
+  <img src="apps/web/src/assets/agents/cline.svg" width="28" height="28" alt="Cline">&nbsp;&nbsp;
+  <img src="apps/web/src/assets/agents/goose.svg" width="28" height="28" alt="Goose">&nbsp;&nbsp;
+  <img src="apps/web/src/assets/agents/grok.svg" width="28" height="28" alt="Grok">&nbsp;&nbsp;
+  <img src="apps/web/src/assets/agents/kilo.svg" width="28" height="28" alt="Kilo">&nbsp;&nbsp;
+  <img src="apps/web/src/assets/agents/amp.svg" width="28" height="28" alt="Amp">&nbsp;&nbsp;
+  <img src="apps/web/src/assets/agents/vibe.svg" width="28" height="28" alt="Mistral Vibe">&nbsp;&nbsp;
+  <img src="apps/web/src/assets/agents/trae.svg" width="28" height="28" alt="TRAE CLI">&nbsp;&nbsp;
+  <img src="apps/web/src/assets/agents/rovo.svg" width="28" height="28" alt="Rovo CLI">
+</p>
 
 | Category | Agents | Integration |
 |---|---|---|
@@ -136,11 +160,22 @@ cargo test --workspace
 - [Contributing](CONTRIBUTING.md) — development workflow and guidelines
 - [Third-party notices](THIRD_PARTY_NOTICES.md) — bundled `herdr-core` license information
 
+## Built-in wallpaper glass themes
+
+<table>
+  <tr>
+    <td align="center"><img src="apps/web/src/assets/wallpapers/sunset.webp" width="260" alt="Sunset Glass"><br><sub>Sunset Glass</sub></td>
+    <td align="center"><img src="apps/web/src/assets/wallpapers/fjord.webp" width="260" alt="Fjord Mist"><br><sub>Fjord Mist</sub></td>
+    <td align="center"><img src="apps/web/src/assets/wallpapers/aurora.webp" width="260" alt="Aurora Glass"><br><sub>Aurora Glass</sub></td>
+  </tr>
+</table>
+
 ## Acknowledgements
 
-- [T3 Code](https://github.com/pingdotgg/t3code) — UI/UX baseline and MIT-licensed presentational components (see [apps/web/THIRD_PARTY_NOTICES.md](apps/web/THIRD_PARTY_NOTICES.md)).
 - [Agent Client Protocol](https://agentclientprotocol.com) — unified stdio protocol across coding agents.
 - [herdr-core](https://herdr.dev) — persistent terminal sidecar bundled with desktop releases (Apache-2.0; includes `libghostty-vt` under MIT and `simdutf` under MIT / Apache-2.0).
+- [`@lobehub/icons-static-svg`](https://github.com/lobehub/lobe-icons) (MIT) and [Simple Icons](https://simpleicons.org) (CC0) — source vector marks used to identify each agent.
+- MIT-licensed base UI/utility modules adapted from [T3 Code](https://github.com/pingdotgg/t3code) (T3 themes were removed in 0.1.5; remaining MIT notices are kept in [apps/web/THIRD_PARTY_NOTICES.md](apps/web/THIRD_PARTY_NOTICES.md)).
 
 ## License
 

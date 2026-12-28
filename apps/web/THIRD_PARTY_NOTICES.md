@@ -22,7 +22,7 @@ terminal or browser-preview code is included.
 | `src/components/chat/timelineScroll.ts` | Nested-scrollable target detection and live-follow interaction model adapted from `src/components/chat/timelineScrollTarget.ts` and `timelineViewport.ts`. |
 | `src/components/AgentIcon.tsx` | Official agent SVGs from `@lobehub/icons-static-svg` (MIT) and `simple-icons` (CC0), recolored and styled for Lunee. The marks belong to their owners and are used only to identify each agent. |
 | `src/components/QrCode.tsx` | QR path rendering from `src/components/ui/qr-code.tsx`. |
-| `src/styles/themes.ts` | The T3 Chat, Grove, Ocean, Ember and Iris palettes and the shape of the ThemeFile v1 JSON format that the importer accepts. |
+| `src/styles/themes.ts` | The shape of the ThemeFile v1 JSON format that the importer accepts. |
 | `src/lib/qrCode.ts` | T3 Code's vendored copy (`packages/shared/src/qrCode.ts`) of the Project Nayuki QR Code generator; its own MIT notice is kept in the file. |
 
 ```
