@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.1.1-7c5cdb">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.1.4-7c5cdb">
   <img alt="Rust" src="https://img.shields.io/badge/core-Rust-000000?logo=rust">
   <img alt="Tauri 2" src="https://img.shields.io/badge/desktop-Tauri%202-24C8DB?logo=tauri&logoColor=white">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue">
@@ -40,13 +40,14 @@
 - **`herdr-core` 持久化终端。** 桌面端发布包内置 [`herdr-core`](https://herdr.dev)（`hc`，Apache-2.0），并以 `portable-pty` 作为回退；终端会话在切换标签页和重连后继续保持，显式关闭标签页时清理进程。
 - **右侧多标签工作区（`文件 | Git | 终端`）：**
   - **文件：** 目录树浏览、内联查看与编辑（原子写入与修改时间冲突检测）、新建/重命名/复制/删除，以及沙盒 HTML 预览。
-  - **Git → 更改：** 支持 `未提交` / `全部` / `已提交` 切换，暂存/取消暂存、提交/追加提交、拉取/推送/同步、Stash、放弃更改、Unified/Split Diff、忽略空白、自动换行，以及可直接发回输入框的行内 Review 评论。
+  - **Git → 更改：** 支持 `未提交` / `全部` / `已提交` 切换，暂存/取消暂存、提交/追加提交、拉取/推送/同步、Stash、放弃更改、Unified/Split Diff、忽略空白、自动换行、可直接发回输入框的行内 Review 评论，**一键生成 Commit 信息**（仅用户点击触发、只回填输入框不自动提交，可在 **设置 → 对话** 中选择 **跟随当前对话** 或指定支持该能力的 Agent），以及**冲突检测与一键「用 AI 解决冲突」**（将冲突文件可见填入输入框）。
   - **Git → 提交图：** 紧凑单行错落 SVG 提交图（最多 10 条彩色并行泳道）、合并双环节点、本地/远端/标签彩色胶囊与 `+N` 折叠、关键词筛选，以及右侧 `⋯` 菜单（分离头指针检出、创建分支/标签、拣选、还原、软/混合/硬重置、在终端发起交互式变基、合并、变基、与 `HEAD` 比较、复制哈希/标题）。
   - **Git → 分支：** 新建、搜索、切换（工作区有改动时可一键自动 Stash 后切换）、合并、删除（会先安全移除干净的关联 worktree）。
   - **Git → PR：** 集成原生 `gh` / `glab`，查看 PR/MR 状态、创建与合并。
 - **固定项目与跨工具历史。** 添加并固定项目目录，即使暂无会话也不会消失；支持跨工具全文检索（含中文）、查看关联子会话以及任意会话的原始通信日志。
 - **轻量原生与清晰数据边界。** 单一 Rust 核心 + 系统 WebView（无 Electron、无内置 Node/Chromium）。Lunee 自身数据仅写入 `~/.lunee`（可用 `LUNEE_HOME` 覆盖），其他工具的数据只读访问，不污染项目目录，退出时清理受管子进程。
-- **日常体验细节。** 10 套内置与自定义主题、8 种界面语言、底部主机系统资源监控、点阵活动指示器、可选离线语音输入，以及窗口内远程主机切换。
+- **用量限额与每轮积分。** 输入框限额弹窗与左下角多 Agent 用量总览均支持点击打开和手动刷新；支持 **Antigravity**、**Qoder CN**、**CodeBuddy** 账号额度读取，并从 **Qoder CN** / **CodeBuddy** 原生会话记录提取每轮实际扣费积分。
+- **日常体验细节。** 10 套内置与自定义主题、8 种界面语言、底部主机系统资源监控、运行中底部持续加载动画与耗时计时、右侧栏关闭重开记住上次标签页、可选离线语音输入，以及窗口内远程主机切换。
 
 ## 支持的 Agent
 

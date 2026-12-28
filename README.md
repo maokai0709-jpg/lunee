@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.1.1-7c5cdb">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.1.4-7c5cdb">
   <img alt="Rust" src="https://img.shields.io/badge/core-Rust-000000?logo=rust">
   <img alt="Tauri 2" src="https://img.shields.io/badge/desktop-Tauri%202-24C8DB?logo=tauri&logoColor=white">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue">
@@ -40,13 +40,14 @@ It launches the official agent binaries already installed on your machine, keeps
 - **Persistent terminals powered by `herdr-core`.** Desktop release bundles include [`herdr-core`](https://herdr.dev) (`hc`, Apache-2.0) with a `portable-pty` fallback, so terminal sessions survive tab switches and reconnects and are cleaned up when you explicitly close the tab.
 - **Multi-tab workspace dock (`Files | Git | Terminal`):**
   - **Files:** directory explorer, inline file viewer & editor with atomic writes and modification-time conflict checks, create/rename/duplicate/delete, and sandboxed HTML preview.
-  - **Git → Changes:** switch between `uncommitted`, `all`, and `committed`; stage/unstage, commit/amend, pull/push/sync, stash, discard, unified/split diff, whitespace ignore, line wrap, and inline review comments sent straight to the composer.
+  - **Git → Changes:** switch between `uncommitted`, `all`, and `committed`; stage/unstage, commit/amend, pull/push/sync, stash, discard, unified/split diff, whitespace ignore, line wrap, inline review comments sent straight to the composer, **commit message generation** (user-triggered, fills the commit box without auto-committing; choose **Follow current thread** or a specific capable agent in **Settings → Threads**), and **conflict detection** with one-click visible handoff to the composer (`Use AI to resolve conflicts`).
   - **Git → Commit Graph:** compact single-line staggered SVG graph (up to 10 parallel colored lanes), merge rings, local/remote/tag pills with `+N` overflow, search filter, and a `⋯` action menu (detached checkout, create branch/tag, cherry-pick, revert, soft/mixed/hard reset, interactive rebase in terminal, merge, rebase, compare with `HEAD`, copy SHA/subject).
   - **Git → Branches:** create, search, switch (with optional auto-stash when dirty), merge, and delete (safely removing clean linked worktrees first).
   - **Git → PR:** native `gh` / `glab` status, PR/MR creation, and merge controls inside the Git panel.
 - **Pinned projects & cross-tool history.** Pin workspace folders in the sidebar even before they have threads, search full transcripts across tools (including CJK), inspect linked child sessions, and open the raw protocol log drawer for any thread.
 - **Light native runtime & clean data boundaries.** One Rust core + OS WebView (no Electron or bundled Node/Chromium). Lunee writes its own state under `~/.lunee` (`LUNEE_HOME` overrides), reads vendor stores read-only, never modifies your project files silently, and cleans up managed child processes on exit.
-- **Polished everyday details.** 10 built-in & custom themes, 8 UI languages, live host system metrics footer, dot-matrix activity indicators, optional offline voice input, and in-window remote host switching.
+- **Usage limits & per-turn credits.** Click-to-open rate-limit popover in the composer and a bottom-left usage overview across agents — both with manual refresh. Reads account quota via native commands or read-only billing endpoints (including **Antigravity**, **Qoder CN**, and **CodeBuddy**), and shows native per-turn billed credits from **Qoder CN** and **CodeBuddy** transcripts.
+- **Polished everyday details.** 10 built-in & custom themes, 8 UI languages, live host system metrics footer, persistent bottom running indicator with elapsed timer, remembered right-dock tab across close/reopen, optional offline voice input, and in-window remote host switching.
 
 ## Supported agents
 
