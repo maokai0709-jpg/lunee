@@ -244,7 +244,7 @@ fn qoder_bucket(label: &str, value: &Value, org: bool) -> Option<RateLimit> {
     let used_percent = obj
         .get("percentage")
         .and_then(Value::as_f64)
-        .unwrap_or_else(|| (used / total) * 100.0)
+        .unwrap_or((used / total) * 100.0)
         .clamp(0.0, 100.0);
     let unit = obj.get("unit").and_then(Value::as_str).unwrap_or("credits");
     Some(RateLimit {
@@ -298,7 +298,7 @@ fn qoder_usage(value: &Value) -> Vec<RateLimit> {
     if counted > 1 && total_cap > 0.0 {
         let pct = value["totalUsagePercentage"]
             .as_f64()
-            .unwrap_or_else(|| (total_used / total_cap) * 100.0)
+            .unwrap_or((total_used / total_cap) * 100.0)
             .clamp(0.0, 100.0);
         let detail = match user_type {
             Some(plan) => format!(
