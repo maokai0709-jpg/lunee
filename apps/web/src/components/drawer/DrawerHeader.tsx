@@ -10,7 +10,7 @@ export function DrawerHeader({ className, children }: { className?: string; chil
   const drag = useWindowDragProps();
   const chromeClass = useHeaderChromeClass("drawer");
   return (
-    <div {...drag} className={cn("@container flex h-(--workspace-topbar-height) shrink-0 items-center gap-2 border-b ps-4 pe-2", className, chromeClass)}>
+    <div {...drag} className={cn("@container flex h-(--workspace-topbar-height) shrink-0 items-center gap-2 border-b border-foreground/[0.06] ps-4 pe-2 dark:border-white/[0.07]", className, chromeClass)}>
       {children}
     </div>
   );

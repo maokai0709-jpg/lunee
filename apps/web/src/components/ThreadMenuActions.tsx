@@ -6,7 +6,7 @@ import { managementOf, resumeCommand } from "~/lib/sessionManagement";
 import { copyText } from "~/lib/utils";
 import { actions, useCanManageHost, useIsLocalDesktop, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
-import { MenuCheckboxItem, MenuItem, MenuItemHint, MenuSeparator } from "./ui/overlay";
+import { MenuCheckboxItem, MenuItem, MenuSeparator } from "./ui/overlay";
 
 export function copyThreadMarkdown(thread: ThreadSummary, agentName: string, t: ReturnType<typeof useT>) {
   void copyThreadAsMarkdown(thread, agentName)
@@ -136,20 +136,14 @@ export function ThreadDeleteMenuItem({
   onDelete: (thread: ThreadSummary) => void;
 }) {
   const t = useT();
-  const agents = useStore((s) => s.agents);
   const canManageHost = useCanManageHost();
   if (!canManageHost) return null;
-  const management = managementOf(agents, thread.agentId);
-  const agentName = agents.find((agent) => agent.id === thread.agentId)?.name ?? thread.agentId;
   return (
     <>
       <MenuSeparator />
-      <MenuItem destructive disabled={!management.delete} onClick={() => onDelete(thread)}>
+      <MenuItem destructive onClick={() => onDelete(thread)}>
         <Trash2Icon />
-        <span className="flex min-w-0 flex-col">
-          <span className="truncate">{t("thread.delete")}</span>
-          {!management.delete ? <MenuItemHint>{t("thread.deleteUnsupported", { agent: agentName })}</MenuItemHint> : null}
-        </span>
+        <span className="truncate">{t("thread.delete")}</span>
       </MenuItem>
     </>
   );

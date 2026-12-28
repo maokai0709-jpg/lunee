@@ -115,8 +115,7 @@ export function AgentModelPicker({
     !!focusedAgent &&
     focusedAgent.installed &&
     !focusedAgent.error &&
-    focusedAgent.auth.state !== "required" &&
-    (focusedAgent.kind !== "acp" || focusedAgent.capabilities.sessionManagement.delete);
+    focusedAgent.auth.state !== "required";
 
   const trimmedQuery = query.trim().toLowerCase();
   const searching = trimmedQuery.length > 0;

@@ -2,7 +2,7 @@ import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { CircleAlertIcon, CircleCheckIcon, InfoIcon, PanelLeftIcon, PanelLeftOpenIcon, WifiOffIcon, XIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useT } from "~/i18n";
-import { getDesktopChrome } from "~/lib/desktopChrome";
+import { getDesktopChrome, useDesktopChrome } from "~/lib/desktopChrome";
 import { samePath } from "~/lib/format";
 import { binding, type CommandId, formatShortcut, isBareShortcut, matchesShortcut, useBinding } from "~/lib/keyboard";
 import { cn, isMac, overlayOpen } from "~/lib/utils";
@@ -12,7 +12,7 @@ import { dismiss, toast, useToasts } from "~/state/toast";
 import { CommandPalette } from "./CommandPalette";
 import { EmptyState } from "./EmptyState";
 import { ImageLightbox } from "./ImageLightbox";
-import { SettingsView } from "./settings/SettingsView";
+import { SettingsSidebar, SettingsView } from "./settings/SettingsView";
 import { TerminalTabView } from "./TerminalTabView";
 
 const EditorTabView = lazy(() => import("./EditorTabView").then((m) => ({ default: m.EditorTabView })));
@@ -287,6 +287,11 @@ export function Shell() {
   }, []);
 
   const effectiveCollapsed = collapsed || previewCollapse;
+  const { chrome } = useDesktopChrome();
+  const isWinCustom = chrome === "custom";
+  const hasSplitDrawer = useStore((s) =>
+    Boolean(s.rightDrawer && (s.route.view === "thread" || s.route.view === "editor" || s.route.view === "terminal")),
+  );
   const sidebarWidth = dragWidth ?? savedWidth;
   const onSidebarPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || collapsed) return;
@@ -326,6 +331,7 @@ export function Shell() {
       ref={shellRef}
       className={cn(
         "relative top-[var(--lunee-viewport-top,0px)] flex h-[calc(var(--lunee-viewport-height,100dvh)-env(safe-area-inset-top))] min-h-0 w-full",
+        !isWinCustom && "md:gap-2 md:p-2",
         dragWidth !== null && "select-none",
       )}
     >
@@ -335,15 +341,20 @@ export function Shell() {
         inert={effectiveCollapsed}
         style={effectiveCollapsed ? undefined : { width: sidebarWidth }}
         className={cn(
-          "relative hidden h-full shrink-0 overflow-hidden border-sidebar-border bg-sidebar text-sidebar-foreground md:block",
-          dragWidth === null && "transition-[width,border-color] duration-200 ease-out",
-          effectiveCollapsed ? "w-0 border-r-0" : "border-r",
+          "sidebar-glass relative hidden h-full shrink-0 overflow-hidden text-sidebar-foreground md:block",
+          !isWinCustom && "md:rounded-[20px]",
+          dragWidth === null && "transition-[width,border-color,opacity] duration-200 ease-out",
+          effectiveCollapsed
+            ? cn("w-0 border-0 opacity-0", !isWinCustom && "md:-me-2")
+            : isWinCustom
+              ? "border-r border-white/40 dark:border-white/[0.08]"
+              : "border-sidebar-border/80 md:border md:border-white/55 dark:md:border-white/[0.11]",
         )}
       >
         <div className="h-full" style={{ width: sidebarWidth }}>
-          <SidebarContent />
+          {route.view === "settings" ? <SettingsSidebar section={route.section} /> : <SidebarContent />}
         </div>
-        {!collapsed ? (
+        {!collapsed && isWinCustom ? (
           <div
             role="separator"
             aria-orientation="vertical"
@@ -360,8 +371,39 @@ export function Shell() {
           />
         ) : null}
       </aside>
+      {!effectiveCollapsed && !isWinCustom ? (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t("drawer.resize")}
+          onPointerDown={onSidebarPointerDown}
+          onPointerMove={onSidebarPointerMove}
+          onPointerUp={onSidebarPointerUp}
+          onPointerCancel={onSidebarPointerUp}
+          onDoubleClick={() => setSidebarWidth(SIDEBAR_DEFAULT)}
+          className="group/resize relative z-20 -mx-2 hidden w-2 shrink-0 cursor-col-resize items-center justify-center md:flex"
+        >
+          <span
+            aria-hidden
+            className={cn(
+              "h-[calc(100%-3rem)] w-[3px] rounded-full transition-colors group-hover/resize:bg-ring/55",
+              dragWidth !== null && "bg-ring/70",
+            )}
+          />
+        </div>
+      ) : null}
       <MobileSidebar />
-      <main className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+      <main
+        className={cn(
+          "relative flex min-h-0 min-w-0 flex-1 flex-col",
+          hasSplitDrawer && !isWinCustom
+            ? "overflow-visible bg-transparent md:bg-transparent md:shadow-none md:backdrop-blur-none"
+            : cn(
+                "pane-glass overflow-hidden",
+                !isWinCustom && "md:rounded-[20px] md:border md:border-white/55 dark:md:border-white/[0.11]",
+              ),
+        )}
+      >
         {route.view === "thread" ? (
           <ThreadView key={route.threadId} threadId={route.threadId} />
         ) : route.view === "terminal" ? (

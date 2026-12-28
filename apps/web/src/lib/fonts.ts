@@ -7,6 +7,64 @@ export const DEFAULT_MONO_FONT_STACK =
 export const DEFAULT_SERIF_FONT_STACK =
   '"Iowan Old Style", "Georgia", "Noto Serif SC", "Songti SC", "STSong", serif';
 
+export interface FontPreset {
+  family: string;
+  label: string;
+  bundled?: boolean;
+}
+
+export const SANS_FONT_PRESETS: readonly FontPreset[] = [
+  { family: "Inter Variable", label: "Inter", bundled: true },
+  { family: "PingFang SC", label: "PingFang SC" },
+  { family: "Hiragino Sans GB", label: "Hiragino Sans GB" },
+  { family: "Microsoft YaHei UI", label: "Microsoft YaHei UI" },
+  { family: "Microsoft YaHei", label: "Microsoft YaHei" },
+  { family: "Noto Sans SC", label: "Noto Sans SC" },
+  { family: "Noto Sans CJK SC", label: "Noto Sans CJK SC" },
+  { family: "Source Han Sans SC", label: "Source Han Sans SC" },
+  { family: "Sarasa Gothic SC", label: "Sarasa Gothic SC" },
+  { family: "MiSans", label: "MiSans" },
+  { family: "HarmonyOS Sans SC", label: "HarmonyOS Sans SC" },
+  { family: "SF Pro Text", label: "SF Pro Text" },
+  { family: "Segoe UI", label: "Segoe UI" },
+  { family: "Roboto", label: "Roboto" },
+  { family: "Helvetica Neue", label: "Helvetica Neue" },
+  { family: "Arial", label: "Arial" },
+];
+
+export const MONO_FONT_PRESETS: readonly FontPreset[] = [
+  { family: "SF Mono", label: "SF Mono" },
+  { family: "Menlo", label: "Menlo" },
+  { family: "Monaco", label: "Monaco" },
+  { family: "JetBrains Mono", label: "JetBrains Mono" },
+  { family: "Fira Code", label: "Fira Code" },
+  { family: "Cascadia Code", label: "Cascadia Code" },
+  { family: "Cascadia Mono", label: "Cascadia Mono" },
+  { family: "Maple Mono", label: "Maple Mono" },
+  { family: "Sarasa Mono SC", label: "Sarasa Mono SC" },
+  { family: "Noto Sans Mono CJK SC", label: "Noto Sans Mono CJK SC" },
+  { family: "Source Code Pro", label: "Source Code Pro" },
+  { family: "Ubuntu Mono", label: "Ubuntu Mono" },
+  { family: "Consolas", label: "Consolas" },
+  { family: "Courier New", label: "Courier New" },
+];
+
+const BUNDLED_FONT_FAMILIES = new Set(
+  [...SANS_FONT_PRESETS, ...MONO_FONT_PRESETS]
+    .filter((preset) => preset.bundled)
+    .map((preset) => preset.family.toLowerCase()),
+);
+
+export function isBundledFontFamily(family: string): boolean {
+  return BUNDLED_FONT_FAMILIES.has(family.trim().toLowerCase());
+}
+
+export function fontPresetLabel(family: string): string | null {
+  const key = family.trim().toLowerCase();
+  const match = [...SANS_FONT_PRESETS, ...MONO_FONT_PRESETS].find((preset) => preset.family.toLowerCase() === key);
+  return match?.label ?? null;
+}
+
 function quoteFontFamilyName(name: string): string {
   const bare = name.trim();
   if (bare.length === 0 || /[\u0000-\u001f\u007f;{}]/.test(bare)) return "";
@@ -41,6 +99,7 @@ function probeWidth(fontList: string, text = FONT_PROBE_TEXT): number | null {
 export function isFontFamilyAvailable(family: string): boolean {
   const families = cssFontFamilies(family);
   if (families === null) return false;
+  if (isBundledFontFamily(family)) return true;
   if (/^(system-ui|sans-serif|serif|monospace|ui-monospace|-apple-system)$/i.test(families)) return true;
   try {
     for (const generic of ["monospace", "serif", "sans-serif"]) {

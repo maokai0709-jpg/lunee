@@ -28,7 +28,7 @@ export function Segmented<T extends string>({
   const hasSelected = options.some((option) => option.value === value);
 
   return (
-    <div className={cn("flex rounded-lg bg-input/40 p-0.5", disabled && "opacity-60", className)} role="radiogroup" aria-label={label}>
+    <div className={cn("flex rounded-xl border border-foreground/[0.06] bg-foreground/[0.045] p-0.5 dark:border-white/[0.07] dark:bg-white/[0.05]", disabled && "opacity-60", className)} role="radiogroup" aria-label={label}>
       {options.map((option, index) => {
         const selected = value === option.value;
         const focusable = selected || (!hasSelected && index === 0);
@@ -60,8 +60,8 @@ export function Segmented<T extends string>({
               }
             }}
             className={cn(
-              "flex h-7 items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none",
-              selected && "bg-background text-foreground shadow-xs dark:bg-input/72",
+              "flex h-7 items-center justify-center gap-1.5 rounded-[9px] px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground outline-none transition-[background-color,color,box-shadow] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none",
+              selected && "bg-popover text-foreground shadow-[0_1px_2px_rgb(35_25_15/8%),0_0_0_0.5px_rgb(35_25_15/6%)] dark:bg-white/[0.12] dark:shadow-[inset_0_1px_0_rgb(255_255_255/10%),0_1px_2px_rgb(0_0_0/30%)]",
             )}
           >
             {option.icon ? <option.icon className="size-3.5" /> : null}

@@ -157,6 +157,7 @@ export const ko: Record<MessageKey, string> = {
   "thread.deleteUnsupported": "{agent}에는 대화 하나만 삭제하는 기능이 없습니다",
   "thread.deleteTitle": "이 대화를 영구적으로 삭제할까요?",
   "thread.deleteBody": "{agent}가 자체 기록에서 이 대화를 삭제하므로 {agent}에서도 사라집니다. Lunee도 검색 기록, 초안, 이름, 진단 기록을 지웁니다. 프로젝트 파일은 그대로 남습니다.",
+  "thread.deleteBodyLocal": "{agent}에는 단일 대화 삭제 기능이 없어 Lunee에서만 영구 제거하며 검색 기록, 초안, 이름, 진단 기록 및 캐시된 이미지를 지웁니다. {agent}의 자체 기록과 프로젝트 파일은 그대로 남습니다.",
   "thread.deleteChildren": "연결된 백그라운드 하위 세션 {count}개와 초안도 영구 삭제됩니다.",
   "thread.deleteConfirm": "삭제",
   "thread.deleted": "대화를 삭제했습니다",
@@ -384,6 +385,46 @@ export const ko: Record<MessageKey, string> = {
   "raw.entries": "{n}줄",
 
   "settings.title": "설정",
+
+  "common.clear": "지우기",
+
+  "common.back": "뒤로",
+
+  "settings.group.basics": "기본",
+
+  "settings.group.workspace": "세션 및 AI",
+
+  "settings.group.system": "시스템",
+
+  "settings.search": "설정 검색…",
+
+  "settings.searchEmpty": "일치하는 설정이 없습니다.",
+
+  "settings.aiHelpers": "AI 도우미",
+
+  "settings.surfaceStyle": "유리 및 질감",
+
+  "settings.glassStrength": "유리 투명도",
+
+  "settings.glassStrengthHint": "플로팅 패널의 블러와 투명도를 조절합니다.",
+
+  "settings.glassStrength.clear": "투명",
+
+  "settings.glassStrength.balanced": "표준",
+
+  "settings.glassStrength.solid": "진하게",
+
+  "settings.typographyPreview": "미리보기",
+
+  "settings.typographyPreviewBody": "선명한 대화와 인라인 코드 미리보기:",
+
+  "settings.systemInfo": "호스트 및 프로토콜",
+
+  "usage.liveQuotas": "실시간 할당량",
+
+  "usage.historyStats": "기록 합계",
+
+  "usage.credits": "크레딧",
   "settings.agents": "에이전트",
   "settings.voice": "음성 입력",
   "settings.remote": "원격 액세스",
@@ -410,7 +451,6 @@ export const ko: Record<MessageKey, string> = {
   "usage.updatedNow": "방금 업데이트됨",
   "usage.routed": "{provider} 경유 · 로컬 계정 전용",
   "usage.cost": "비용",
-  "usage.credits": "크레딧",
   "usage.threads": "스레드",
   "usage.byAgent": "에이전트별",
   "usage.recent": "최근 스레드",
@@ -828,19 +868,21 @@ export const ko: Record<MessageKey, string> = {
   "settings.chatWidth.wide": "넓게",
   "settings.chatWidth.full": "전체",
   "settings.paperGrain": "종이 질감",
-  "settings.paperGrainHint": "창 위에 은은한 입자감을 더합니다. 웜 페이퍼와 양피지 테마에 잘 어울립니다.",
-  "theme.name.paper": "웜 페이퍼",
+  "settings.paperGrainHint": "창 위에 은은한 질감을 더합니다. 스틸 글라스와 양피지에 잘 어울립니다.",
+  "theme.name.paper": "스틸 글라스",
   "theme.name.parchment": "양피지",
   "theme.name.solarized": "Solarized",
   "theme.name.rosePine": "Rosé Pine",
-  "theme.name.default": "기본",
-  "theme.name.t3Chat": "T3 Chat",
-  "theme.name.grove": "Grove",
-  "theme.name.ocean": "Ocean",
-  "theme.name.ember": "Ember",
-  "theme.name.iris": "Iris",
+  "theme.name.sakura": "사쿠라",
+  "theme.name.matcha": "말차",
+  "theme.name.cobalt": "코발트",
+  "theme.name.amber": "앰버",
+  "theme.name.sunsetGlass": "노을 글라스",
+  "theme.name.fjordMist": "피오르드 안개",
+  "theme.name.auroraGlass": "오로라 글라스",
   "theme.category.paper": "종이 및 웜 톤",
-  "theme.category.t3": "T3 Code 및 클래식",
+  "theme.category.vivid": "비비드 팔레트",
+  "theme.category.wallpaper": "배경화면 글라스",
   "theme.category.custom": "사용자 지정",
   "theme.new": "새 테마",
   "theme.import": "JSON 가져오기",
@@ -999,7 +1041,7 @@ export const ko: Record<MessageKey, string> = {
   "settings.fontScale.xlarge": "아주 크게",
   "settings.typographyCode": "글꼴 및 코드",
   "settings.interfaceFont": "인터페이스 글꼴",
-  "settings.interfaceFontHint": "인터페이스 및 고딕 메시지에 사용할 글꼴 이름입니다. 비워 두면 기본값을 사용합니다.",
+  "settings.interfaceFontHint": "인터페이스와 메시지 본문에 사용할 사용자 지정 글꼴입니다. 비워 두면 기본값을 사용합니다.",
   "settings.codeFont": "고정폭 글꼴",
   "settings.codeFontHint": "코드 블록, 변경 내역, 파일 미리보기에 사용할 고정폭 글꼴입니다.",
   "settings.fontInvalid": "이 기기에서 해당 글꼴을 찾을 수 없습니다.",

@@ -10,7 +10,8 @@ use std::{
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use lunee_agent_api::Result;
-use lunee_proto::{rpc::Attachment, ContentBlock};
+use lunee_proto::{rpc::Attachment, ContentBlock, Item, ItemKind};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -24,6 +25,10 @@ pub(crate) const IMAGE_LIMIT: usize = 20 * 1024 * 1024;
 const MESSAGE_LIMIT: u64 = 24 * 1024 * 1024;
 const TOTAL_LIMIT: u64 = 256 * 1024 * 1024;
 const KEEP: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+const SENT_DIR: &str = "sent";
+const SENT_KEEP: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+const SENT_TOTAL_LIMIT: u64 = 256 * 1024 * 1024;
+const LOCAL_IMAGE_LIMIT: u64 = 8 * 1024 * 1024;
 const SCHEME: &str = "lunee-attachment:";
 const LOCAL: &str = "local";
 
@@ -179,11 +184,292 @@ pub(crate) fn prune(home: &Home) {
             .collect()
     });
     for entry in fs::read_dir(root(home)).into_iter().flatten().flatten() {
-        if !known.iter().any(|name| entry.file_name() == name.as_str()) {
+        let name = entry.file_name();
+        if name == SENT_DIR {
+            continue;
+        }
+        if !known.iter().any(|known| name == known.as_str()) {
             let _ = fs::remove_dir_all(entry.path());
         }
     }
     trim(home);
+    trim_sent(home);
+}
+
+fn sent_root(home: &Home) -> PathBuf {
+    root(home).join(SENT_DIR)
+}
+
+fn thread_sent_dir(home: &Home, thread_id: &str) -> PathBuf {
+    sent_root(home).join(folder_name(thread_id))
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct SentImage {
+    id: String,
+    mime_type: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct SentEntry {
+    text_key: String,
+    images: Vec<SentImage>,
+}
+
+fn text_key(content: &[ContentBlock]) -> String {
+    let mut hasher = Sha256::new();
+    let mut first = true;
+    for block in content {
+        if let ContentBlock::Text { text } = block {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if !first {
+                hasher.update(b"\n");
+            }
+            hasher.update(trimmed.as_bytes());
+            first = false;
+        }
+    }
+    format!("{:x}", hasher.finalize())
+}
+
+fn is_renderable_image(block: &ContentBlock) -> bool {
+    match block {
+        ContentBlock::Image { data: Some(_), .. } => true,
+        ContentBlock::Image { uri: Some(uri), .. } => {
+            let lower = uri.to_ascii_lowercase();
+            lower.starts_with("http://")
+                || lower.starts_with("https://")
+                || lower.starts_with("blob:")
+                || lower.starts_with("data:image/")
+        }
+        _ => false,
+    }
+}
+
+fn read_manifest(dir: &Path) -> Vec<SentEntry> {
+    fs::read(dir.join("manifest.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Persists user-sent inline images for a thread under `~/.lunee/attachments/sent/` so agents
+/// whose native `session/load` replay drops images still display them after a server restart.
+pub(crate) fn record_sent(home: &Home, thread_id: &str, content: &[ContentBlock]) {
+    let mut images = Vec::new();
+    let dir = thread_sent_dir(home, thread_id);
+    for block in content {
+        let ContentBlock::Image {
+            data: Some(encoded),
+            ..
+        } = block
+        else {
+            continue;
+        };
+        let Ok(bytes) = STANDARD.decode(encoded) else {
+            continue;
+        };
+        if bytes.is_empty() || bytes.len() > IMAGE_LIMIT {
+            continue;
+        }
+        let Some(mime_type) = image_type(&bytes) else {
+            continue;
+        };
+        let id = format!("{:x}", Sha256::digest(&bytes));
+        let target = dir.join(&id);
+        if fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        if !target.is_file() && atomic(&target, |file| file.write_all(&bytes)).is_err() {
+            continue;
+        }
+        images.push(SentImage {
+            id,
+            mime_type: mime_type.into(),
+        });
+    }
+    if images.is_empty() {
+        return;
+    }
+    let mut manifest = read_manifest(&dir);
+    manifest.push(SentEntry {
+        text_key: text_key(content),
+        images,
+    });
+    if let Ok(json) = serde_json::to_vec(&manifest) {
+        let _ = atomic(&dir.join("manifest.json"), |file| file.write_all(&json));
+    }
+    trim_sent(home);
+}
+
+fn hydrate_local_image(block: &mut ContentBlock) {
+    let ContentBlock::Image {
+        mime_type,
+        data,
+        uri,
+    } = block
+    else {
+        return;
+    };
+    if data.is_some() {
+        return;
+    }
+    let Some(raw) = uri.as_deref() else {
+        return;
+    };
+    let lower = raw.to_ascii_lowercase();
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("blob:")
+        || lower.starts_with("data:")
+    {
+        return;
+    }
+    let path = Path::new(raw.strip_prefix("file://").unwrap_or(raw));
+    if !path.is_absolute() {
+        return;
+    }
+    let Ok(meta) = fs::metadata(path) else {
+        return;
+    };
+    if !meta.is_file() || meta.len() == 0 || meta.len() > LOCAL_IMAGE_LIMIT {
+        return;
+    }
+    let Ok(bytes) = fs::read(path) else {
+        return;
+    };
+    let Some(kind) = image_type(&bytes) else {
+        return;
+    };
+    *mime_type = kind.into();
+    *data = Some(STANDARD.encode(bytes));
+    *uri = None;
+}
+
+/// Restores missing user images on a timeline page from `~/.lunee/attachments/sent/` and
+/// hydrates local-path image blocks (such as Codex `localImage`) after verifying image magic bytes.
+pub(crate) fn restore_images(
+    home: &Home,
+    thread_id: &str,
+    items: &mut [Item],
+    prior_user_keys: &[String],
+) {
+    let mut needs_sent = false;
+    for item in items.iter_mut() {
+        if let ItemKind::UserMessage { content } = &mut item.kind {
+            for block in content.iter_mut() {
+                hydrate_local_image(block);
+            }
+            if !content.iter().any(is_renderable_image) {
+                needs_sent = true;
+            }
+        }
+    }
+    if !needs_sent {
+        return;
+    }
+    let dir = thread_sent_dir(home, thread_id);
+    let manifest_path = dir.join("manifest.json");
+    if !manifest_path.is_file() {
+        return;
+    }
+    let manifest = read_manifest(&dir);
+    if manifest.is_empty() {
+        return;
+    }
+    let mut used = vec![false; manifest.len()];
+    for key in prior_user_keys {
+        if let Some((idx, _)) = manifest
+            .iter()
+            .enumerate()
+            .find(|(idx, entry)| !used[*idx] && entry.text_key == *key)
+        {
+            used[idx] = true;
+        }
+    }
+    for item in items {
+        let ItemKind::UserMessage { content } = &mut item.kind else {
+            continue;
+        };
+        if content.iter().any(is_renderable_image) {
+            continue;
+        }
+        let key = text_key(content);
+        let Some((idx, entry)) = manifest
+            .iter()
+            .enumerate()
+            .find(|(idx, entry)| !used[*idx] && entry.text_key == key)
+        else {
+            continue;
+        };
+        used[idx] = true;
+        for image in &entry.images {
+            if let Ok(bytes) = fs::read(dir.join(&image.id)) {
+                if let Some(kind) = image_type(&bytes) {
+                    content.push(ContentBlock::Image {
+                        mime_type: kind.into(),
+                        data: Some(STANDARD.encode(bytes)),
+                        uri: None,
+                    });
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn has_sent_manifest(home: &Home, thread_id: &str) -> bool {
+    thread_sent_dir(home, thread_id)
+        .join("manifest.json")
+        .is_file()
+}
+
+pub(crate) fn message_text_key(content: &[ContentBlock]) -> String {
+    text_key(content)
+}
+
+pub(crate) fn forget_threads(home: &Home, ids: &[String]) {
+    let base = sent_root(home);
+    for id in ids {
+        match fs::remove_dir_all(base.join(folder_name(id))) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                home.log(&format!("Could not remove cached sent images: {error}"));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn trim_sent(home: &Home) {
+    let mut dirs: Vec<_> = fs::read_dir(sent_root(home))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !path.is_dir() {
+                return None;
+            }
+            let modified = entry.metadata().ok()?.modified().ok();
+            let size: u64 = fs::read_dir(&path)
+                .ok()?
+                .flatten()
+                .filter_map(|file| file.metadata().ok().map(|m| m.len()))
+                .sum();
+            Some((modified, size, path))
+        })
+        .collect();
+    dirs.sort_by_key(|(modified, ..)| std::cmp::Reverse(*modified));
+    let cutoff = SystemTime::now().checked_sub(SENT_KEEP);
+    let mut total = 0;
+    for (modified, size, path) in dirs {
+        total += size;
+        if total > SENT_TOTAL_LIMIT || modified.zip(cutoff).is_none_or(|(at, cutoff)| at < cutoff) {
+            let _ = fs::remove_dir_all(path);
+        }
+    }
 }
 
 fn trim(home: &Home) {
@@ -346,5 +632,114 @@ mod tests {
         forget_device(&home, LOCAL);
         assert_eq!(fs::read_dir(root(&home)).unwrap().count(), 0);
         forget_device(&home, LOCAL);
+    }
+
+    #[test]
+    fn sent_images_restore_by_text_key_and_survive_prune_until_forgotten() {
+        let (_parent, home) = home();
+        let gif = b"GIF89a-second";
+        let sent_first = vec![
+            ContentBlock::Text {
+                text: "same prompt".into(),
+            },
+            ContentBlock::Image {
+                mime_type: "image/png".into(),
+                data: Some(STANDARD.encode(PNG)),
+                uri: None,
+            },
+        ];
+        let sent_second = vec![
+            ContentBlock::Text {
+                text: "same prompt".into(),
+            },
+            ContentBlock::Image {
+                mime_type: "image/gif".into(),
+                data: Some(STANDARD.encode(gif)),
+                uri: None,
+            },
+        ];
+        record_sent(&home, "t1", &sent_first);
+        record_sent(&home, "t1", &sent_second);
+        prune(&home);
+        assert!(has_sent_manifest(&home, "t1"));
+
+        let mut page = vec![Item {
+            id: "u2".into(),
+            ordinal: 2,
+            ts: None,
+            turn_id: None,
+            kind: ItemKind::UserMessage {
+                content: vec![ContentBlock::Text {
+                    text: "same prompt".into(),
+                }],
+            },
+        }];
+        let prior = vec![message_text_key(&sent_first)];
+        restore_images(&home, "t1", &mut page, &prior);
+        match &page[0].kind {
+            ItemKind::UserMessage { content } => {
+                assert_eq!(content.len(), 2);
+                assert!(matches!(
+                    &content[1],
+                    ContentBlock::Image { mime_type, data: Some(d), .. }
+                        if mime_type == "image/gif" && d == &STANDARD.encode(gif)
+                ));
+            }
+            _ => panic!("expected user message"),
+        }
+
+        // Restoring again does not duplicate an already-present image.
+        restore_images(&home, "t1", &mut page, &prior);
+        if let ItemKind::UserMessage { content } = &page[0].kind {
+            assert_eq!(content.len(), 2);
+        }
+
+        forget_threads(&home, &["t1".into()]);
+        assert!(!has_sent_manifest(&home, "t1"));
+    }
+
+    #[test]
+    fn hydrates_valid_local_images_and_ignores_non_images() {
+        let (parent, home) = home();
+        let real = parent.path().join("ok.png");
+        let fake = parent.path().join("fake.png");
+        fs::write(&real, PNG).unwrap();
+        fs::write(&fake, b"not-an-image").unwrap();
+        let mut items = vec![Item {
+            id: "u1".into(),
+            ordinal: 1,
+            ts: None,
+            turn_id: None,
+            kind: ItemKind::UserMessage {
+                content: vec![
+                    ContentBlock::Image {
+                        mime_type: String::new(),
+                        data: None,
+                        uri: Some(real.to_string_lossy().into_owned()),
+                    },
+                    ContentBlock::Image {
+                        mime_type: String::new(),
+                        data: None,
+                        uri: Some(fake.to_string_lossy().into_owned()),
+                    },
+                ],
+            },
+        }];
+        restore_images(&home, "t-local", &mut items, &[]);
+        if let ItemKind::UserMessage { content } = &items[0].kind {
+            assert!(matches!(
+                &content[0],
+                ContentBlock::Image { mime_type, data: Some(d), uri: None }
+                    if mime_type == "image/png" && d == &STANDARD.encode(PNG)
+            ));
+            assert!(matches!(
+                &content[1],
+                ContentBlock::Image {
+                    data: None,
+                    uri: Some(_),
+                    ..
+                }
+            ));
+        }
     }
 }

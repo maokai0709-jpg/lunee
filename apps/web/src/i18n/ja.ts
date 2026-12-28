@@ -157,6 +157,7 @@ export const ja: Record<MessageKey, string> = {
   "thread.deleteUnsupported": "{agent} には会話を個別に削除する機能がありません",
   "thread.deleteTitle": "この会話を完全に削除しますか？",
   "thread.deleteBody": "{agent} が自身の記録からこの会話を削除するため、{agent} 側からも消えます。Lunee も検索データ・下書き・名前・診断記録を消去します。プロジェクトのファイルはそのまま残ります。",
+  "thread.deleteBodyLocal": "{agent} には個別削除インターフェースがないため、Lunee からのみ完全に削除し、検索データ・下書き・名前・診断記録・キャッシュ画像を消去します。{agent} 自身の記録とプロジェクトファイルはそのまま残ります。",
   "thread.deleteChildren": "関連するバックグラウンドの子セッション（{count} 件）と下書きも完全に削除されます。",
   "thread.deleteConfirm": "削除",
   "thread.deleted": "会話を削除しました",
@@ -384,6 +385,46 @@ export const ja: Record<MessageKey, string> = {
   "raw.entries": "{n} 行",
 
   "settings.title": "設定",
+
+  "common.clear": "クリア",
+
+  "common.back": "戻る",
+
+  "settings.group.basics": "基本",
+
+  "settings.group.workspace": "セッションとAI",
+
+  "settings.group.system": "システム",
+
+  "settings.search": "設定を検索…",
+
+  "settings.searchEmpty": "一致する設定がありません。",
+
+  "settings.aiHelpers": "AI アシスト",
+
+  "settings.surfaceStyle": "ガラスと質感",
+
+  "settings.glassStrength": "ガラスの透過度",
+
+  "settings.glassStrengthHint": "フローティングパネルのぼかしと透明度を調整します。",
+
+  "settings.glassStrength.clear": "透過",
+
+  "settings.glassStrength.balanced": "標準",
+
+  "settings.glassStrength.solid": "不透明",
+
+  "settings.typographyPreview": "プレビュー",
+
+  "settings.typographyPreviewBody": "見やすい会話とインラインコードの表示例：",
+
+  "settings.systemInfo": "ホストとプロトコル",
+
+  "usage.liveQuotas": "現在のクォータ",
+
+  "usage.historyStats": "履歴の合計",
+
+  "usage.credits": "クレジット",
   "settings.agents": "エージェント",
   "settings.voice": "音声入力",
   "settings.remote": "リモートアクセス",
@@ -410,7 +451,6 @@ export const ja: Record<MessageKey, string> = {
   "usage.updatedNow": "たった今更新",
   "usage.routed": "{provider} 経由 · ローカルアカウントのみ",
   "usage.cost": "コスト",
-  "usage.credits": "クレジット",
   "usage.threads": "スレッド",
   "usage.byAgent": "エージェント別",
   "usage.recent": "最近のスレッド",
@@ -828,19 +868,21 @@ export const ja: Record<MessageKey, string> = {
   "settings.chatWidth.wide": "ワイド",
   "settings.chatWidth.full": "フル",
   "settings.paperGrain": "紙の質感",
-  "settings.paperGrainHint": "ウィンドウに淡い粒状感を加えます。ウォームペーパーやパーチメントによく合います。",
-  "theme.name.paper": "ウォームペーパー",
+  "settings.paperGrainHint": "ウィンドウにわずかな質感を重ねます。スティルグラスや羊皮紙によく合います。",
+  "theme.name.paper": "スティルグラス",
   "theme.name.parchment": "パーチメント",
   "theme.name.solarized": "Solarized",
   "theme.name.rosePine": "Rosé Pine",
-  "theme.name.default": "デフォルト",
-  "theme.name.t3Chat": "T3 Chat",
-  "theme.name.grove": "Grove",
-  "theme.name.ocean": "Ocean",
-  "theme.name.ember": "Ember",
-  "theme.name.iris": "Iris",
+  "theme.name.sakura": "桜嵐",
+  "theme.name.matcha": "抹茶",
+  "theme.name.cobalt": "コバルト",
+  "theme.name.amber": "アンバー",
+  "theme.name.sunsetGlass": "夕焼けガラス",
+  "theme.name.fjordMist": "フィヨルドの霧",
+  "theme.name.auroraGlass": "オーロラガラス",
   "theme.category.paper": "ペーパー & ウォーム",
-  "theme.category.t3": "T3 Code & クラシック",
+  "theme.category.vivid": "ビビッド",
+  "theme.category.wallpaper": "壁紙ガラス",
   "theme.category.custom": "カスタム",
   "theme.new": "新規テーマ",
   "theme.import": "JSON をインポート",
@@ -999,7 +1041,7 @@ export const ja: Record<MessageKey, string> = {
   "settings.fontScale.xlarge": "特大",
   "settings.typographyCode": "フォントとコード",
   "settings.interfaceFont": "インターフェースフォント",
-  "settings.interfaceFontHint": "UI とゴシック体メッセージ用のカスタムフォント名。空欄で既定値になります。",
+  "settings.interfaceFontHint": "UIとメッセージ本文のカスタムフォント。空欄で既定を使用します。",
   "settings.codeFont": "等幅フォント",
   "settings.codeFontHint": "コードブロック、差分、ファイルプレビュー用のカスタム等幅フォント。",
   "settings.fontInvalid": "このデバイスでフォントが見つかりません。",

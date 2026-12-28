@@ -157,6 +157,7 @@ export const zh: Record<MessageKey, string> = {
   "thread.deleteUnsupported": "{agent} 没有删除单个对话的功能",
   "thread.deleteTitle": "永久删除这个对话？",
   "thread.deleteBody": "{agent} 会从它自己的记录里删除这个对话，{agent} 里也看不到了。Lunee 同时清掉它的搜索记录、草稿、名字和诊断记录。项目里的文件不受影响。",
+  "thread.deleteBodyLocal": "{agent} 没有删除单个对话的接口，因此仅从 Lunee 中永久移除并清掉搜索记录、草稿、名字、诊断记录和缓存图片。{agent} 自身的记录和项目里的文件不受影响。",
   "thread.deleteChildren": "还会永久删除 {count} 个关联的后台子会话，并清除它们的草稿。",
   "thread.deleteConfirm": "删除",
   "thread.deleted": "已删除对话",
@@ -384,6 +385,46 @@ export const zh: Record<MessageKey, string> = {
   "raw.entries": "{n} 行",
 
   "settings.title": "设置",
+
+  "common.clear": "清空",
+
+  "common.back": "返回",
+
+  "settings.group.basics": "基础",
+
+  "settings.group.workspace": "会话与 AI",
+
+  "settings.group.system": "系统",
+
+  "settings.search": "搜索设置…",
+
+  "settings.searchEmpty": "没有匹配的设置项。",
+
+  "settings.aiHelpers": "AI 辅助",
+
+  "settings.surfaceStyle": "玻璃与质感",
+
+  "settings.glassStrength": "玻璃通透度",
+
+  "settings.glassStrengthHint": "调整悬浮面板的磨砂透明度与模糊强度。",
+
+  "settings.glassStrength.clear": "通透",
+
+  "settings.glassStrength.balanced": "标准",
+
+  "settings.glassStrength.solid": "稳重",
+
+  "settings.typographyPreview": "排版预览",
+
+  "settings.typographyPreviewBody": "清晰通透的对话体验，搭配醒目的行内代码",
+
+  "settings.systemInfo": "主机与协议",
+
+  "usage.liveQuotas": "实时额度",
+
+  "usage.historyStats": "历史统计",
+
+  "usage.credits": "积分",
   "settings.agents": "Agent",
   "settings.voice": "语音输入",
   "settings.remote": "远程访问",
@@ -410,7 +451,6 @@ export const zh: Record<MessageKey, string> = {
   "usage.updatedNow": "刚刚更新",
   "usage.routed": "经由 {provider} 路由 · 仅反映本机登录账号",
   "usage.cost": "费用",
-  "usage.credits": "积分",
   "usage.threads": "会话",
   "usage.byAgent": "按 Agent",
   "usage.recent": "最近会话",
@@ -763,19 +803,21 @@ export const zh: Record<MessageKey, string> = {
   "settings.chatWidth.wide": "宽",
   "settings.chatWidth.full": "铺满",
   "settings.paperGrain": "纸张纹理",
-  "settings.paperGrainHint": "在窗口上叠一层极淡的颗粒感，适合搭配暖白纸感和羊皮暖黄。",
-  "theme.name.paper": "暖白纸感",
+  "settings.paperGrainHint": "在窗口上叠一层极淡的颗粒感，适合搭配静谧玻璃和羊皮暖黄。",
+  "theme.name.paper": "静谧玻璃",
   "theme.name.parchment": "羊皮暖黄",
   "theme.name.solarized": "经典护眼 (Solarized)",
   "theme.name.rosePine": "暖杏书页 (Rosé Pine)",
-  "theme.name.default": "默认",
-  "theme.name.t3Chat": "T3 Chat",
-  "theme.name.grove": "林间 (Grove)",
-  "theme.name.ocean": "沧海 (Ocean)",
-  "theme.name.ember": "余烬 (Ember)",
-  "theme.name.iris": "鸢尾 (Iris)",
+  "theme.name.sakura": "樱岚",
+  "theme.name.matcha": "苔露",
+  "theme.name.cobalt": "海盐钴蓝",
+  "theme.name.amber": "琥珀日落",
+  "theme.name.sunsetGlass": "晚霞珊瑚",
+  "theme.name.fjordMist": "峡湾松影",
+  "theme.name.auroraGlass": "极光流光",
   "theme.category.paper": "纸感与暖色",
-  "theme.category.t3": "T3 Code 与经典",
+  "theme.category.vivid": "多彩原创",
+  "theme.category.wallpaper": "壁纸玻璃",
   "theme.category.custom": "自定义",
   "theme.new": "新建主题",
   "theme.import": "导入 JSON",
@@ -999,7 +1041,7 @@ export const zh: Record<MessageKey, string> = {
   "settings.fontScale.xlarge": "特大",
   "settings.typographyCode": "字体与代码",
   "settings.interfaceFont": "界面字体",
-  "settings.interfaceFontHint": "用于界面和无衬线消息的自定义字体名称，留空使用默认字体。",
+  "settings.interfaceFontHint": "用于界面和消息正文的自定义字体，留空使用默认字体。",
   "settings.codeFont": "等宽代码字体",
   "settings.codeFontHint": "用于代码块、差异对比和文件预览的等宽字体，留空使用默认字体。",
   "settings.fontInvalid": "当前设备未找到该字体。",

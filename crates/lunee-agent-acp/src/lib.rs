@@ -246,6 +246,29 @@ impl AcpAgent {
         }
     }
 
+    fn apply_codebuddy_credits(&self, options: &mut [ConfigOption]) {
+        if self.id != "codebuddy" {
+            return;
+        }
+        let Ok(spec) = self.resolved_spec() else {
+            return;
+        };
+        let credits = codebuddy_model_credits(&spec);
+        if credits.is_empty() {
+            return;
+        }
+        for option in options.iter_mut() {
+            if option.category != ConfigCategory::Model {
+                continue;
+            }
+            for choice in &mut option.choices {
+                if let Some(multiplier) = credits.get(&choice.value) {
+                    choice.description = Some(multiplier.clone());
+                }
+            }
+        }
+    }
+
     /// Whether `native_id` is a temporary session Lunee opened to read options (still prepared
     /// or waiting to be deleted), so disk-backed history listings hide it until a prompt is sent.
     pub fn is_hidden_probe(&self, native_id: &str) -> bool {
@@ -1563,16 +1586,14 @@ impl Agent for AcpAgent {
     ) -> Result<AgentOptions> {
         let cwd = self.cwd(cwd)?;
         let runtime = self.runtime(Some(&cwd)).await?;
-        if !runtime.capabilities.delete && self.delete_command.is_none() {
-            return Err(AgentError::new(
-                ErrorCode::BadRequest,
-                "Options are available after the first message. This agent cannot remove a temporary session.",
-            ));
-        }
         let _lifecycle = runtime.connection.lifecycle.lock().await;
         let previous = runtime.prepared.lock().unwrap().take();
         let session = match previous {
-            Some((created, session)) if session.cwd == cwd && created.elapsed() < PREPARED_TTL => {
+            Some((created, session))
+                if !selected.is_empty()
+                    && session.cwd == cwd
+                    && created.elapsed() < PREPARED_TTL =>
+            {
                 session
             }
             previous => {
@@ -1590,7 +1611,7 @@ impl Agent for AcpAgent {
         let mut selected = selected.clone();
         selected.remove(KIRO_PERMISSIONS);
         let applied = apply_options(&session, &selected, true).await;
-        let options = session.options();
+        let mut options = session.options();
         if has_models(&options.options) {
             *runtime.prepared.lock().unwrap() = Some((Instant::now(), session));
         } else {
@@ -1599,6 +1620,7 @@ impl Agent for AcpAgent {
             runtime.discard_prepared(session).await;
         }
         applied?;
+        self.apply_codebuddy_credits(&mut options.options);
         Ok(options)
     }
 
@@ -1612,16 +1634,14 @@ impl Agent for AcpAgent {
         }
         let cwd = self.cwd(cwd)?;
         let runtime = self.runtime(Some(&cwd)).await?;
-        if !runtime.capabilities.delete && self.delete_command.is_none() {
-            return Err(AgentError::new(
-                ErrorCode::BadRequest,
-                "Options are available after the first message. This agent cannot remove a temporary session.",
-            ));
-        }
         let _lifecycle = runtime.connection.lifecycle.lock().await;
         let previous = runtime.prepared.lock().unwrap().take();
         let session = match previous {
-            Some((created, session)) if session.cwd == cwd && created.elapsed() < PREPARED_TTL => {
+            Some((created, session))
+                if !selected.is_empty()
+                    && session.cwd == cwd
+                    && created.elapsed() < PREPARED_TTL =>
+            {
                 session
             }
             previous => {
@@ -1648,7 +1668,9 @@ impl Agent for AcpAgent {
                 let mut model_selected = BTreeMap::new();
                 model_selected.insert(model_option.id.clone(), choice.value.clone());
                 if apply_options(&session, &model_selected, true).await.is_ok() {
-                    catalog.push((model_selected, session.options()));
+                    let mut model_options = session.options();
+                    self.apply_codebuddy_credits(&mut model_options.options);
+                    catalog.push((model_selected, model_options));
                 }
             }
         }
@@ -1660,9 +1682,10 @@ impl Agent for AcpAgent {
             }
         }
         let applied = apply_options(&session, &restore, true).await;
-        let options = session.options();
+        let mut options = session.options();
         *runtime.prepared.lock().unwrap() = Some((Instant::now(), session));
         applied?;
+        self.apply_codebuddy_credits(&mut options.options);
         Ok((options, catalog))
     }
 

@@ -55,6 +55,7 @@ const CODEX_REQUEST_FIELDS = {
   historyMode: "unused",
   initialTurnsPage: "lunee",
   input: "lunee",
+  isolatedDynamicTools: "never: zero injection",
   mockExperimentalField: "unused: test only",
   model: "option",
   modelProvider: "unused: the provider comes from the Codex config",

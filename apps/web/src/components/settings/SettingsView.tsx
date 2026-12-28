@@ -19,6 +19,7 @@ import {
   PaletteIcon,
   RefreshCwIcon,
   RotateCcwIcon,
+  SearchIcon,
   SlidersHorizontalIcon,
   SmartphoneIcon,
   SunIcon,
@@ -50,7 +51,7 @@ import type { RemoteSetParams } from "~/api/bindings/RemoteSetParams";
 import type { TailscaleStatus } from "~/api/bindings/TailscaleStatus";
 import { htmlLangTag, LOCALE_LABELS, LOCALES, useLang, useT } from "~/i18n";
 import { canOpenRemoteHost, canPickSystemFolder, getLaunchAtLogin, pickSystemFolder, setLaunchAtLogin, switchToRemoteHost, syncDesktopHosts, useDesktopChrome } from "~/lib/desktopChrome";
-import { formatBytes, relativeTime, shortVersion } from "~/lib/format";
+import { formatBytes, formatCredits, relativeTime, shortVersion } from "~/lib/format";
 import { disablePush, enablePush, pushBlocker } from "~/lib/push";
 import {
   COMMANDS,
@@ -77,7 +78,7 @@ import {
   type BypassMemoryScope,
   type ChatWidth,
   type FontScale,
-  type FontStyle,
+  type GlassStrength,
   type LanguagePref,
   type SidebarOrder,
   type ThemePref,
@@ -96,7 +97,7 @@ import {
   setFontMono,
   setFontSans,
   setFontScale,
-  setFontStyle,
+  setGlassStrength,
   setHideDisabledAgentHistory,
   setKeybinding,
   setLanguage,
@@ -112,6 +113,7 @@ import {
 import { type SettingsSection, actions, useCanManageHost, useIsLocalDesktop, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { AgentIcon } from "../AgentIcon";
+import { LuneeMark } from "../LuneeMark";
 import { FolderBrowser } from "../FolderBrowser";
 import { parseEnv, useAgentDraft } from "./agentDraft";
 import { CustomAgents } from "./CustomAgents";
@@ -141,66 +143,185 @@ import {
 import { Badge, Input, Kbd, Label, Spinner, Switch, Textarea } from "../ui/primitives";
 import { Segmented } from "../ui/segmented";
 
-const SECTIONS: { id: SettingsSection; icon: typeof BotIcon }[] = [
-  { id: "general", icon: SlidersHorizontalIcon },
-  { id: "threads", icon: MessageSquareIcon },
-  { id: "appearance", icon: PaletteIcon },
-  { id: "notifications", icon: BellIcon },
-  { id: "keyboard", icon: KeyboardIcon },
-  { id: "agents", icon: BotIcon },
-  { id: "usage", icon: ChartColumnIcon },
-  { id: "voice", icon: MicIcon },
-  { id: "remote", icon: GlobeIcon },
-  { id: "storage", icon: HardDriveIcon },
-  { id: "about", icon: InfoIcon },
+interface NavItem {
+  id: SettingsSection;
+  icon: typeof BotIcon;
+  tone: string;
+  keywords: string;
+}
+
+const NAV_GROUPS: { key: "settings.group.basics" | "settings.group.workspace" | "settings.group.system"; items: NavItem[] }[] = [
+  {
+    key: "settings.group.basics",
+    items: [
+      { id: "general", icon: SlidersHorizontalIcon, tone: "bg-blue-500/14 text-blue-600 dark:bg-blue-500/22 dark:text-blue-300", keywords: "language editor idle startup tray 语言 编辑器 空闲 托盘 开机" },
+      { id: "appearance", icon: PaletteIcon, tone: "bg-pink-500/14 text-pink-600 dark:bg-pink-500/22 dark:text-pink-300", keywords: "theme wallpaper glass font size width dark light 主题 壁纸 玻璃 通透度 字体 字号 宽度 浅色 深色" },
+      { id: "notifications", icon: BellIcon, tone: "bg-rose-500/14 text-rose-600 dark:bg-rose-500/22 dark:text-rose-300", keywords: "notification sound push badge alert 通知 声音 推送 角标 提醒" },
+      { id: "keyboard", icon: KeyboardIcon, tone: "bg-amber-500/14 text-amber-600 dark:bg-amber-500/22 dark:text-amber-300", keywords: "keyboard shortcut send key enter 快捷键 发送" },
+    ],
+  },
+  {
+    key: "settings.group.workspace",
+    items: [
+      { id: "threads", icon: MessageSquareIcon, tone: "bg-indigo-500/14 text-indigo-600 dark:bg-indigo-500/22 dark:text-indigo-300", keywords: "threads sidebar history title commit git permission bypass 会话 侧边栏 历史 标题 提交 权限" },
+      { id: "agents", icon: BotIcon, tone: "bg-emerald-500/14 text-emerald-600 dark:bg-emerald-500/22 dark:text-emerald-300", keywords: "agents claude codex acp qoder codebuddy prompt binary 代理 提示词" },
+      { id: "usage", icon: ChartColumnIcon, tone: "bg-orange-500/14 text-orange-600 dark:bg-orange-500/22 dark:text-orange-300", keywords: "usage quota rate limit token cost credits context 用量 额度 限额 积分 费用 上下文" },
+      { id: "voice", icon: MicIcon, tone: "bg-sky-500/14 text-sky-600 dark:bg-sky-500/22 dark:text-sky-300", keywords: "voice speech whisper mic transcription 语音 听写 麦克风" },
+    ],
+  },
+  {
+    key: "settings.group.system",
+    items: [
+      { id: "remote", icon: GlobeIcon, tone: "bg-teal-500/14 text-teal-600 dark:bg-teal-500/22 dark:text-teal-300", keywords: "remote lan tailscale tls pairing device 远程 局域网 配对 设备" },
+      { id: "storage", icon: HardDriveIcon, tone: "bg-cyan-500/14 text-cyan-600 dark:bg-cyan-500/22 dark:text-cyan-300", keywords: "storage cache cleanup folder disk 存储 清理 缓存 目录" },
+      { id: "about", icon: InfoIcon, tone: "bg-violet-500/14 text-violet-600 dark:bg-violet-500/22 dark:text-violet-300", keywords: "about version update release host protocol 关于 版本 更新 主机" },
+    ],
+  },
 ];
+
+function SettingsNav({ section, compact }: { section: SettingsSection; compact?: boolean }) {
+  const t = useT();
+  const updateAvailable = useStore((s) => !!s.updateCheck?.available);
+  const [navQuery, setNavQuery] = useState("");
+  const needle = navQuery.trim().toLowerCase();
+
+  const visibleGroups = NAV_GROUPS.map((group) => ({
+    ...group,
+    items: needle
+      ? group.items.filter(
+          (item) =>
+            t(`settings.${item.id}`).toLowerCase().includes(needle) ||
+            item.keywords.toLowerCase().includes(needle),
+        )
+      : group.items,
+  })).filter((group) => group.items.length > 0);
+
+  return (
+    <nav className={cn("flex min-h-0 flex-col gap-2", compact ? "shrink-0 border-b border-foreground/[0.06] px-(--workspace-gutter) pb-2.5 dark:border-white/[0.07]" : "flex-1 overflow-y-auto px-3 pb-4")}>
+      <div className="relative shrink-0">
+        <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+        <Input
+          type="search"
+          value={navQuery}
+          aria-label={t("settings.search")}
+          placeholder={t("settings.search")}
+          onChange={(event) => setNavQuery(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && navQuery) {
+              event.stopPropagation();
+              setNavQuery("");
+            }
+          }}
+          className="h-8 rounded-xl border-foreground/[0.08] bg-popover/60 ps-8 pe-7 text-xs backdrop-blur-sm dark:border-white/[0.09] dark:bg-white/[0.05]"
+        />
+        {navQuery ? (
+          <button
+            type="button"
+            aria-label={t("common.clear")}
+            onClick={() => setNavQuery("")}
+            className="absolute top-1/2 right-1.5 inline-flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <XIcon className="size-3" />
+          </button>
+        ) : null}
+      </div>
+      {visibleGroups.length === 0 ? (
+        <p className="px-2 py-3 text-xs text-muted-foreground">{t("settings.searchEmpty")}</p>
+      ) : (
+        <div className={cn("flex gap-1", compact ? "overflow-x-auto [scrollbar-width:none]" : "flex-col gap-4")}>
+          {visibleGroups.map((group) => (
+            <div key={group.key} className={cn("flex shrink-0 gap-1", !compact && "flex-col gap-0.5")}>
+              {!compact ? (
+                <div className="px-2.5 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/75">
+                  {t(group.key)}
+                </div>
+              ) : null}
+              {group.items.map(({ id, icon: Icon, tone }) => {
+                const active = section === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => actions.navigate({ view: "settings", section: id }, true)}
+                    className={cn(
+                      "flex h-9 shrink-0 items-center gap-2.5 rounded-xl px-2 text-sm transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                      active
+                        ? "bg-popover/90 font-medium text-foreground shadow-[0_1px_4px_rgb(24_32_62/8%),0_0_0_0.5px_rgb(24_32_62/6%)] dark:bg-white/[0.11] dark:shadow-[inset_0_1px_0_rgb(255_255_255/10%),0_2px_6px_rgb(0_0_0/30%)]"
+                        : "text-foreground/78 hover:bg-foreground/[0.045] hover:text-foreground dark:hover:bg-white/[0.05]",
+                    )}
+                  >
+                    <span className={cn("inline-flex size-6 shrink-0 items-center justify-center rounded-lg", tone)}>
+                      <Icon className="size-3.5" />
+                    </span>
+                    <span className="truncate">{t(`settings.${id}`)}</span>
+                    {id === "about" && updateAvailable ? (
+                      <span className="ms-auto size-2 shrink-0 rounded-full bg-primary shadow-[0_0_6px_var(--primary)]" />
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      )}
+    </nav>
+  );
+}
+
+/** Desktop left-sidebar navigation shown while Settings is open. */
+export function SettingsSidebar({ section }: { section: SettingsSection }) {
+  const drag = useWindowDragProps();
+  const chromeClass = useHeaderChromeClass("sidebar");
+  return (
+    <div className="flex h-full min-h-0 flex-col select-none">
+      <div {...drag} data-sidebar-topbar className={cn("flex h-(--workspace-topbar-height) shrink-0 items-center justify-between gap-2 ps-3 pe-2", chromeClass)} />
+      <div className="pt-1" />
+      <SettingsNav section={section} />
+    </div>
+  );
+}
 
 export function SettingsView({ section }: { section: SettingsSection }) {
   const t = useT();
   const drag = useWindowDragProps();
   const chromeClass = useHeaderChromeClass("main-full");
-  const updateAvailable = useStore((s) => !!s.updateCheck?.available);
+  const closeSettings = () => {
+    if (!actions.goBack()) actions.navigate({ view: "empty" });
+  };
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header {...drag} className={cn("flex h-(--workspace-topbar-height) shrink-0 items-center gap-2 px-(--workspace-gutter)", chromeClass)}>
         <MobileSidebarButton />
-        <h1 className="text-sm font-medium">{t("settings.title")}</h1>
+        <h1 className="text-sm font-medium text-muted-foreground">{t(`settings.${section}`)}</h1>
+        <Tip label={t("common.close")}>
+          <Button
+            size="icon-sm"
+            variant="ghost-muted"
+            aria-label={t("common.close")}
+            onClick={closeSettings}
+            className="ms-auto rounded-full hover:bg-foreground/[0.08] hover:text-foreground dark:hover:bg-white/[0.1]"
+          >
+            <XIcon className="size-4" />
+          </Button>
+        </Tip>
       </header>
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <nav className="flex shrink-0 gap-1 overflow-x-auto border-b px-(--workspace-gutter) pb-2 [scrollbar-width:none] md:w-52 md:flex-col md:border-b-0 md:px-3 md:pb-0">
-          {SECTIONS.map(({ id, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              aria-current={section === id ? "page" : undefined}
-              onClick={() => actions.navigate({ view: "settings", section: id }, true)}
-              className={cn(
-                "flex h-8 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm font-medium text-foreground/80 hover:bg-accent hover:text-foreground",
-                section === id && "bg-accent text-foreground",
-              )}
-            >
-              <Icon className="size-4 text-muted-foreground" />
-              <span className="truncate">{t(`settings.${id}`)}</span>
-              {id === "about" && updateAvailable ? (
-                <span className="ms-auto size-2 shrink-0 rounded-full bg-primary" />
-              ) : null}
-            </button>
-          ))}
-        </nav>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-2xl px-(--workspace-gutter) pt-2 pb-16 md:pt-0">
-            {section === "general" ? <GeneralSection /> : null}
-            {section === "threads" ? <ThreadsSection /> : null}
-            {section === "appearance" ? <AppearanceSection /> : null}
-            {section === "notifications" ? <NotificationsSection /> : null}
-            {section === "keyboard" ? <KeyboardSection /> : null}
-            {section === "agents" ? <AgentsSection /> : null}
-            {section === "usage" ? <UsageSection /> : null}
-            {section === "voice" ? <VoiceSection /> : null}
-            {section === "remote" ? <RemoteSection /> : null}
-            {section === "storage" ? <StorageSection /> : null}
-            {section === "about" ? <AboutSection /> : null}
-          </div>
+      <div className="md:hidden">
+        <SettingsNav section={section} compact />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto w-full max-w-2xl px-(--workspace-gutter) pt-3 pb-16 md:px-8 md:pt-4">
+          {section === "general" ? <GeneralSection /> : null}
+          {section === "threads" ? <ThreadsSection /> : null}
+          {section === "appearance" ? <AppearanceSection /> : null}
+          {section === "notifications" ? <NotificationsSection /> : null}
+          {section === "keyboard" ? <KeyboardSection /> : null}
+          {section === "agents" ? <AgentsSection /> : null}
+          {section === "usage" ? <UsageSection /> : null}
+          {section === "voice" ? <VoiceSection /> : null}
+          {section === "remote" ? <RemoteSection /> : null}
+          {section === "storage" ? <StorageSection /> : null}
+          {section === "about" ? <AboutSection /> : null}
         </div>
       </div>
     </div>
@@ -209,15 +330,24 @@ export function SettingsView({ section }: { section: SettingsSection }) {
 
 function SectionTitle({ title, action }: { title: string; action?: ReactNode }) {
   return (
-    <div className="mb-3 flex items-center justify-between gap-3">
-      <h2 className="text-base font-semibold">{title}</h2>
+    <div className="mb-3.5 flex items-center justify-between gap-3">
+      <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
       {action}
     </div>
   );
 }
 
 function Group({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn("divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-card/40 shadow-xs/5", className)}>{children}</div>;
+  return (
+    <div
+      className={cn(
+        "divide-y divide-foreground/[0.06] overflow-hidden rounded-2xl border border-white/60 bg-popover/78 shadow-[inset_0_1px_0_rgb(255_255_255/70%),0_6px_18px_-8px_rgb(22_30_58/12%)] backdrop-blur-md dark:divide-white/[0.07] dark:border-white/[0.1] dark:bg-card/72 dark:shadow-[inset_0_1px_0_rgb(255_255_255/8%),0_8px_22px_-10px_rgb(0_0_0/52%)]",
+        className,
+      )}
+    >
+      {children}
+    </div>
+  );
 }
 
 function Row({ label, hint, labelId, children }: { label: ReactNode; hint?: ReactNode; labelId?: string; children?: ReactNode }) {
@@ -1971,43 +2101,18 @@ function GeneralSection() {
 }
 
 function SubTitle({ children, first }: { children: ReactNode; first?: boolean }) {
-  return <h3 className={cn("mb-2 text-sm font-medium text-muted-foreground", !first && "mt-6")}>{children}</h3>;
+  return <h3 className={cn("mb-2 ps-1 text-xs font-medium uppercase tracking-wider text-muted-foreground/85", !first && "mt-7")}>{children}</h3>;
 }
 
 function ThreadsSection() {
   const t = useT();
-  const showLimits = usePrefs((s) => s.composerShowLimits);
-  const usageDisplay = usePrefs((s) => s.usageDisplay);
-  const showContext = usePrefs((s) => s.composerShowContext);
   const sidebarOrder = usePrefs((s) => s.sidebarOrder);
   const hideDisabled = usePrefs((s) => s.hideDisabledAgentHistory);
   const bypassMemoryScope = usePrefs((s) => s.bypassMemoryScope);
-  const limitsMode: "off" | UsageDisplay = showLimits ? usageDisplay : "off";
   return (
     <section>
       <SectionTitle title={t("settings.threads")} />
-      <SubTitle first>{t("settings.usageLimits")}</SubTitle>
-      <Group>
-        <Row label={t("settings.composerShowLimits")} hint={t("settings.composerShowLimitsHint")}>
-          <Segmented<"off" | UsageDisplay>
-            label={t("settings.composerShowLimits")}
-            value={limitsMode}
-            onChange={(value) => {
-              setComposerShowLimits(value !== "off");
-              if (value !== "off") setUsageDisplay(value);
-            }}
-            options={[
-              { value: "off", label: t("settings.usageDisplay.off") },
-              { value: "remaining", label: t("settings.usageDisplay.remaining") },
-              { value: "used", label: t("settings.usageDisplay.used") },
-            ]}
-          />
-        </Row>
-        <Row label={t("settings.composerShowContext")}>
-          <Switch checked={showContext} aria-label={t("settings.composerShowContext")} onCheckedChange={setComposerShowContext} />
-        </Row>
-      </Group>
-      <SubTitle>{t("settings.sidebarHistory")}</SubTitle>
+      <SubTitle first>{t("settings.sidebarHistory")}</SubTitle>
       <Group>
         <Row label={t("settings.sidebarOrder")}>
           <Segmented<SidebarOrder>
@@ -2026,7 +2131,7 @@ function ThreadsSection() {
           <Switch checked={hideDisabled} aria-label={t("settings.hideDisabledHistory")} onCheckedChange={setHideDisabledAgentHistory} />
         </Row>
       </Group>
-      <SubTitle>{t("settings.titles")}</SubTitle>
+      <SubTitle>{t("settings.aiHelpers")}</SubTitle>
       <Group>
         <AutoTitleSetting />
         <CommitMessageAgentSetting />
@@ -2090,7 +2195,6 @@ function FontFamilyRow({
 function AppearanceSection() {
   const t = useT();
   const theme = usePrefs((s) => s.theme);
-  const fontStyle = usePrefs((s) => s.fontStyle);
   const chatFontSize = usePrefs((s) => s.chatFontSize);
   const activeScale = fontScaleForSize(chatFontSize);
   const [sizeDraft, setSizeDraft] = useState<string | null>(null);
@@ -2099,6 +2203,7 @@ function AppearanceSection() {
   const codeWrap = usePrefs((s) => s.codeWrap);
   const chatWidth = usePrefs((s) => s.chatWidth);
   const paperGrain = usePrefs((s) => s.paperGrain);
+  const glassStrength = usePrefs((s) => s.glassStrength);
 
   const parseFontSizeDraft = (raw: string): number | null => {
     const ascii = raw
@@ -2133,24 +2238,25 @@ function AppearanceSection() {
         </Row>
       </Group>
       <ThemeGallery />
-      <Group className="mt-3">
+      <SubTitle>{t("settings.surfaceStyle")}</SubTitle>
+      <Group>
+        <Row label={t("settings.glassStrength")} hint={t("settings.glassStrengthHint")}>
+          <Segmented<GlassStrength>
+            value={glassStrength}
+            onChange={setGlassStrength}
+            options={[
+              { value: "clear", label: t("settings.glassStrength.clear") },
+              { value: "balanced", label: t("settings.glassStrength.balanced") },
+              { value: "solid", label: t("settings.glassStrength.solid") },
+            ]}
+          />
+        </Row>
         <Row label={t("settings.paperGrain")} hint={t("settings.paperGrainHint")}>
           <Switch checked={paperGrain} aria-label={t("settings.paperGrain")} onCheckedChange={setPaperGrain} />
         </Row>
       </Group>
       <SubTitle>{t("settings.readingLayout")}</SubTitle>
       <Group>
-        <Row label={t("settings.fontStyle")} hint={t("settings.fontStyleHint")}>
-          <Segmented<FontStyle>
-            value={fontStyle}
-            onChange={setFontStyle}
-            options={[
-              { value: "sans", label: t("settings.font.sans") },
-              { value: "serif", label: t("settings.font.serif") },
-              { value: "mono", label: t("settings.font.mono") },
-            ]}
-          />
-        </Row>
         <Row label={t("settings.fontScale")}>
           <div className="flex flex-wrap items-center justify-end gap-2">
             <Segmented<FontScale>
@@ -2228,6 +2334,22 @@ function AppearanceSection() {
         <Row label={t("settings.codeWrap")} hint={t("settings.codeWrapHint")}>
           <Switch checked={codeWrap} aria-label={t("settings.codeWrap")} onCheckedChange={setCodeWrap} />
         </Row>
+        <div className="px-4 py-3.5">
+          <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/75">
+            {t("settings.typographyPreview")}
+          </div>
+          <div className="chat-prose rounded-xl border border-foreground/[0.07] bg-background/45 px-3.5 py-2.5 dark:border-white/[0.08] dark:bg-black/20">
+            <p className="m-0 leading-relaxed text-foreground">
+              {t("settings.typographyPreviewBody")}{" "}
+              <code className="rounded-md border border-primary/25 bg-primary/12 px-1.5 py-0.5 font-mono text-[0.82em] text-primary">
+                lunee serve
+              </code>
+            </p>
+            <div className="mt-1.5 font-mono text-xs text-muted-foreground">
+              const theme = &quot;Still Glass&quot;; // 1234567890
+            </div>
+          </div>
+        </div>
       </Group>
     </section>
   );
@@ -2628,8 +2750,13 @@ function UsageSection() {
   const t = useT();
   const agents = useStore((s) => s.agents);
   const connection = useStore((s) => s.connection);
+  const showLimits = usePrefs((s) => s.composerShowLimits);
+  const usageDisplay = usePrefs((s) => s.usageDisplay);
+  const showContext = usePrefs((s) => s.composerShowContext);
+  const now = useNow(30_000);
   const [stats, setStats] = useState<UsageStatsResult | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshingQuotas, setRefreshingQuotas] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (connection !== "open") {
@@ -2655,67 +2782,187 @@ function UsageSection() {
       alive = false;
     };
   }, [connection]);
-  const number = (value: number | null | undefined) => value == null ? "—" : value.toLocaleString();
-  const money = (value: number | null | undefined) => value == null ? "—" : `$${value.toFixed(2)}`;
+
+  const handleRefreshQuotas = () => {
+    if (refreshingQuotas) return;
+    setRefreshingQuotas(true);
+    void actions
+      .refreshAgents()
+      .catch((failure) => toast.error(errorMessage(failure)))
+      .finally(() => setRefreshingQuotas(false));
+  };
+
+  const quotaEntries = agents.filter((agent) => agent.installed && agent.rateLimits && agent.rateLimits.length > 0);
+  const limitsMode: "off" | UsageDisplay = showLimits ? usageDisplay : "off";
+  const primaryKey = usageDisplay === "used" ? "usage.used" : "usage.remaining";
+  const number = (value: number | null | undefined) => (value == null ? "—" : value.toLocaleString());
+  const money = (value: number | null | undefined) => (value == null ? "—" : `$${value.toFixed(2)}`);
+  const credits = (value: number | null | undefined) => (value != null && value > 0 ? formatCredits(value) : "—");
   const threadTotal = stats?.agents.reduce((sum, agent) => sum + agent.threads, 0) ?? 0;
+
   return (
-    <section className="space-y-6 py-4">
-      <div>
-        <h2 className="text-sm font-medium">{t("settings.usage")}</h2>
-        <p className="mt-1 text-xs text-muted-foreground">{t("usage.hint")}</p>
-      </div>
+    <section>
+      <SectionTitle
+        title={t("settings.usage")}
+        action={
+          <Button size="sm" variant="outline" disabled={refreshingQuotas} onClick={handleRefreshQuotas}>
+            <RefreshCwIcon className={cn("size-3.5", refreshingQuotas && "animate-spin")} />
+            {t("changes.refresh")}
+          </Button>
+        }
+      />
+      <SubTitle first>{t("usage.liveQuotas")}</SubTitle>
+      {quotaEntries.length === 0 ? (
+        <Group>
+          <div className="px-4 py-3 text-xs text-muted-foreground">{t("usage.hint")}</div>
+        </Group>
+      ) : (
+        <Group>
+          {quotaEntries.map((agent) => {
+            const { limits, updatedAt, provider, source } = rateLimitSource(null, agent);
+            const age = snapshotAge(updatedAt, now, t);
+            const meta = [source ?? (provider ? t("usage.viaLocal", { provider }) : null), age].filter(Boolean).join(" · ");
+            return (
+              <div key={agent.id} className="flex flex-col gap-2 px-4 py-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-foreground">
+                    <AgentIcon agentId={agent.id} className="size-4 shrink-0" />
+                    <span className="truncate">{agent.name}</span>
+                  </span>
+                  {meta ? <span className="min-w-0 truncate text-[11px] text-muted-foreground">{meta}</span> : null}
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  {limits.map((limit) => {
+                    const percent = shownPercent(limit, usageDisplay);
+                    const reset = resetLabel(limit, now, t);
+                    const tone = limitTone(limit);
+                    return (
+                      <div key={limit.label} className="flex items-center gap-2.5 text-xs tabular-nums">
+                        <span className="min-w-0 flex-1 truncate text-muted-foreground" title={limit.label}>
+                          {shortLimitLabel(limit.label, limits.map((entry) => entry.label))}
+                        </span>
+                        <div className="h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-foreground/[0.08] dark:bg-white/[0.1]">
+                          <div
+                            className={cn("h-full rounded-full transition-[width]", limitBarTone(limit))}
+                            style={{ width: `${Math.max(0, Math.min(100, percent))}%` }}
+                          />
+                        </div>
+                        <span className={cn("w-16 shrink-0 text-right font-medium", tone)}>
+                          {t(primaryKey, { n: percent })}
+                        </span>
+                        <span className="hidden w-20 shrink-0 truncate text-right text-[11px] text-muted-foreground sm:inline">
+                          {reset ?? ""}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </Group>
+      )}
+      <SubTitle>{t("settings.usageLimits")}</SubTitle>
+      <Group>
+        <Row label={t("settings.composerShowLimits")} hint={t("settings.composerShowLimitsHint")}>
+          <Segmented<"off" | UsageDisplay>
+            label={t("settings.composerShowLimits")}
+            value={limitsMode}
+            onChange={(value) => {
+              setComposerShowLimits(value !== "off");
+              if (value !== "off") setUsageDisplay(value);
+            }}
+            options={[
+              { value: "off", label: t("settings.usageDisplay.off") },
+              { value: "remaining", label: t("settings.usageDisplay.remaining") },
+              { value: "used", label: t("settings.usageDisplay.used") },
+            ]}
+          />
+        </Row>
+        <Row label={t("settings.composerShowContext")}>
+          <Switch checked={showContext} aria-label={t("settings.composerShowContext")} onCheckedChange={setComposerShowContext} />
+        </Row>
+      </Group>
+      <SubTitle>{t("usage.historyStats")}</SubTitle>
       {connection !== "open" ? (
-        <p className="text-xs text-muted-foreground">{t(connection === "closed" ? "conn.lost" : "conn.connecting")}</p>
+        <Group>
+          <p className="px-4 py-3 text-xs text-muted-foreground">{t(connection === "closed" ? "conn.lost" : "conn.connecting")}</p>
+        </Group>
       ) : loading ? (
         <div className="flex justify-center py-8"><Spinner className="size-4 text-muted-foreground" /></div>
       ) : error ? (
-        <p className="text-xs text-destructive-foreground">{error}</p>
+        <Group>
+          <p className="px-4 py-3 text-xs text-destructive-foreground">{error}</p>
+        </Group>
       ) : !stats || threadTotal === 0 ? (
-        <p className="text-sm text-muted-foreground">{t("usage.empty")}</p>
+        <Group>
+          <p className="px-4 py-3 text-sm text-muted-foreground">{t("usage.empty")}</p>
+        </Group>
       ) : (
-        <>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <div className="rounded-lg border p-3"><div className="text-xs text-muted-foreground">{t("item.input")}</div><div className="mt-1 font-mono text-sm tabular-nums">{number(stats.usage.input)}</div></div>
-            <div className="rounded-lg border p-3"><div className="text-xs text-muted-foreground">{t("item.output")}</div><div className="mt-1 font-mono text-sm tabular-nums">{number(stats.usage.output)}</div></div>
-            <div className="rounded-lg border p-3"><div className="text-xs text-muted-foreground">{t("usage.cost")}</div><div className="mt-1 font-mono text-sm tabular-nums">{money(stats.usage.costUsd)}</div></div>
-            <div className="rounded-lg border p-3"><div className="text-xs text-muted-foreground">{t("usage.threads")}</div><div className="mt-1 font-mono text-sm tabular-nums">{threadTotal.toLocaleString()}</div></div>
+        <div className="space-y-5">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+            {[
+              { label: t("item.input"), value: number(stats.usage.input) },
+              { label: t("item.output"), value: number(stats.usage.output) },
+              { label: t("usage.cost"), value: money(stats.usage.costUsd) },
+              { label: t("usage.credits"), value: credits(stats.usage.credits) },
+              { label: t("usage.threads"), value: threadTotal.toLocaleString() },
+            ].map((tile) => (
+              <div
+                key={tile.label}
+                className="rounded-2xl border border-white/60 bg-popover/78 p-3 shadow-[inset_0_1px_0_rgb(255_255_255/70%),0_4px_14px_-8px_rgb(22_30_58/12%)] backdrop-blur-md dark:border-white/[0.1] dark:bg-card/72 dark:shadow-[inset_0_1px_0_rgb(255_255_255/8%),0_6px_18px_-10px_rgb(0_0_0/50%)]"
+              >
+                <div className="text-[11px] text-muted-foreground">{tile.label}</div>
+                <div className="mt-1 truncate font-mono text-sm font-medium tabular-nums text-foreground">{tile.value}</div>
+              </div>
+            ))}
           </div>
-          <div className="space-y-2">
-            <div className="text-xs font-medium text-muted-foreground">{t("usage.byAgent")}</div>
-            <div className="divide-y rounded-lg border">
+          <div>
+            <div className="mb-1.5 ps-1 text-xs font-medium text-muted-foreground">{t("usage.byAgent")}</div>
+            <Group>
               {stats.agents.map((row) => {
                 const agent = agents.find((entry) => entry.id === row.agentId);
                 return (
-                  <div key={row.agentId} className="flex items-center gap-2.5 px-3 py-2 text-xs">
-                    <AgentIcon agentId={row.agentId} className="size-5 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate font-medium">{agent?.name ?? row.agentId}</span>
-                    <span className="shrink-0 text-muted-foreground">{row.threads} {t("usage.threads")}</span>
-                    <span className="shrink-0 font-mono tabular-nums">{number((row.usage.input ?? 0) + (row.usage.output ?? 0))}</span>
-                    <span className="w-16 shrink-0 text-right font-mono tabular-nums text-muted-foreground">{money(row.usage.costUsd)}</span>
+                  <div key={row.agentId} className="flex items-center gap-2.5 px-4 py-2.5 text-xs">
+                    <AgentIcon agentId={row.agentId} className="size-4.5 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate font-medium text-foreground">{agent?.name ?? row.agentId}</span>
+                    <span className="shrink-0 text-muted-foreground tabular-nums">{row.threads}</span>
+                    <span className="shrink-0 font-mono tabular-nums text-foreground/85">{number((row.usage.input ?? 0) + (row.usage.output ?? 0))}</span>
+                    {row.usage.credits != null && row.usage.credits > 0 ? (
+                      <span className="w-16 shrink-0 text-right font-mono tabular-nums text-info-foreground">{formatCredits(row.usage.credits)}</span>
+                    ) : (
+                      <span className="w-16 shrink-0 text-right font-mono tabular-nums text-muted-foreground">{money(row.usage.costUsd)}</span>
+                    )}
                   </div>
                 );
               })}
-            </div>
+            </Group>
           </div>
-          <div className="space-y-2">
-            <div className="text-xs font-medium text-muted-foreground">{t("usage.recent")}</div>
-            <div className="divide-y rounded-lg border">
+          <div>
+            <div className="mb-1.5 ps-1 text-xs font-medium text-muted-foreground">{t("usage.recent")}</div>
+            <Group>
               {stats.threads.map((row) => (
                 <button
                   key={row.threadId}
                   type="button"
                   onClick={() => actions.navigate({ view: "thread", threadId: row.threadId })}
-                  className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-2 text-left text-xs hover:bg-accent/60"
+                  className="flex w-full cursor-pointer items-center gap-2.5 px-4 py-2.5 text-left text-xs transition-colors hover:bg-accent/55 dark:hover:bg-white/[0.04]"
                 >
-                  <span className="min-w-0 flex-1 truncate">{row.title || row.threadId}</span>
-                  <span className="shrink-0 text-muted-foreground">{row.agentId}</span>
-                  <span className="w-20 shrink-0 text-right font-mono tabular-nums">{number(row.usage.input)}{" / "}{number(row.usage.output)}</span>
-                  <span className="w-16 shrink-0 text-right font-mono tabular-nums text-muted-foreground">{money(row.usage.costUsd)}</span>
+                  <span className="min-w-0 flex-1 truncate text-foreground">{row.title || row.threadId}</span>
+                  <span className="hidden shrink-0 text-muted-foreground sm:inline">{row.agentId}</span>
+                  <span className="w-20 shrink-0 text-right font-mono tabular-nums text-muted-foreground">
+                    {number(row.usage.input)}{" / "}{number(row.usage.output)}
+                  </span>
+                  {row.usage.credits != null && row.usage.credits > 0 ? (
+                    <span className="w-16 shrink-0 text-right font-mono tabular-nums text-info-foreground">{formatCredits(row.usage.credits)}</span>
+                  ) : (
+                    <span className="w-16 shrink-0 text-right font-mono tabular-nums text-muted-foreground">{money(row.usage.costUsd)}</span>
+                  )}
                 </button>
               ))}
-            </div>
+            </Group>
           </div>
-        </>
+        </div>
       )}
     </section>
   );
@@ -2966,41 +3213,51 @@ function AboutSection() {
   return (
     <section>
       <SectionTitle title={t("settings.about")} />
-      <Group>
-        <Row label={t("settings.version")}>
-          <span className="font-mono text-xs text-muted-foreground">{app?.version}</span>
-        </Row>
-        <Row label={t("update.title")} hint={statusText}>
-          <div className="flex flex-wrap items-center justify-end gap-2">
+      <div className="mb-5 flex flex-col items-center rounded-2xl border border-white/60 bg-popover/78 px-6 py-7 text-center shadow-[inset_0_1px_0_rgb(255_255_255/70%),0_8px_24px_-10px_rgb(22_30_58/14%)] backdrop-blur-md dark:border-white/[0.1] dark:bg-card/72 dark:shadow-[inset_0_1px_0_rgb(255_255_255/8%),0_10px_28px_-12px_rgb(0_0_0/56%)]">
+        <div className="mb-3 flex size-14 items-center justify-center rounded-2xl bg-primary/14 text-primary shadow-[inset_0_1px_0_rgb(255_255_255/30%)] ring-1 ring-primary/20">
+          <LuneeMark className="size-8" />
+        </div>
+        <h3 className="text-lg font-semibold tracking-tight text-foreground">{t("app.name")}</h3>
+        <div className="mt-1 flex items-center gap-2">
+          <Badge variant="outline" className="font-mono text-xs tabular-nums">
+            v{app?.version}
+          </Badge>
+          {updateCheck?.available ? (
+            <Badge variant="info">{t("update.available", { version: updateCheck.latestVersion ?? "" })}</Badge>
+          ) : null}
+        </div>
+        <p className="mt-2 max-w-sm text-xs text-muted-foreground">{statusText}</p>
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            className="rounded-full px-4"
+            disabled={updateChecking || updateInstalling}
+            onClick={() => void actions.checkUpdate(false)}
+          >
+            {updateChecking ? <Spinner className="size-3.5" /> : <RefreshCwIcon className="size-3.5" />}
+            {updateChecking ? t("update.checking") : t("update.check")}
+          </Button>
+          {updateCheck?.available && !remoteClient ? (
             <Button
               size="sm"
-              variant="outline"
-              disabled={updateChecking || updateInstalling}
-              onClick={() => void actions.checkUpdate(false)}
+              className="rounded-full px-4"
+              disabled={updateInstalling}
+              onClick={() => void actions.installUpdate()}
             >
-              {updateChecking ? <Spinner className="size-3.5" /> : <RefreshCwIcon className="size-3.5" />}
-              {updateChecking ? t("update.checking") : t("update.check")}
+              {updateInstalling ? <Spinner className="size-3.5" /> : <DownloadIcon className="size-3.5" />}
+              {updateCheck.canAutoInstall ? t("update.installRestart") : t("update.downloadPage")}
             </Button>
-            {updateCheck?.available && !remoteClient ? (
-              <Button
-                size="sm"
-                disabled={updateInstalling}
-                onClick={() => void actions.installUpdate()}
-              >
-                {updateInstalling ? <Spinner className="size-3.5" /> : <DownloadIcon className="size-3.5" />}
-                {updateCheck.canAutoInstall ? t("update.installRestart") : t("update.downloadPage")}
-              </Button>
-            ) : null}
-          </div>
-        </Row>
+          ) : null}
+        </div>
         {updateProgress && !updateProgress.done && updateProgress.stage === "downloading" ? (
-          <div className="px-4 py-2.5">
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-              <div className="h-full bg-primary transition-[width]" style={{ width: `${progressPercent}%` }} />
-            </div>
+          <div className="mt-4 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-foreground/[0.08] dark:bg-white/[0.1]">
+            <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${progressPercent}%` }} />
           </div>
         ) : null}
-        {updateCheck?.available && (updateCheck.notes || updateCheck.releaseUrl) ? (
+      </div>
+      {updateCheck?.available && (updateCheck.notes || updateCheck.releaseUrl) ? (
+        <Group className="mb-5">
           <div className="px-4 py-3">
             <div className="flex items-baseline justify-between gap-3">
               <div className="text-sm font-medium text-foreground">
@@ -3011,7 +3268,7 @@ function AboutSection() {
                   href={updateCheck.releaseUrl}
                   target="_blank"
                   rel="noreferrer noopener"
-                  className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                  className="inline-flex shrink-0 items-center gap-1 text-xs text-info-foreground underline-offset-2 hover:underline"
                 >
                   {t("update.viewRelease")}
                   <ExternalLinkIcon aria-hidden className="size-3" />
@@ -3024,7 +3281,10 @@ function AboutSection() {
               </div>
             ) : null}
           </div>
-        ) : null}
+        </Group>
+      ) : null}
+      <SubTitle first>{t("settings.systemInfo")}</SubTitle>
+      <Group>
         <Row label={t("settings.host")}>
           <span className="font-mono text-xs text-muted-foreground">
             {app?.hostname} · {app?.platform}

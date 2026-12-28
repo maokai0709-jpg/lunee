@@ -151,6 +151,7 @@ export interface PrefsData {
   codeWrap?: boolean;
   chatWidth?: ChatWidth;
   paperGrain?: boolean;
+  glassStrength?: GlassStrength;
   /** Completed background threads awaiting inspection, persisted per device. */
   unreadCompleted?: Record<string, boolean>;
   /** Opaque background of the active palette; the desktop shell paints its window with it. */
@@ -310,6 +311,8 @@ window.addEventListener("pagehide", flushPrefs);
 
 const THEMES = ["light", "dark", "system"] as const;
 const FONT_STYLES = ["sans", "serif", "mono"] as const;
+export type GlassStrength = "clear" | "balanced" | "solid";
+const GLASS_STRENGTHS = ["clear", "balanced", "solid"] as const;
 const FONT_SCALES = ["compact", "default", "large", "xlarge"] as const;
 const CHAT_WIDTHS = ["standard", "wide", "full"] as const;
 
@@ -480,6 +483,7 @@ interface UiPrefs {
   codeWrap: boolean;
   chatWidth: ChatWidth;
   paperGrain: boolean;
+  glassStrength: GlassStrength;
   bypassMemoryScope: BypassMemoryScope;
   composerShowLimits: boolean;
   composerShowContext: boolean;
@@ -530,6 +534,7 @@ function derived(prefs: PrefsData): UiPrefs {
     codeWrap: prefs.codeWrap !== false,
     chatWidth: pick(prefs.chatWidth, CHAT_WIDTHS, "standard", null),
     paperGrain: prefs.paperGrain === true,
+    glassStrength: pick(prefs.glassStrength, GLASS_STRENGTHS, "balanced", null),
     bypassMemoryScope: prefs.bypassMemoryScope === "global" ? "global" : "project",
     composerShowLimits: prefs.composerShowLimits !== false,
     composerShowContext: prefs.composerShowContext !== false,
@@ -546,7 +551,6 @@ function derived(prefs: PrefsData): UiPrefs {
 
 export const usePrefs = create<UiPrefs>(() => derived(data));
 
-const FONT_FAMILIES: Record<FontStyle, string> = { sans: "var(--font-sans)", serif: "var(--font-serif)", mono: "var(--font-mono)" };
 const CHAT_MAX_WIDTHS: Record<ChatWidth, string> = { standard: "51.25rem", wide: "75rem", full: "100%" };
 const BOOT_BG_KEY = "lunee:boot-bg";
 const BOOT_MODE_KEY = "lunee:boot-mode";
@@ -566,6 +570,7 @@ function savedPalette() {
   return {
     mode,
     tokens: themeTokens(resolved, mode),
+    wallpaper: resolved.kind === "builtin" ? resolved.theme.wallpaper : undefined,
     forced: resolved.kind === "custom" && resolved.theme.appearance !== "both",
     isDefault: resolved.kind === "builtin" && resolved.theme.id === DEFAULT_THEME_ID,
   };
@@ -582,7 +587,15 @@ export function applyTheme() {
     root.classList.add("no-transitions");
     root.classList.toggle("dark", dark);
   }
-  writeTokens(root, !preview && saved.isDefault ? null : tokens);
+  writeTokens(root, tokens);
+  const wallpaper = !preview ? saved.wallpaper : undefined;
+  if (wallpaper) {
+    root.dataset.wallpaper = "true";
+    root.style.setProperty("--app-wallpaper", `url("${wallpaper}")`);
+  } else {
+    delete root.dataset.wallpaper;
+    root.style.removeProperty("--app-wallpaper");
+  }
   root.style.backgroundColor = "";
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", tokens.bgHex);
   root.dataset.fontStyle = state.fontStyle;
@@ -595,13 +608,14 @@ export function applyTheme() {
   const monoList = cssFontFamilies(state.fontMono);
   if (monoList) root.style.setProperty("--font-mono", `${monoList}, ${DEFAULT_MONO_FONT_STACK}`);
   else root.style.removeProperty("--font-mono");
-  root.style.setProperty("--chat-font-family", FONT_FAMILIES[state.fontStyle]);
+  root.style.setProperty("--chat-font-family", "var(--font-sans)");
   root.style.setProperty("--chat-font-size", `${state.chatFontSize / 16}rem`);
   root.style.setProperty("--chat-content-max-width", CHAT_MAX_WIDTHS[state.chatWidth]);
   root.style.setProperty("--sidebar-width", `${state.sidebarWidth}px`);
   void setDesktopZoom(state.uiZoom);
   if (state.paperGrain) root.dataset.paperGrain = "true";
   else delete root.dataset.paperGrain;
+  root.dataset.glassStrength = state.glassStrength;
   if (switching) requestAnimationFrame(() => root.classList.remove("no-transitions"));
   if (paletteOverride(data) !== null) return;
   const bgHex = saved.tokens.bgHex;
@@ -759,6 +773,12 @@ export function setChatWidth(chatWidth: ChatWidth) {
 export function setPaperGrain(paperGrain: boolean) {
   savePrefs({ paperGrain }, true);
   usePrefs.setState({ paperGrain });
+  applyTheme();
+}
+
+export function setGlassStrength(glassStrength: GlassStrength) {
+  savePrefs({ glassStrength }, true);
+  usePrefs.setState({ glassStrength });
   applyTheme();
 }
 

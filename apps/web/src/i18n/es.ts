@@ -157,6 +157,7 @@ export const es: Record<MessageKey, string> = {
   "thread.deleteUnsupported": "{agent} no puede eliminar una sola conversación",
   "thread.deleteTitle": "¿Eliminar esta conversación para siempre?",
   "thread.deleteBody": "{agent} la elimina de sus propios registros, así que también desaparece de {agent}. Lunee borra además su entrada de búsqueda, su borrador, su nombre y sus diagnósticos. Los archivos del proyecto no cambian.",
+  "thread.deleteBodyLocal": "{agent} no ofrece una opción para borrar una sola conversación, así que solo se eliminará de Lunee junto con su entrada de búsqueda, borrador, nombre, diagnósticos e imágenes en caché. Los registros propios de {agent} y los archivos del proyecto no cambian.",
   "thread.deleteChildren": "También se eliminarán de forma permanente las subsesiones en segundo plano vinculadas ({count}) y sus borradores.",
   "thread.deleteConfirm": "Eliminar",
   "thread.deleted": "Conversación eliminada",
@@ -384,6 +385,46 @@ export const es: Record<MessageKey, string> = {
   "raw.entries": "{n} líneas",
 
   "settings.title": "Ajustes",
+
+  "common.clear": "Limpiar",
+
+  "common.back": "Volver",
+
+  "settings.group.basics": "Básicos",
+
+  "settings.group.workspace": "Sesiones e IA",
+
+  "settings.group.system": "Sistema",
+
+  "settings.search": "Buscar ajustes…",
+
+  "settings.searchEmpty": "Sin ajustes coincidentes.",
+
+  "settings.aiHelpers": "Asistentes IA",
+
+  "settings.surfaceStyle": "Cristal y textura",
+
+  "settings.glassStrength": "Translucidez",
+
+  "settings.glassStrengthHint": "Ajusta la opacidad y el desenfoque de los paneles flotantes.",
+
+  "settings.glassStrength.clear": "Claro",
+
+  "settings.glassStrength.balanced": "Equilibrado",
+
+  "settings.glassStrength.solid": "Sólido",
+
+  "settings.typographyPreview": "Vista previa",
+
+  "settings.typographyPreviewBody": "Conversaciones claras con bloques en línea como",
+
+  "settings.systemInfo": "Host y protocolo",
+
+  "usage.liveQuotas": "Cuotas actuales",
+
+  "usage.historyStats": "Totales históricos",
+
+  "usage.credits": "Créditos",
   "settings.agents": "Agentes",
   "settings.voice": "Voz",
   "settings.remote": "Acceso remoto",
@@ -410,7 +451,6 @@ export const es: Record<MessageKey, string> = {
   "usage.updatedNow": "Actualizado ahora",
   "usage.routed": "Enrutado vía {provider} · solo cuenta local",
   "usage.cost": "Coste",
-  "usage.credits": "Créditos",
   "usage.threads": "hilos",
   "usage.byAgent": "Por agente",
   "usage.recent": "Hilos recientes",
@@ -828,19 +868,21 @@ export const es: Record<MessageKey, string> = {
   "settings.chatWidth.wide": "Ancho",
   "settings.chatWidth.full": "Completo",
   "settings.paperGrain": "Textura de papel",
-  "settings.paperGrainHint": "Un grano sutil sobre la ventana. Combina bien con Warm Paper y Pergamino.",
-  "theme.name.paper": "Papel cálido",
+  "settings.paperGrainHint": "Un grano sutil sobre la ventana. Combina bien con Still Glass y Pergamino.",
+  "theme.name.paper": "Still Glass",
   "theme.name.parchment": "Pergamino",
   "theme.name.solarized": "Solarized",
   "theme.name.rosePine": "Rosé Pine",
-  "theme.name.default": "Predeterminado",
-  "theme.name.t3Chat": "T3 Chat",
-  "theme.name.grove": "Grove",
-  "theme.name.ocean": "Ocean",
-  "theme.name.ember": "Ember",
-  "theme.name.iris": "Iris",
+  "theme.name.sakura": "Sakura",
+  "theme.name.matcha": "Matcha",
+  "theme.name.cobalt": "Cobalto",
+  "theme.name.amber": "Ámbar",
+  "theme.name.sunsetGlass": "Atardecer",
+  "theme.name.fjordMist": "Niebla de fiordo",
+  "theme.name.auroraGlass": "Aurora",
   "theme.category.paper": "Papel y cálidos",
-  "theme.category.t3": "T3 Code y clásicos",
+  "theme.category.vivid": "Paletas vivas",
+  "theme.category.wallpaper": "Fondo translúcido",
   "theme.category.custom": "Personalizado",
   "theme.new": "Nuevo tema",
   "theme.import": "Importar JSON",
@@ -999,7 +1041,7 @@ export const es: Record<MessageKey, string> = {
   "settings.fontScale.xlarge": "Muy grande",
   "settings.typographyCode": "Fuentes y código",
   "settings.interfaceFont": "Fuente de interfaz",
-  "settings.interfaceFontHint": "Familia tipográfica personalizada para la interfaz y mensajes sans-serif. Déjalo vacío para usar la predeterminada.",
+  "settings.interfaceFontHint": "Fuente personalizada para la interfaz y los mensajes. Dejar vacío para usar la predeterminada.",
   "settings.codeFont": "Fuente monoespaciada",
   "settings.codeFontHint": "Fuente monoespaciada personalizada para bloques de código, diferencias y vistas previas.",
   "settings.fontInvalid": "No se encontró esa fuente en este dispositivo.",

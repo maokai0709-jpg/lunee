@@ -1,7 +1,5 @@
-// Palette adapted from T3 Code (MIT).
+import { FolderIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
-
-const SINGLE_GLYPH_SCRIPT = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
 
 const PROJECT_ICON_COLORS = [
   "text-red-600 dark:text-red-400",
@@ -43,25 +41,10 @@ export function projectColorClass(name: string): string {
   return PROJECT_ICON_COLORS[index] ?? PROJECT_ICON_COLORS[0];
 }
 
-export function ProjectMonogram({ name, className }: { name: string; className?: string }) {
-  const text = projectMonogram(name);
-  const wide = SINGLE_GLYPH_SCRIPT.test(text);
+export function ProjectMonogram({ name: _name, className }: { name: string; className?: string }) {
   return (
-    <span aria-hidden="true" data-slot="project-monogram" className={cn("inline-flex size-4 shrink-0 items-center justify-center", className)}>
-      <svg viewBox="0 0 16 16" className={cn("mx-0! size-full font-sans select-none", projectColorClass(name))}>
-        <rect width="16" height="16" rx="4.5" fill="currentColor" fillOpacity="0.15" />
-        <text
-          x="8"
-          y={wide ? "8.4" : "8.5"}
-          textAnchor="middle"
-          dominantBaseline="central"
-          fill="currentColor"
-          fontSize={wide ? "9.5" : "10.5"}
-          fontWeight="600"
-        >
-          {text}
-        </text>
-      </svg>
+    <span aria-hidden="true" data-slot="project-monogram" className={cn("inline-flex size-4 shrink-0 items-center justify-center text-info", className)}>
+      <FolderIcon className="size-full fill-current/14" strokeWidth={1.85} />
     </span>
   );
 }

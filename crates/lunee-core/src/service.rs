@@ -1265,6 +1265,9 @@ impl Core {
             for option in &independent.options {
                 if let Some(existing) = cached.options.iter_mut().find(|item| item.id == option.id)
                 {
+                    if option.category == ConfigCategory::Model && !existing.choices.is_empty() {
+                        continue;
+                    }
                     *existing = option.clone();
                 } else {
                     cached.options.push(option.clone());
@@ -2110,10 +2113,19 @@ impl Core {
     }
 
     pub(crate) fn active_threads(&self) -> Result<ThreadsListResult> {
+        let deleted: std::collections::HashSet<String> = self.home.read_state(|state| {
+            state
+                .threads
+                .iter()
+                .filter(|(_, overlay)| overlay.deleted)
+                .map(|(id, _)| id.clone())
+                .collect()
+        });
         let threads = self
             .store
             .active_roots(&self.sessions.asking())?
             .into_iter()
+            .filter(|thread| !deleted.contains(&thread.id))
             .map(|thread| self.overlay_with_live(thread))
             .filter(|thread| {
                 matches!(

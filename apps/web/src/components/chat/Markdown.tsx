@@ -26,8 +26,8 @@ function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   const html = useMemo(() => highlight?.(code, lang) ?? null, [highlight, code, lang]);
   return (
     <div className="chat-markdown-codeblock group/code relative" data-wrap={wrapped ? "true" : "false"}>
-      <div className="flex h-8 items-center justify-between border-b ps-3 pe-1 text-muted-foreground text-xs select-none">
-        <span className="font-mono">{lang || "text"}</span>
+      <div className="flex h-8 items-center justify-between border-b border-foreground/[0.07] bg-foreground/[0.03] ps-3 pe-1 text-muted-foreground text-xs select-none dark:border-white/[0.07] dark:bg-white/[0.035]">
+        <span className="rounded-md bg-primary/12 px-1.5 py-0.5 font-mono text-[11px] font-medium text-primary">{lang || "text"}</span>
         <div className="flex items-center gap-0.5">
           <Tip label={wrapped ? t("code.unwrap") : t("code.wrap")}>
             <button

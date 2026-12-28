@@ -1217,7 +1217,18 @@ impl Core {
         let mut upserted = Vec::new();
         let mut open_actors = Vec::new();
         let mut projects = !changes.removed.is_empty();
+        let deleted: HashSet<String> = self.home.read_state(|state| {
+            state
+                .threads
+                .iter()
+                .filter(|(_, overlay)| overlay.deleted)
+                .map(|(id, _)| id.clone())
+                .collect()
+        });
         for summary in changes.upserted {
+            if deleted.contains(&summary.id) {
+                continue;
+            }
             if let Some(actor) = self.sessions.get(&summary.id) {
                 open_actors.push(actor);
             }

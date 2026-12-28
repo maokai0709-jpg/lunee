@@ -157,6 +157,7 @@ export const zhHant: Record<MessageKey, string> = {
   "thread.deleteUnsupported": "{agent} 沒有刪除單一對話的功能",
   "thread.deleteTitle": "永久刪除這個對話？",
   "thread.deleteBody": "{agent} 會從自己的紀錄中刪除這個對話，{agent} 裡也看不到了。Lunee 同時清除它的搜尋紀錄、草稿、名稱與診斷紀錄。專案裡的檔案不受影響。",
+  "thread.deleteBodyLocal": "{agent} 沒有刪除單一對話的介面，因此只會從 Lunee 永久移除並清除搜尋紀錄、草稿、名稱、診斷紀錄與快取圖片。{agent} 本身的紀錄與專案檔案不受影響。",
   "thread.deleteChildren": "也會永久刪除 {count} 個關聯的背景子工作階段，並清除相關草稿。",
   "thread.deleteConfirm": "刪除",
   "thread.deleted": "已刪除對話",
@@ -384,6 +385,46 @@ export const zhHant: Record<MessageKey, string> = {
   "raw.entries": "{n} 行",
 
   "settings.title": "設定",
+
+  "common.clear": "清除",
+
+  "common.back": "返回",
+
+  "settings.group.basics": "基礎",
+
+  "settings.group.workspace": "工作階段與 AI",
+
+  "settings.group.system": "系統",
+
+  "settings.search": "搜尋設定…",
+
+  "settings.searchEmpty": "沒有相符的設定項目。",
+
+  "settings.aiHelpers": "AI 輔助",
+
+  "settings.surfaceStyle": "玻璃與質感",
+
+  "settings.glassStrength": "玻璃通透度",
+
+  "settings.glassStrengthHint": "調整懸浮面板的霧面透明度與模糊強度。",
+
+  "settings.glassStrength.clear": "通透",
+
+  "settings.glassStrength.balanced": "標準",
+
+  "settings.glassStrength.solid": "穩重",
+
+  "settings.typographyPreview": "排版預覽",
+
+  "settings.typographyPreviewBody": "清晰通透的對話體驗，搭配醒目的行內程式碼",
+
+  "settings.systemInfo": "主機與通訊協定",
+
+  "usage.liveQuotas": "即時額度",
+
+  "usage.historyStats": "歷史統計",
+
+  "usage.credits": "點數",
   "settings.agents": "代理",
   "settings.voice": "語音輸入",
   "settings.remote": "遠端存取",
@@ -410,7 +451,6 @@ export const zhHant: Record<MessageKey, string> = {
   "usage.updatedNow": "剛剛更新",
   "usage.routed": "經由 {provider} 路由 · 僅限本機帳號",
   "usage.cost": "費用",
-  "usage.credits": "積分",
   "usage.threads": "工作階段",
   "usage.byAgent": "依 Agent",
   "usage.recent": "最近工作階段",
@@ -828,19 +868,21 @@ export const zhHant: Record<MessageKey, string> = {
   "settings.chatWidth.wide": "寬",
   "settings.chatWidth.full": "滿版",
   "settings.paperGrain": "紙張紋理",
-  "settings.paperGrainHint": "在視窗上疊加一層細微質感，適合搭配暖白紙感與羊皮紙。",
-  "theme.name.paper": "暖白紙感",
+  "settings.paperGrainHint": "在視窗上疊一層極淡的顆粒感，適合搭配靜謐玻璃和羊皮暖黃。",
+  "theme.name.paper": "靜謐玻璃",
   "theme.name.parchment": "羊皮紙",
   "theme.name.solarized": "Solarized",
   "theme.name.rosePine": "Rosé Pine",
-  "theme.name.default": "預設",
-  "theme.name.t3Chat": "T3 Chat",
-  "theme.name.grove": "林間 (Grove)",
-  "theme.name.ocean": "海洋 (Ocean)",
-  "theme.name.ember": "餘燼 (Ember)",
-  "theme.name.iris": "鳶尾 (Iris)",
+  "theme.name.sakura": "櫻嵐",
+  "theme.name.matcha": "苔露",
+  "theme.name.cobalt": "海鹽鈷藍",
+  "theme.name.amber": "琥珀日落",
+  "theme.name.sunsetGlass": "晚霞珊瑚",
+  "theme.name.fjordMist": "峽灣松影",
+  "theme.name.auroraGlass": "極光流光",
   "theme.category.paper": "紙感與暖色",
-  "theme.category.t3": "T3 Code 與經典",
+  "theme.category.vivid": "多彩原創",
+  "theme.category.wallpaper": "桌布玻璃",
   "theme.category.custom": "自訂",
   "theme.new": "新增主題",
   "theme.import": "匯入 JSON",
@@ -999,7 +1041,7 @@ export const zhHant: Record<MessageKey, string> = {
   "settings.fontScale.xlarge": "特大",
   "settings.typographyCode": "字型與程式碼",
   "settings.interfaceFont": "介面字型",
-  "settings.interfaceFontHint": "用於介面與無襯線訊息的自訂字型名稱，留空使用預設字型。",
+  "settings.interfaceFontHint": "用於介面與訊息內文的自訂字體，留空使用預設字體。",
   "settings.codeFont": "等寬程式碼字型",
   "settings.codeFontHint": "用於程式碼區塊、差異比對與檔案預覽的等寬字型，留空使用預設字型。",
   "settings.fontInvalid": "此裝置上找不到該字型。",

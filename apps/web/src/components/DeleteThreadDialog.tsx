@@ -10,7 +10,9 @@ import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "./ui/overla
 /** Asks before a session is deleted through its agent, naming what goes and what stays. */
 export function DeleteThreadDialog({ thread, onOpenChange }: { thread: ThreadSummary; onOpenChange: (open: boolean) => void }) {
   const t = useT();
-  const agent = useStore((s) => s.agents.find((candidate) => candidate.id === thread.agentId)?.name ?? thread.agentId);
+  const agentInfo = useStore((s) => s.agents.find((candidate) => candidate.id === thread.agentId));
+  const agent = agentInfo?.name ?? thread.agentId;
+  const nativeDelete = !!agentInfo?.capabilities.sessionManagement.delete;
   const [deleting, setDeleting] = useState(false);
   const [children, setChildren] = useState<string[] | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -42,7 +44,7 @@ export function DeleteThreadDialog({ thread, onOpenChange }: { thread: ThreadSum
           <div className="flex flex-col gap-1.5 pe-8">
             <DialogTitle>{t("thread.deleteTitle")}</DialogTitle>
             <DialogDescription className="[overflow-wrap:anywhere]">“{thread.title}”</DialogDescription>
-            <DialogDescription>{t("thread.deleteBody", { agent })}</DialogDescription>
+            <DialogDescription>{t(nativeDelete ? "thread.deleteBody" : "thread.deleteBodyLocal", { agent })}</DialogDescription>
             {children?.length ? <DialogDescription>{t("thread.deleteChildren", { count: children.length })}</DialogDescription> : null}
             {error ? <DialogDescription role="alert">{error}</DialogDescription> : null}
           </div>

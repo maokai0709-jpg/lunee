@@ -204,7 +204,7 @@ export const QuestionCard = memo(function QuestionCard({
       tabIndex={-1}
       data-question-card
       onKeyDown={handleShortcut}
-      className="group/question-card overflow-hidden rounded-2xl border border-(--composer-outline) bg-card/90 shadow-composer outline-none backdrop-blur-[var(--glass-blur)] dark:bg-surface-raised/90 dark:shadow-[inset_0_1px_var(--composer-highlight),0_14px_32px_-18px_rgb(0_0_0/75%)]"
+      className="group/question-card overflow-hidden rounded-2xl border border-info/25 bg-card/86 shadow-composer outline-none backdrop-blur-[var(--glass-blur)] dark:border-info/25 dark:bg-card/78 dark:shadow-[inset_0_1px_0_rgb(255_255_255/10%),0_16px_36px_-18px_rgb(0_0_0/75%)]"
     >
       <div className="flex items-center gap-1 px-2 py-1.5">
         <button
@@ -214,7 +214,8 @@ export const QuestionCard = memo(function QuestionCard({
           title={collapsed ? t("request.showQuestion") : t("request.hideQuestion")}
           className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xl px-2 py-1 text-left text-xs transition-colors hover:bg-foreground/[0.05] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         >
-          <span className={cn("min-w-0 font-medium text-muted-foreground", collapsed ? "max-w-1/2 truncate" : "wrap-anywhere")}>
+          <span className="size-2 shrink-0 rounded-full bg-warning shadow-[0_0_8px_var(--warning)] animate-status-pulse" aria-hidden />
+          <span className={cn("min-w-0 font-medium text-warning-foreground", collapsed ? "max-w-1/2 truncate" : "wrap-anywhere")}>
             {headerLabel}
           </span>
           {collapsed && activeQuestion ? (
@@ -226,7 +227,7 @@ export const QuestionCard = memo(function QuestionCard({
             </>
           ) : null}
           {questions.length > 1 ? (
-            <span className="ms-auto shrink-0 ps-1.5 font-medium text-muted-foreground tabular-nums">
+            <span className="ms-auto shrink-0 rounded-full bg-info/14 px-2 py-0.5 text-[11px] font-medium text-info-foreground tabular-nums">
               {safeIndex + 1}/{questions.length}
             </span>
           ) : null}
@@ -273,10 +274,10 @@ export const QuestionCard = memo(function QuestionCard({
                           disabled={submitting}
                           onClick={() => handleChoiceSelect(activeQuestion, choice.label)}
                           className={cn(
-                            "group flex w-full items-start gap-2.5 rounded-lg px-2 py-1.5 text-left outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                            "group flex w-full items-start gap-2.5 rounded-xl border px-2.5 py-2 text-left outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
                             selected
-                              ? "bg-accent/55 text-foreground"
-                              : "text-foreground/75 hover:bg-muted/60 dark:hover:bg-accent/40",
+                              ? "border-info/35 bg-info/12 text-foreground"
+                              : "border-transparent text-foreground/85 hover:bg-accent/55 dark:hover:bg-white/[0.05]",
                             submitting && "cursor-not-allowed opacity-50",
                           )}
                         >

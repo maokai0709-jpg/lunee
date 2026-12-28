@@ -27,16 +27,16 @@ const PAD_X = 10;
 const CORNER_R = 5;
 
 const LANE_COLORS = [
-  "#7c5cdb",
-  "#9a6324",
-  "#2f855a",
-  "#b83227",
-  "#5a6b7c",
-  "#2b6cb0",
-  "#0f766e",
-  "#be185d",
-  "#4338ca",
-  "#ca8a04",
+  "var(--primary)",
+  "var(--info)",
+  "var(--success)",
+  "var(--warning)",
+  "color-mix(in srgb, var(--primary) 62%, var(--info))",
+  "color-mix(in srgb, var(--info) 60%, var(--success))",
+  "color-mix(in srgb, var(--warning) 65%, var(--primary))",
+  "color-mix(in srgb, var(--destructive) 85%, var(--primary))",
+  "color-mix(in srgb, var(--success) 60%, var(--warning))",
+  "color-mix(in srgb, var(--info) 75%, var(--foreground))",
 ];
 
 interface EdgeSegment {
@@ -395,7 +395,10 @@ export function CommitGraph({
                 {primaryRef ? (
                   <span
                     title={parsedRefs.map((r) => r.label).join(", ")}
-                    style={{ backgroundColor: row.color }}
+                    style={{
+                      backgroundColor: row.color,
+                      color: row.color === "var(--primary)" ? "var(--primary-foreground)" : undefined,
+                    }}
                     className="inline-flex h-[18px] max-w-[140px] shrink-0 items-center gap-1 rounded-full px-1.5 text-[10px] font-medium leading-none text-white"
                   >
                     {primaryRef.kind === "remote" ? (

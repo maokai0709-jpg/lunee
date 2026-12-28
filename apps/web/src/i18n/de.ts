@@ -157,6 +157,7 @@ export const de: Record<MessageKey, string> = {
   "thread.deleteUnsupported": "{agent} kann keine einzelne Unterhaltung löschen",
   "thread.deleteTitle": "Diese Unterhaltung endgültig löschen?",
   "thread.deleteBody": "{agent} löscht sie aus den eigenen Aufzeichnungen, sie verschwindet also auch aus {agent}. Lunee entfernt außerdem Suchindex-Eintrag, Entwurf, Namen und Diagnosedaten. Die Dateien im Projekt bleiben unverändert.",
+  "thread.deleteBodyLocal": "{agent} bietet keinen Befehl zum Löschen einzelner Unterhaltungen. Sie wird daher nur aus Lunee entfernt samt Suchindex-Eintrag, Entwurf, Namen, Diagnosedaten und zwischengespeicherten Bildern. Die Aufzeichnungen von {agent} und die Projektdateien bleiben unverändert.",
   "thread.deleteChildren": "Verknüpfte Hintergrund-Untersitzungen ({count}) und ihre Entwürfe werden ebenfalls endgültig gelöscht.",
   "thread.deleteConfirm": "Löschen",
   "thread.deleted": "Unterhaltung gelöscht",
@@ -384,6 +385,46 @@ export const de: Record<MessageKey, string> = {
   "raw.entries": "{n} Zeilen",
 
   "settings.title": "Einstellungen",
+
+  "common.clear": "Leeren",
+
+  "common.back": "Zurück",
+
+  "settings.group.basics": "Allgemein",
+
+  "settings.group.workspace": "Sitzungen & KI",
+
+  "settings.group.system": "System",
+
+  "settings.search": "Einstellungen suchen…",
+
+  "settings.searchEmpty": "Keine passenden Einstellungen.",
+
+  "settings.aiHelpers": "KI-Helfer",
+
+  "settings.surfaceStyle": "Glas & Textur",
+
+  "settings.glassStrength": "Glas-Transparenz",
+
+  "settings.glassStrengthHint": "Steuert Transparenz und Unschärfe der schwebenden Bereiche.",
+
+  "settings.glassStrength.clear": "Klar",
+
+  "settings.glassStrength.balanced": "Ausgewogen",
+
+  "settings.glassStrength.solid": "Kräftig",
+
+  "settings.typographyPreview": "Vorschau",
+
+  "settings.typographyPreviewBody": "Klare Unterhaltungen mit prägnanten Code-Chips wie",
+
+  "settings.systemInfo": "Host & Protokoll",
+
+  "usage.liveQuotas": "Aktuelle Kontingente",
+
+  "usage.historyStats": "Verlauf gesamt",
+
+  "usage.credits": "Credits",
   "settings.agents": "Agenten",
   "settings.voice": "Sprache",
   "settings.remote": "Fernzugriff",
@@ -410,7 +451,6 @@ export const de: Record<MessageKey, string> = {
   "usage.updatedNow": "Gerade aktualisiert",
   "usage.routed": "Über {provider} · nur lokales Konto",
   "usage.cost": "Kosten",
-  "usage.credits": "Guthaben",
   "usage.threads": "Threads",
   "usage.byAgent": "Nach Agent",
   "usage.recent": "Letzte Threads",
@@ -828,19 +868,21 @@ export const de: Record<MessageKey, string> = {
   "settings.chatWidth.wide": "Breit",
   "settings.chatWidth.full": "Voll",
   "settings.paperGrain": "Papierstruktur",
-  "settings.paperGrainHint": "Eine feine Körnung über dem Fenster. Passt gut zu Warmes Papier und Pergament.",
-  "theme.name.paper": "Warmes Papier",
+  "settings.paperGrainHint": "Eine feine Körnung über dem Fenster. Passt gut zu Still Glass und Pergament.",
+  "theme.name.paper": "Still Glass",
   "theme.name.parchment": "Pergament",
   "theme.name.solarized": "Solarized",
   "theme.name.rosePine": "Rosé Pine",
-  "theme.name.default": "Standard",
-  "theme.name.t3Chat": "T3 Chat",
-  "theme.name.grove": "Grove",
-  "theme.name.ocean": "Ocean",
-  "theme.name.ember": "Ember",
-  "theme.name.iris": "Iris",
+  "theme.name.sakura": "Sakura",
+  "theme.name.matcha": "Matcha",
+  "theme.name.cobalt": "Kobalt",
+  "theme.name.amber": "Bernstein",
+  "theme.name.sunsetGlass": "Abendrot-Glas",
+  "theme.name.fjordMist": "Fjordnebel",
+  "theme.name.auroraGlass": "Aurora-Glas",
   "theme.category.paper": "Papier & Warm",
-  "theme.category.t3": "T3 Code & Klassiker",
+  "theme.category.vivid": "Lebendige Farben",
+  "theme.category.wallpaper": "Hintergrund-Glas",
   "theme.category.custom": "Eigenes",
   "theme.new": "Neues Theme",
   "theme.import": "JSON importieren",
@@ -999,7 +1041,7 @@ export const de: Record<MessageKey, string> = {
   "settings.fontScale.xlarge": "Extra groß",
   "settings.typographyCode": "Schriften & Code",
   "settings.interfaceFont": "Oberflächenschrift",
-  "settings.interfaceFontHint": "Eigene Schriftfamilie für Oberfläche und Sans-Serif-Nachrichten. Leer lassen für Standard.",
+  "settings.interfaceFontHint": "Eigene Schriftart für Oberfläche und Nachrichten. Leer lassen für Standard.",
   "settings.codeFont": "Monospace-Schrift",
   "settings.codeFontHint": "Eigene nichtproportionale Schrift für Codeblöcke, Diffs und Dateivorschauen.",
   "settings.fontInvalid": "Schriftfamilie auf diesem Gerät nicht gefunden.",

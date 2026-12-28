@@ -32,9 +32,9 @@ const buttonVariants = cva(
         "ghost-muted":
           "border-transparent text-muted-foreground data-pressed:bg-accent [:hover,[data-pressed]]:bg-accent [:hover,[data-pressed]]:text-foreground",
         outline:
-          "[--control-icon-color:var(--muted-foreground)] border-input bg-popover not-dark:bg-clip-padding text-foreground shadow-xs/5 not-disabled:not-active:not-data-pressed:before:shadow-[0_1px_--theme(--color-black/4%)] dark:bg-input/32 dark:not-disabled:not-active:not-data-pressed:before:shadow-[0_-1px_--theme(--color-white/6%)] [:disabled,:active,[data-pressed]]:shadow-none [:hover,[data-pressed]]:bg-accent/50 dark:[:hover,[data-pressed]]:bg-input/64",
+          "[--control-icon-color:var(--muted-foreground)] border-foreground/[0.11] bg-popover/75 backdrop-blur-sm not-dark:bg-clip-padding text-foreground shadow-[inset_0_1px_0_rgb(255_255_255/55%),0_1px_2px_rgb(35_25_15/4%)] dark:border-white/[0.11] dark:bg-white/[0.06] dark:shadow-[inset_0_1px_0_rgb(255_255_255/7%)] [:disabled,:active,[data-pressed]]:shadow-none [:hover,[data-pressed]]:bg-accent/65 dark:[:hover,[data-pressed]]:bg-white/[0.1]",
         secondary:
-          "border-transparent bg-secondary text-secondary-foreground [:hover,[data-pressed]]:bg-accent",
+          "border-transparent bg-foreground/[0.06] text-secondary-foreground [:hover,[data-pressed]]:bg-foreground/[0.1]",
         "warning-outline":
           "border-warning/32 bg-warning-surface text-warning-foreground shadow-xs/5 [:hover,[data-pressed]]:border-warning/40 [:hover,[data-pressed]]:bg-warning/16",
         link: "border-transparent underline-offset-4 [:hover,[data-pressed]]:underline",

@@ -6,13 +6,13 @@ import type * as React from "react";
 import { cn } from "~/lib/utils";
 
 const badgeVariants = cva(
-  "relative inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-sm border border-transparent font-medium [&_svg:not([class*='size-'])]:size-3 [&_svg]:shrink-0",
+  "relative inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border border-transparent font-medium [&_svg:not([class*='size-'])]:size-3 [&_svg]:shrink-0",
   {
     defaultVariants: { size: "default", variant: "secondary" },
     variants: {
       size: {
         default: "h-5 min-w-5 px-1.5 text-xs sm:h-4.5 sm:text-2xs",
-        sm: "h-4 min-w-4 rounded-[.25rem] px-1 text-3xs leading-none",
+        sm: "h-4 min-w-4 rounded-full px-1.5 text-3xs leading-none",
       },
       variant: {
         default: "bg-primary text-primary-foreground",
@@ -40,7 +40,7 @@ export function Kbd({ className, ...props }: React.ComponentProps<"kbd">) {
   return (
     <kbd
       className={cn(
-        "pointer-events-none inline-flex h-5 min-w-5 select-none items-center justify-center gap-1 rounded bg-foreground/[0.07] px-1 font-medium font-sans text-muted-foreground text-xs",
+        "pointer-events-none inline-flex h-5 min-w-5 select-none items-center justify-center gap-1 rounded-md border border-foreground/[0.08] bg-popover/70 px-1.5 font-medium font-sans text-muted-foreground text-xs shadow-[0_1px_0_rgb(35_25_15/8%)]",
         className,
       )}
       {...props}
@@ -100,7 +100,7 @@ export function Switch({ className, ...props }: SwitchPrimitive.Root.Props) {
 }
 
 const fieldClass =
-  "w-full min-w-0 rounded-[var(--control-radius)] border border-input bg-popover not-dark:bg-clip-padding px-[calc(--spacing(3)-1px)] text-base text-foreground shadow-xs/5 outline-none transition-shadow placeholder:text-placeholder focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/24 disabled:opacity-64 dark:bg-input/32 sm:text-sm";
+  "w-full min-w-0 rounded-[var(--control-radius)] border border-foreground/[0.11] bg-popover/75 backdrop-blur-sm not-dark:bg-clip-padding px-[calc(--spacing(3)-1px)] text-base text-foreground shadow-[inset_0_1px_2px_rgb(35_25_15/4%)] outline-none transition-[border-color,box-shadow,background-color] placeholder:text-placeholder focus-visible:border-ring focus-visible:bg-popover focus-visible:ring-3 focus-visible:ring-ring/20 disabled:opacity-64 dark:border-white/[0.11] dark:bg-white/[0.05] dark:focus-visible:bg-white/[0.08] sm:text-sm";
 
 export function Input({ className, ...props }: React.ComponentProps<"input">) {
   return <input className={cn(fieldClass, "h-9 sm:h-8", className)} {...props} />;

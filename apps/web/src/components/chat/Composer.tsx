@@ -734,7 +734,7 @@ export function Composer(props: ComposerProps) {
       ) : null}
       <div
         className={cn(
-          "@container relative isolate w-full rounded-2xl border border-(--composer-outline) bg-card/90 shadow-composer backdrop-blur-[var(--glass-blur)] transition-colors dark:bg-surface-raised/90 dark:shadow-[inset_0_1px_var(--composer-highlight),0_14px_32px_-18px_rgb(0_0_0/75%)]",
+          "@container relative isolate w-full rounded-[22px] border border-white/60 bg-popover/76 shadow-composer backdrop-blur-[var(--glass-blur)] saturate-[var(--glass-saturation)] transition-[border-color,box-shadow,background-color] focus-within:border-ring/55 focus-within:shadow-[inset_0_1px_0_var(--composer-highlight),0_0_0_3px_color-mix(in_srgb,var(--ring)_18%,transparent),0_18px_42px_-18px_rgb(24_32_62/24%)] dark:border-white/[0.11] dark:bg-surface-raised/70 dark:focus-within:border-ring/50",
           dragging && "border-primary/60 ring-2 ring-primary/20",
         )}
         onDragOver={(event) => {
@@ -1056,7 +1056,7 @@ export function Composer(props: ComposerProps) {
                     aria-label={t("composer.send")}
                     disabled={!canSend}
                     onClick={() => submit()}
-                    className="relative flex size-9 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs shadow-message-action/24 transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] enabled:hover:scale-105 enabled:hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none sm:size-8"
+                    className="relative flex size-9 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-[0_4px_14px_-2px_color-mix(in_srgb,var(--message-action)_55%,transparent)] transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-[0_1px_rgb(255_255_255/28%)] enabled:hover:scale-105 enabled:hover:bg-message-action-hover enabled:hover:shadow-[0_6px_18px_-2px_color-mix(in_srgb,var(--message-action)_65%,transparent)] disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none sm:size-8"
                   >
                     {sending ? (
                       <Spinner className="size-3.5" />

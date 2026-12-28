@@ -33,7 +33,7 @@ export function Tip({
         <TooltipPrimitive.Positioner side={side} sideOffset={6} className="pointer-events-none z-[140]">
           <TooltipPrimitive.Popup
             className={cn(
-              "relative flex max-w-80 origin-(--transform-origin) rounded-md border bg-popover px-2 py-1 text-popover-foreground text-xs leading-snug shadow-md/5 not-dark:bg-clip-padding transition-[scale,opacity] data-ending-style:scale-98 data-ending-style:opacity-0 data-instant:duration-0 data-starting-style:scale-98 data-starting-style:opacity-0",
+              "dropdown-glass relative flex max-w-80 origin-(--transform-origin) rounded-xl px-2.5 py-1.5 text-popover-foreground text-xs leading-snug transition-[scale,opacity] data-ending-style:scale-97 data-ending-style:opacity-0 data-instant:duration-0 data-starting-style:scale-97 data-starting-style:opacity-0",
               className,
             )}
           >
@@ -50,7 +50,7 @@ export const MenuTrigger = MenuPrimitive.Trigger;
 export const MenuRadioGroup = MenuPrimitive.RadioGroup;
 
 const popupClass =
-  "dropdown-glass relative flex origin-(--transform-origin) rounded-lg shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)] transition-[scale,opacity] duration-100 data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0";
+  "dropdown-glass relative flex origin-(--transform-origin) rounded-2xl outline-none transition-[scale,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] data-ending-style:scale-97 data-ending-style:opacity-0 data-starting-style:scale-97 data-starting-style:opacity-0";
 
 export function MenuPopup({
   children,
@@ -71,7 +71,7 @@ export function MenuPopup({
     <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner side={side} align={align} sideOffset={sideOffset} className="z-[130]">
         <MenuPrimitive.Popup finalFocus={finalFocus} className={cn(popupClass, "min-w-[min(11rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)]", className)}>
-          <div className="max-h-(--available-height) w-full overflow-y-auto p-1">{children}</div>
+          <div className="max-h-(--available-height) w-full overflow-y-auto p-1.5">{children}</div>
         </MenuPrimitive.Popup>
       </MenuPrimitive.Positioner>
     </MenuPrimitive.Portal>
@@ -79,7 +79,7 @@ export function MenuPopup({
 }
 
 const itemClass =
-  "flex min-h-8 cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1 text-base text-foreground outline-none data-disabled:pointer-events-none data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground sm:min-h-7 sm:text-sm [&>svg:not([class*='size-'])]:size-4 [&>svg:not([class*='text-'])]:text-muted-foreground [&>svg]:shrink-0";
+  "flex min-h-8 cursor-pointer select-none items-center gap-2 rounded-lg px-2.5 py-1.5 text-base text-foreground outline-none transition-colors data-disabled:pointer-events-none data-disabled:opacity-64 data-highlighted:bg-accent/80 data-highlighted:text-accent-foreground sm:min-h-7.5 sm:text-sm [&>svg:not([class*='size-'])]:size-4 [&>svg:not([class*='text-'])]:text-muted-foreground [&>svg]:shrink-0";
 
 export function MenuItem({ className, destructive, ...props }: MenuPrimitive.Item.Props & { destructive?: boolean }) {
   return (
@@ -163,7 +163,7 @@ export function ContextMenu({
             ref={popupRef}
             className={cn(popupClass, "min-w-[min(13rem,calc(100vw-2rem))] max-w-[min(20rem,calc(100vw-2rem))]", className)}
           >
-            <div className="max-h-(--available-height) w-full overflow-y-auto p-1">
+            <div className="max-h-(--available-height) w-full overflow-y-auto p-1.5">
               <Lazy render={content} />
             </div>
           </ContextMenuPrimitive.Popup>
@@ -232,13 +232,13 @@ export function DialogPopup({
       >
         <DialogPrimitive.Popup
           className={cn(
-            "dialog-glass pointer-events-auto relative row-start-2 flex max-h-full min-h-0 w-full max-w-lg min-w-0 flex-col rounded-2xl border text-popover-foreground outline-none transition-[scale,opacity] duration-200 data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0",
+            "dialog-glass pointer-events-auto relative row-start-2 flex max-h-full min-h-0 w-full max-w-lg min-w-0 flex-col rounded-[24px] border text-popover-foreground outline-none transition-[scale,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-ending-style:scale-96 data-ending-style:opacity-0 data-starting-style:scale-96 data-starting-style:opacity-0",
             className,
           )}
         >
           {children}
           {showClose ? (
-            <DialogPrimitive.Close className="absolute end-2 top-2 inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground sm:size-7">
+            <DialogPrimitive.Close className="absolute end-3 top-3 inline-flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:size-7">
               <XIcon className="size-4" />
             </DialogPrimitive.Close>
           ) : null}

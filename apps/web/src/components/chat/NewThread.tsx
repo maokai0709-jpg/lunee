@@ -121,7 +121,6 @@ export function NewThread({
     agents.find((a) => a.id === agentId && isEnabled(a.id) && usable(a)) ??
     agents.find((a) => isEnabled(a.id) && usable(a) && a.auth.state !== "required") ??
     agents.find((a) => isEnabled(a.id) && usable(a));
-  const canPrepare = agent && (agent.kind !== "acp" || agent.capabilities.sessionManagement.delete);
   const optionsRevision = useStore((s) => (agent ? (s.optionsRevision[agent.id] ?? 0) : 0));
   const visibleProjects = useMemo(() => {
     return projects
@@ -275,7 +274,19 @@ export function NewThread({
       .request("agents.options", { agentId: agent.id, ...(effectiveCwd ? { cwd: effectiveCwd } : {}) })
       .then((result) => {
         if (reqSeqRef.current !== seq) return;
-        return hydrateLoadedOptions(agent.id, effectiveCwd, realProjectCwd, result, seq);
+        if (!result.needsSession) {
+          return hydrateLoadedOptions(agent.id, effectiveCwd, realProjectCwd, result, seq);
+        }
+        return client()
+          .request("agents.options", {
+            agentId: agent.id,
+            ...(effectiveCwd ? { cwd: effectiveCwd } : {}),
+            prepare: true,
+          })
+          .then((prepared) => {
+            if (reqSeqRef.current !== seq) return;
+            return hydrateLoadedOptions(agent.id, effectiveCwd, realProjectCwd, prepared, seq, true);
+          });
       })
       .catch((error) => {
         if (reqSeqRef.current === seq) setOptionsError(errorMessage(error));
@@ -340,21 +351,9 @@ export function NewThread({
         ...(prepare ? { prepare: true } : {}),
       });
     requestModelOptions(false)
-      .then((result) => (result.needsSession && canPrepare ? requestModelOptions(true) : result))
+      .then((result) => (result.needsSession ? requestModelOptions(true) : result))
       .then((result) => {
         if (reqSeqRef.current !== seq) return;
-        if (!canPrepare && result.needsSession) {
-          setDefaultModelAcceptedFor(null);
-          setNeedsSession(true);
-          setBaseOptions((options) => options.filter((option) => option.category !== "thought_level"));
-          setOverrides((current) => {
-            const next = { ...current, [optionId]: value };
-            for (const option of baseOptions) if (option.category === "thought_level") delete next[option.id];
-            return next;
-          });
-          rememberAgentOption(agent.id, realProjectCwd, changed, value, defaults[optionId], value, bypassMemoryScope);
-          return;
-        }
         const applied = result.options.find((option) => option.id === optionId);
         if (result.needsSession || !applied) throw new Error(t("composer.modelUnavailable"));
         if (applied.currentValue !== value) {
@@ -723,10 +722,7 @@ export function NewThread({
                   <span>{t("composer.optionsFailed")}</span>
                 </button>
               ) : null}
-              {needsSession && !loadingOptions && agent && !canPrepare ? (
-                <span className="text-xs text-muted-foreground">{t("composer.optionsAfterSend")}</span>
-              ) : null}
-              {needsSession && !loadingOptions && canPrepare ? (
+              {needsSession && !loadingOptions && agent ? (
                 <button
                   type="button"
                   onClick={prepareOptions}

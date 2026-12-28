@@ -9,7 +9,8 @@ import { diffLines } from "./diffLines";
 import { useHighlighter } from "./highlight";
 import { useThreadCwd } from "./threadContext";
 
-const panel = "min-w-0 overflow-hidden rounded-lg border bg-muted/60 dark:bg-white/[0.02]";
+const panel =
+  "min-w-0 overflow-hidden rounded-xl border border-foreground/[0.09] bg-card/72 shadow-[inset_0_1px_0_rgb(255_255_255/45%),0_4px_14px_-8px_rgb(22_30_58/12%)] backdrop-blur-sm dark:border-white/[0.09] dark:bg-card/68 dark:shadow-[inset_0_1px_0_rgb(255_255_255/7%),0_6px_18px_-10px_rgb(0_0_0/55%)]";
 const mono = "font-mono text-xs leading-relaxed";
 
 export function TerminalBlock({ command, output, exitCode, running }: { command: string | null; output: string; exitCode: number | null; running?: boolean }) {
@@ -17,8 +18,8 @@ export function TerminalBlock({ command, output, exitCode, running }: { command:
   return (
     <div className={panel}>
       {command ? (
-        <div className={cn(mono, "flex items-start gap-2 border-b px-3 py-1.5 text-foreground")}>
-          <span className="select-none text-muted-foreground">$</span>
+        <div className={cn(mono, "flex items-start gap-2 border-b border-foreground/[0.07] bg-foreground/[0.025] px-3 py-1.5 text-foreground dark:border-white/[0.07] dark:bg-white/[0.03]")}>
+          <span className="select-none font-semibold text-primary">$</span>
           <span className="min-w-0 flex-1 whitespace-pre-wrap break-all">{command}</span>
           {exitCode !== null ? (
             <span className={cn("shrink-0 text-2xs", exitCode === 0 ? "text-muted-foreground" : "text-error-foreground")}>
@@ -30,7 +31,7 @@ export function TerminalBlock({ command, output, exitCode, running }: { command:
       {output || running ? (
         <pre className={cn(mono, "max-h-72 overflow-auto whitespace-pre-wrap break-words px-3 py-2 text-secondary-label")}>
           {output}
-          {running ? <DotLoader size={10} className="ms-1 align-middle text-muted-foreground" /> : null}
+          {running ? <DotLoader size={10} className="ms-1 align-middle text-primary" /> : null}
         </pre>
       ) : null}
     </div>
@@ -52,7 +53,7 @@ export function DiffBlock({ block, bare }: { block: Extract<ToolContent, { type:
   return (
     <div className={bare ? "min-w-0 overflow-hidden" : panel}>
       {bare ? null : (
-      <div className="group/diff-header flex items-center gap-2 border-b px-3 py-1.5 text-xs">
+      <div className="group/diff-header flex items-center gap-2 border-b border-foreground/[0.07] bg-foreground/[0.025] px-3 py-1.5 text-xs dark:border-white/[0.07] dark:bg-white/[0.03]">
         <span className="min-w-0 flex-1 truncate font-mono text-foreground" title={block.path}>
           {relativeToCwd(block.path, cwd)}
         </span>

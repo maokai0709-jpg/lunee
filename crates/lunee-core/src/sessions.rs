@@ -654,6 +654,7 @@ impl Core {
         }
         self.thread_changed(summary.clone());
         self.publish_projects();
+        crate::attachments::record_sent(&self.home, &summary.id, &params.content);
         thread.remember_options(self);
         thread.listen(0, events);
         if let Some(prompt) = opening_prompt.filter(|text| !text.is_empty()) {
@@ -1249,7 +1250,38 @@ impl Thread {
         if collapsed {
             collapse_items(&mut opened.items);
         }
+        self.hydrate_page_images(&mut opened.items);
         opened
+    }
+
+    fn hydrate_page_images(&self, items: &mut [Item]) {
+        let Some(core) = self.core.upgrade() else {
+            return;
+        };
+        let (thread_id, prior_user_keys) = {
+            let state = self.state.lock().unwrap();
+            let id = state.summary.id.clone();
+            let first_ordinal = items.first().map(|item| item.ordinal);
+            let prior = if let (Some(first), true) = (
+                first_ordinal,
+                crate::attachments::has_sent_manifest(&core.home, &id),
+            ) {
+                let end = state.items.partition_point(|item| item.ordinal < first);
+                state.items[..end]
+                    .iter()
+                    .filter_map(|item| match &item.kind {
+                        ItemKind::UserMessage { content } => {
+                            Some(crate::attachments::message_text_key(content))
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            (id, prior)
+        };
+        crate::attachments::restore_images(&core.home, &thread_id, items, &prior_user_keys);
     }
 
     pub(crate) fn full_item(&self, id: &str) -> Result<Item> {
@@ -1274,6 +1306,7 @@ impl Thread {
         if collapsed {
             collapse_items(&mut page.items);
         }
+        self.hydrate_page_images(&mut page.items);
         page
     }
 
@@ -1905,6 +1938,8 @@ impl Thread {
             };
             return core.auth_result(&agent_id, Err(error)).await;
         }
+        let thread_id = self.state.lock().unwrap().summary.id.clone();
+        crate::attachments::record_sent(&core.home, &thread_id, &content);
         Ok(())
     }
 

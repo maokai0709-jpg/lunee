@@ -504,7 +504,7 @@ function WorkingRow({ threadId, turnKey, seedTs }: { threadId: string; turnKey: 
   return (
     <div className="mt-2">
       <WorkLogRow
-        icon={<DotLoader size={12} className="text-muted-foreground" />}
+        icon={<DotLoader size={12} className="text-primary" />}
         label={<span className="live-tool-shine">{t("item.working", { duration: elapsed })}</span>}
       />
     </div>

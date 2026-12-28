@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "~/i18n";
+import { useDesktopChrome } from "~/lib/desktopChrome";
 import { basename, relativeTime } from "~/lib/format";
 import { cn } from "~/lib/utils";
 import { DRAWER_MIN, clampDrawerWidth, setDrawerWidth, usePrefs } from "~/state/prefs";
@@ -67,6 +68,7 @@ export function RightDrawer({ threadId }: { threadId: string }) {
   const cwd = summary?.cwd ?? null;
   const saved = usePrefs((s) => s.drawerWidth);
   const desktop = useMediaQuery("(min-width: 48rem)");
+  const isWinCustom = useDesktopChrome().chrome === "custom";
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const [maximized, setMaximized] = useState(false);
   const [dockTabs, setDockTabs] = useState<DockTabItem[]>(DEFAULT_DOCK_TABS);
@@ -257,11 +259,35 @@ export function RightDrawer({ threadId }: { threadId: string }) {
   return (
     <>
       <div className="fixed inset-0 z-40 bg-black/40 md:hidden" aria-hidden data-no-drag onClick={actions.closeDrawer} />
+      {!isWinCustom ? (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t("drawer.resize")}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+          onDoubleClick={() => {
+            setMaximized(false);
+            setDrawerWidth(480);
+          }}
+          className="group/resize relative z-20 -mx-2 hidden w-2 shrink-0 cursor-col-resize items-center justify-center md:flex"
+        >
+          <span
+            aria-hidden
+            className={cn(
+              "h-[calc(100%-3rem)] w-[3px] rounded-full transition-colors group-hover/resize:bg-ring/55",
+              dragWidth !== null && "bg-ring/70",
+            )}
+          />
+        </div>
+      ) : null}
       <aside
         data-right-drawer={drawer.kind}
         style={desktop ? { width } : undefined}
         className={cn(
-          "fixed inset-y-0 right-0 z-40 flex min-h-0 w-[min(100vw,32rem)] animate-drawer-in flex-col border-l bg-background pt-[env(safe-area-inset-top)] shadow-xl md:relative md:inset-auto md:z-auto md:shrink-0 md:pt-0 md:shadow-none",
+          "lunee-split-pane fixed inset-y-0 right-0 z-40 flex min-h-0 w-[min(100vw,32rem)] animate-drawer-in flex-col border-l border-foreground/[0.08] bg-popover/85 pt-[env(safe-area-inset-top)] shadow-2xl backdrop-blur-[var(--glass-blur)] saturate-[var(--glass-saturation)] md:relative md:inset-auto md:z-auto md:shrink-0 md:pt-0 dark:border-white/[0.08]",
           dragWidth === null && "md:transition-[width] md:duration-200 md:ease-(--ease-drawer)",
           dragWidth !== null && "select-none",
         )}
@@ -281,8 +307,10 @@ export function RightDrawer({ threadId }: { threadId: string }) {
                       role="tab"
                       aria-selected={active}
                       className={cn(
-                        "group/tab relative flex h-7 max-w-36 shrink-0 items-center overflow-hidden rounded-md transition-colors",
-                        active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                        "group/tab relative flex h-7 max-w-36 shrink-0 items-center overflow-hidden rounded-full transition-[background-color,color,box-shadow]",
+                        active
+                          ? "bg-popover text-foreground shadow-[0_1px_3px_rgb(35_25_15/8%),0_0_0_0.5px_rgb(35_25_15/6%)] dark:bg-white/[0.12] dark:shadow-[inset_0_1px_0_rgb(255_255_255/10%),0_1px_3px_rgb(0_0_0/30%)]"
+                          : "text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground",
                       )}
                     >
                       <button
@@ -389,23 +417,25 @@ export function RightDrawer({ threadId }: { threadId: string }) {
         ) : (
           <ChildSessionPeek key={drawer.threadId} threadId={drawer.threadId} fromParentId={drawer.fromParentId} />
         )}
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label={t("drawer.resize")}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
-          onDoubleClick={() => {
-            setMaximized(false);
-            setDrawerWidth(480);
-          }}
-          className={cn(
-            "absolute inset-y-0 -left-0.5 z-10 hidden w-1 cursor-col-resize transition-colors hover:bg-ring/40 md:block",
-            dragWidth !== null && "bg-ring/50",
-          )}
-        />
+        {isWinCustom ? (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t("drawer.resize")}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerCancel={onPointerUp}
+            onDoubleClick={() => {
+              setMaximized(false);
+              setDrawerWidth(480);
+            }}
+            className={cn(
+              "absolute inset-y-0 -left-0.5 z-10 hidden w-1 cursor-col-resize transition-colors hover:bg-ring/40 md:block",
+              dragWidth !== null && "bg-ring/50",
+            )}
+          />
+        ) : null}
       </aside>
     </>
   );

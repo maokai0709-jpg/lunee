@@ -30,8 +30,6 @@ const UPSTREAM_MAP = {
   "qwen-code": {
     registryId: "qwen-code",
     expectedPackage: "@qwen-code/qwen-code",
-    // Upstream registry passes `--experimental-skills`; Lunee passes only `--acp` (Rule #1 zero injection).
-    expectedUpstreamArgs: ["--acp", "--experimental-skills"],
   },
   droid: { registryId: "factory-droid", expectedPackage: "droid" },
   amp: { registryId: "amp-acp" },
@@ -45,6 +43,14 @@ const UPSTREAM_MAP = {
   },
   codebuddy: { registryId: "codebuddy-code", expectedPackage: "@tencent-ai/codebuddy-code" },
   pi: { registryId: "pi-acp", expectedPackage: "pi-acp" },
+  omp: {
+    // Oh My Pi (`omp acp`) has no upstream ACP Registry entry.
+    registryId: null,
+  },
+  "qoder-cn": {
+    // Qoder CN CLI (`qodercli-cn --acp`) has no upstream ACP Registry entry.
+    registryId: null,
+  },
   trae: {
     // TRAE CLI (`traecli acp serve`) has no upstream ACP Registry entry.
     registryId: null,

@@ -121,9 +121,11 @@ export function ThreadView({ threadId, embedded = false }: { threadId: string; e
     }
   };
 
+  const hasDrawer = useStore((s) => !!s.rightDrawer);
+  const splitMain = !embedded && hasDrawer;
   return (
-    <div className="flex min-h-0 min-w-0 flex-1">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div className={cn("flex min-h-0 min-w-0 flex-1", splitMain && "md:gap-2")}>
+      <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", splitMain && "lunee-split-pane")}>
         {embedded ? null : summary ? <ThreadHeader thread={thread} threadId={threadId} /> : <BareHeader loading={!failure} />}
         {failure && !thread ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 px-(--workspace-gutter) text-center text-sm text-muted-foreground">
@@ -369,7 +371,7 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
 
 
   return (
-    <header {...(editing ? undefined : drag)} className={cn("flex h-(--workspace-topbar-height) shrink-0 items-center gap-2 px-(--workspace-gutter)", chromeClass)}>
+    <header {...(editing ? undefined : drag)} className={cn("flex h-(--workspace-topbar-height) shrink-0 items-center gap-2 border-b border-foreground/[0.05] px-(--workspace-gutter) dark:border-white/[0.06]", chromeClass)}>
       <MobileSidebarButton />
       <ThreadTabs activeId={threadId} projectPath={cwd ?? null} quickChat={quickChat} />
       {editing ? (

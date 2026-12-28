@@ -157,6 +157,7 @@ export const fr: Record<MessageKey, string> = {
   "thread.deleteUnsupported": "{agent} ne peut pas supprimer une seule conversation",
   "thread.deleteTitle": "Supprimer définitivement cette conversation ?",
   "thread.deleteBody": "{agent} la supprime de ses propres enregistrements : elle disparaît donc aussi de {agent}. Lunee efface aussi son entrée de recherche, son brouillon, son nom et ses diagnostics. Les fichiers du projet restent intacts.",
+  "thread.deleteBodyLocal": "{agent} ne propose pas de suppression d'une seule conversation : elle sera uniquement retirée de Lunee avec son entrée de recherche, son brouillon, son nom, ses diagnostics et ses images en cache. Les enregistrements de {agent} et les fichiers du projet restent intacts.",
   "thread.deleteChildren": "Les sous-sessions en arrière-plan liées ({count}) et leurs brouillons seront également supprimés définitivement.",
   "thread.deleteConfirm": "Supprimer",
   "thread.deleted": "Conversation supprimée",
@@ -384,6 +385,46 @@ export const fr: Record<MessageKey, string> = {
   "raw.entries": "{n} lignes",
 
   "settings.title": "Paramètres",
+
+  "common.clear": "Effacer",
+
+  "common.back": "Retour",
+
+  "settings.group.basics": "Base",
+
+  "settings.group.workspace": "Sessions et IA",
+
+  "settings.group.system": "Système",
+
+  "settings.search": "Rechercher un réglage…",
+
+  "settings.searchEmpty": "Aucun réglage correspondant.",
+
+  "settings.aiHelpers": "Aides IA",
+
+  "settings.surfaceStyle": "Verre et texture",
+
+  "settings.glassStrength": "Translucidité",
+
+  "settings.glassStrengthHint": "Ajuste l’opacité et le flou des panneaux flottants.",
+
+  "settings.glassStrength.clear": "Clair",
+
+  "settings.glassStrength.balanced": "Équilibré",
+
+  "settings.glassStrength.solid": "Dense",
+
+  "settings.typographyPreview": "Aperçu",
+
+  "settings.typographyPreviewBody": "Des échanges clairs avec du code en ligne comme",
+
+  "settings.systemInfo": "Hôte et protocole",
+
+  "usage.liveQuotas": "Quotas actuels",
+
+  "usage.historyStats": "Historique total",
+
+  "usage.credits": "Crédits",
   "settings.agents": "Agents",
   "settings.voice": "Voix",
   "settings.remote": "Accès distant",
@@ -410,7 +451,6 @@ export const fr: Record<MessageKey, string> = {
   "usage.updatedNow": "À l’instant",
   "usage.routed": "Via {provider} · compte local uniquement",
   "usage.cost": "Coût",
-  "usage.credits": "Crédits",
   "usage.threads": "fils",
   "usage.byAgent": "Par agent",
   "usage.recent": "Fils récents",
@@ -828,19 +868,21 @@ export const fr: Record<MessageKey, string> = {
   "settings.chatWidth.wide": "Large",
   "settings.chatWidth.full": "Pleine",
   "settings.paperGrain": "Grain papier",
-  "settings.paperGrainHint": "Un léger grain sur la fenêtre. S’accorde bien avec Papier chaud et Parchemin.",
-  "theme.name.paper": "Papier chaud",
+  "settings.paperGrainHint": "Un léger grain sur la fenêtre. S’accorde bien avec Still Glass et Parchemin.",
+  "theme.name.paper": "Still Glass",
   "theme.name.parchment": "Parchemin",
   "theme.name.solarized": "Solarized",
   "theme.name.rosePine": "Rosé Pine",
-  "theme.name.default": "Défaut",
-  "theme.name.t3Chat": "T3 Chat",
-  "theme.name.grove": "Grove",
-  "theme.name.ocean": "Ocean",
-  "theme.name.ember": "Ember",
-  "theme.name.iris": "Iris",
+  "theme.name.sakura": "Sakura",
+  "theme.name.matcha": "Matcha",
+  "theme.name.cobalt": "Cobalt",
+  "theme.name.amber": "Ambre",
+  "theme.name.sunsetGlass": "Coucher de soleil",
+  "theme.name.fjordMist": "Brume de fjord",
+  "theme.name.auroraGlass": "Aurore",
   "theme.category.paper": "Papier et chaud",
-  "theme.category.t3": "T3 Code et classiques",
+  "theme.category.vivid": "Palettes vives",
+  "theme.category.wallpaper": "Fond translucide",
   "theme.category.custom": "Personnalisé",
   "theme.new": "Nouveau thème",
   "theme.import": "Importer JSON",
@@ -999,7 +1041,7 @@ export const fr: Record<MessageKey, string> = {
   "settings.fontScale.xlarge": "Très grand",
   "settings.typographyCode": "Polices et code",
   "settings.interfaceFont": "Police de l’interface",
-  "settings.interfaceFontHint": "Police personnalisée pour l’interface et les messages sans empattement. Laisser vide par défaut.",
+  "settings.interfaceFontHint": "Police personnalisée pour l’interface et les messages. Laisser vide pour la valeur par défaut.",
   "settings.codeFont": "Police à chasse fixe",
   "settings.codeFontHint": "Police à chasse fixe personnalisée pour les blocs de code, les diffs et les aperçus.",
   "settings.fontInvalid": "Police introuvable sur cet appareil.",

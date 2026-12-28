@@ -174,6 +174,8 @@ pub(crate) struct ThreadOverlay {
     pub history_rolled_back: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub created_here: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -697,6 +699,7 @@ impl Home {
 
     /// Drops what Lunee kept about sessions that no longer exist in their agent's own store.
     pub(crate) fn forget_threads(&self, ids: &[String]) -> Result<()> {
+        crate::attachments::forget_threads(self, ids);
         for id in ids {
             if let Err(error) = self.write_side_answers(id, &[]) {
                 self.log(&format!("Could not remove side answers: {error}"));

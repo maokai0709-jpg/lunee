@@ -3,7 +3,13 @@ import { CheckIcon, ChevronDownIcon, RotateCcwIcon } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { htmlLangTag, useLang, useT } from "~/i18n";
 import { isLocalDesktopShell, listSystemFontFamilies } from "~/lib/desktopChrome";
-import { isFontFamilyAvailable, isMonospaceFamily } from "~/lib/fonts";
+import {
+  MONO_FONT_PRESETS,
+  SANS_FONT_PRESETS,
+  fontPresetLabel,
+  isFontFamilyAvailable,
+  isMonospaceFamily,
+} from "~/lib/fonts";
 import { Button } from "../ui/button";
 import { Input } from "../ui/primitives";
 
@@ -73,18 +79,31 @@ export function FontPicker({
   }, [open, desktop, families]);
 
   const installed = useMemo<FontOption[]>(() => {
-    if (!families?.length) return [];
-    const seen = new Map<string, string>();
-    for (const raw of families) {
-      const cleaned = cleanFamilyInput(raw);
-      if (!cleaned) continue;
-      if (requireMonospace && !isCachedMonospace(cleaned)) continue;
-      const key = cleaned.toLowerCase();
-      if (!seen.has(key)) seen.set(key, cleaned);
+    const presets = requireMonospace ? MONO_FONT_PRESETS : SANS_FONT_PRESETS;
+    const seen = new Map<string, FontOption>();
+    for (const preset of presets) {
+      const available = preset.bundled || isFontFamilyAvailable(preset.family);
+      if (!available) continue;
+      if (requireMonospace && !isCachedMonospace(preset.family)) continue;
+      const key = preset.family.toLowerCase();
+      if (!seen.has(key)) seen.set(key, { kind: "family", label: preset.label, family: preset.family });
     }
-    return [...seen.values()]
-      .sort(new Intl.Collator(lang).compare)
-      .map((family) => ({ kind: "family", label: family, family }));
+    const system: FontOption[] = [];
+    if (families?.length) {
+      const systemSeen = new Map<string, string>();
+      for (const raw of families) {
+        const cleaned = cleanFamilyInput(raw);
+        if (!cleaned) continue;
+        if (requireMonospace && !isCachedMonospace(cleaned)) continue;
+        const key = cleaned.toLowerCase();
+        if (!seen.has(key) && !systemSeen.has(key)) systemSeen.set(key, cleaned);
+      }
+      const compare = new Intl.Collator(lang).compare;
+      for (const family of [...systemSeen.values()].sort(compare)) {
+        system.push({ kind: "family", label: family, family });
+      }
+    }
+    return [...seen.values(), ...system];
   }, [families, lang, requireMonospace]);
 
   const loading = desktop && families === null && !loadFailed;
@@ -105,7 +124,9 @@ export function FontPicker({
     });
   }
 
-  const selected: FontOption = value ? { kind: "family", label: value, family: value } : defaultOption;
+  const selected: FontOption = value
+    ? { kind: "family", label: fontPresetLabel(value) ?? value, family: value }
+    : defaultOption;
   const inputLabel = t(!desktop || unavailable ? "settings.fontEnterFamily" : "settings.fontSearch");
 
   return (
@@ -156,7 +177,7 @@ export function FontPicker({
           <Combobox.Positioner align="end" sideOffset={4} collisionPadding={8} className="z-[130]">
             <Combobox.Popup
               aria-labelledby={labelId}
-              className="dropdown-glass flex max-h-[min(22rem,var(--available-height))] w-72 max-w-[calc(100vw-1rem)] flex-col rounded-lg p-1 shadow-lg outline-none"
+              className="dropdown-glass flex max-h-[min(22rem,var(--available-height))] w-72 max-w-[calc(100vw-1rem)] flex-col rounded-2xl p-1.5 shadow-lg outline-none"
             >
               <div className="p-1">
                 <Combobox.Input aria-label={inputLabel} placeholder={inputLabel} render={<Input spellCheck={false} />} />
@@ -176,7 +197,7 @@ export function FontPicker({
                   <Combobox.Item
                     key={optionKey(option)}
                     value={option}
-                    className="flex min-h-7 cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1 text-sm outline-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                    className="flex min-h-7 cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 text-sm outline-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
                   >
                     <span
                       className="truncate"

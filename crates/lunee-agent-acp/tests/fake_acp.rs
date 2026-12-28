@@ -280,7 +280,6 @@ fn fake(scenario: &str) {
                 continue;
             }
             Some("session/new") => {
-                assert_ne!(scenario, "no-delete");
                 if scenario == "kiro-native-options" && session_count > 0 {
                     assert_eq!(
                         params["_meta"],
@@ -1848,10 +1847,12 @@ async fn suites() {
             .session_management
             .delete
     );
-    let err = protected
+    let options = protected
         .prepare_options(None, &BTreeMap::new())
         .await
-        .unwrap_err();
+        .unwrap();
+    assert!(!options.options.is_empty());
+    let err = protected.delete("new-1", None).await.unwrap_err();
     assert_eq!(err.code, ErrorCode::BadRequest);
     protected.shutdown().await;
     devin_history_replay().await;
@@ -2011,7 +2012,7 @@ async fn suites() {
         )
         .await
         .unwrap();
-    assert_eq!(session.native_id(), "new-1");
+    assert_eq!(session.native_id(), "new-2");
     assert_eq!(
         session.initial_options().unwrap().options[0].current_value,
         "cheap"

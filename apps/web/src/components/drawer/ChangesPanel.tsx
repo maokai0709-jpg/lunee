@@ -656,7 +656,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
   const turnMode = view === "changes" && turnId !== null;
   const selectedTurn = turnMode ? (turns.find((turn) => turn.turnId === turnId) ?? turns[0] ?? null) : null;
   const files = turnMode ? [] : mode === "uncommitted" ? (repo?.files ?? []) : (modeFiles ?? []);
-  const showEdited = !turnMode && mode === "uncommitted" && view === "changes" && edited.length > 0 && files.length === 0;
+  const showEdited = !!status && !repo && !turnMode && mode === "uncommitted" && view === "changes" && edited.length > 0 && files.length === 0;
   const activeKeys = turnMode
     ? (selectedTurn?.files.map((file) => `t:${file.path}`) ?? [])
     : showEdited
@@ -1260,13 +1260,13 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
       ) : null}
 
       {repo && view === "changes" && mode === "uncommitted" && repo.dirty && cwd ? (
-        <div className="shrink-0 space-y-1.5 border-t p-2">
+        <div className="shrink-0 space-y-2 border-t border-foreground/[0.07] bg-foreground/[0.02] p-2.5">
           <textarea
             rows={2}
             value={commitMsg}
             placeholder="输入 Commit 信息..."
             onChange={(e) => setCommitMsg(e.target.value)}
-            className="w-full resize-none rounded-md border bg-background px-2.5 py-1.5 text-xs outline-none focus:border-ring"
+            className="w-full resize-none rounded-xl border border-foreground/[0.1] bg-popover/80 px-3 py-2 text-xs outline-none backdrop-blur-sm transition-[border-color,box-shadow] focus:border-ring focus:ring-3 focus:ring-ring/18"
           />
           <div className="flex items-center justify-between gap-1.5">
             <Button

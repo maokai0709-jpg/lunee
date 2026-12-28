@@ -313,6 +313,7 @@ impl Index {
                 FROM threads t LEFT JOIN links l ON l.child=t.id
                 LEFT JOIN json_each(?1) o ON o.key=t.id
                 WHERE t.cwd IS NOT NULL AND {VISIBLE_HISTORY}
+                    AND coalesce(json_extract(o.value, '$.deleted'), 0) = 0
             )
             SELECT cwd, count(*), max(updated), count(*) FILTER (WHERE root),
                    max(updated) FILTER (WHERE root) FROM project_threads GROUP BY cwd",
@@ -346,6 +347,7 @@ impl Index {
                AND (t.internal=0 OR f.v->>'include_internal' OR f.v->>'parent' IS NOT NULL
                     OR 'exec' IN (SELECT value FROM json_each(f.v,'$.sources')))
                AND {VISIBLE_HISTORY}
+               AND coalesce(json_extract(o.value, '$.deleted'), 0) = 0
                AND (NOT {CATALOG_STUB} OR f.v->>'include_internal')
                AND (CASE WHEN f.v->>'parent' IS NOT NULL THEN l.parent=f.v->>'parent'
                     ELSE f.v->>'children' OR l.parent IS NULL END)
@@ -741,6 +743,7 @@ impl Index {
              WHERE (?3 IS NULL OR t.agent=?3) AND (?4 IS NULL OR l.parent=?4)
              AND (?6 OR ((t.internal=0 OR ?4 IS NOT NULL) AND NOT {CATALOG_STUB}))
              AND {VISIBLE_HISTORY}
+             AND coalesce(json_extract(o.value, '$.deleted'), 0) = 0
              ORDER BY best.score * (1.0 + {RECENCY_MS}.0 / ({RECENCY_MS}.0 + max(0, ?5 - t.updated)))
                  * (CASE WHEN {EFFECTIVE_ARCHIVED} THEN {ARCHIVED_WEIGHT} ELSE 1.0 END),
                  t.updated DESC, t.id"

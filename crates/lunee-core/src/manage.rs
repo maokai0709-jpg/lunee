@@ -259,6 +259,7 @@ impl Core {
         for child in &children {
             self.release_for_change(child).await?;
         }
+        let native_delete = agent.info().await.capabilities.session_management.delete;
         // Keep the parent available for retry if a child refuses deletion.
         for id in children
             .iter()
@@ -266,16 +267,22 @@ impl Core {
             .chain(std::iter::once(thread_id))
         {
             let native = self.known_summary(id)?;
-            self.user_agent_call_on(&registry, &summary.agent_id, || {
-                agent.delete(&native.native_id, native.cwd.as_deref().map(Path::new))
-            })
-            .await?;
+            if native_delete {
+                self.user_agent_call_on(&registry, &summary.agent_id, || {
+                    agent.delete(&native.native_id, native.cwd.as_deref().map(Path::new))
+                })
+                .await?;
+            }
             self.sessions.remove(id);
             let changes = self.store.remove(vec![id.to_owned()])?;
+            let _ = self.home.forget_threads(&[id.to_owned()]);
             self.home.change_state(|state| {
                 state.issues.remove(id);
                 state.usage.remove(id);
                 state.queues.remove(id);
+                if !native_delete {
+                    state.threads.entry(id.to_owned()).or_default().deleted = true;
+                }
             })?;
             self.session_change_gen.fetch_add(1, Ordering::AcqRel);
             self.publish_history(changes);

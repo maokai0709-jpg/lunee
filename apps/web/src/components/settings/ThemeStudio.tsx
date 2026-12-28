@@ -60,20 +60,39 @@ export function ThemeSwatchDot({ theme, mode, className }: { theme: BuiltInTheme
   );
 }
 
-function MiniApp({ tokens }: { tokens: ThemePaletteTokens }) {
+function MiniApp({ tokens, wallpaper }: { tokens: ThemePaletteTokens; wallpaper?: string }) {
   const bar = (color: string, width: string, extra?: CSSProperties) => <span className="block h-1 rounded-full" style={{ background: color, width, ...extra }} />;
+  const bgStyle: CSSProperties = wallpaper
+    ? {
+        backgroundImage: `linear-gradient(180deg, color-mix(in srgb, ${tokens.background} 22%, transparent), color-mix(in srgb, ${tokens.background} 34%, transparent)), url("${wallpaper}")`,
+        backgroundSize: "cover",
+        backgroundPosition: "center",
+      }
+    : { background: tokens.background };
   return (
-    <div className="flex h-[4.5rem] w-full overflow-hidden" style={{ background: tokens.background }}>
-      <div className="flex w-[28%] shrink-0 flex-col gap-1.5 border-e px-1.5 pt-2" style={{ background: tokens.sidebar, borderColor: tokens.sidebarBorder }}>
-        {bar(tokens.sidebarForeground, "70%", { opacity: 0.75 })}
+    <div className="flex h-[4.5rem] w-full overflow-hidden p-1 gap-1" style={bgStyle}>
+      <div
+        className="flex w-[30%] shrink-0 flex-col gap-1.5 rounded-md border px-1.5 pt-2 backdrop-blur-[2px]"
+        style={{
+          background: wallpaper ? `color-mix(in srgb, ${tokens.sidebar} 68%, transparent)` : tokens.sidebar,
+          borderColor: tokens.sidebarBorder,
+        }}
+      >
+        {bar(tokens.sidebarForeground, "70%", { opacity: 0.8 })}
         <span className="block h-2 rounded-sm" style={{ background: tokens.sidebarRowActive }} />
-        {bar(tokens.sidebarMutedForeground, "55%", { opacity: 0.6 })}
-        {bar(tokens.sidebarMutedForeground, "62%", { opacity: 0.6 })}
+        {bar(tokens.sidebarMutedForeground, "55%", { opacity: 0.65 })}
+        {bar(tokens.sidebarMutedForeground, "62%", { opacity: 0.65 })}
       </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5 px-2 pt-2">
+      <div
+        className="flex min-w-0 flex-1 flex-col gap-1.5 rounded-md border px-2 pt-2 backdrop-blur-[2px]"
+        style={{
+          background: wallpaper ? `color-mix(in srgb, ${tokens.background} 64%, transparent)` : tokens.background,
+          borderColor: wallpaper ? tokens.sidebarBorder : "transparent",
+        }}
+      >
         <span className="ms-auto block h-2.5 w-1/2 rounded-full" style={{ background: tokens.messageSurface }} />
         {bar(tokens.foreground, "78%", { opacity: 0.85 })}
-        {bar(tokens.mutedForeground, "56%", { opacity: 0.7 })}
+        {bar(tokens.mutedForeground, "56%", { opacity: 0.72 })}
         <span className="mt-auto mb-1.5 flex h-3 items-center justify-end rounded-[4px] border px-0.5" style={{ background: tokens.card, borderColor: tokens.border }}>
           <span className="size-2 rounded-full" style={{ background: tokens.primary }} />
         </span>
@@ -109,7 +128,7 @@ function ThemeCard({ theme, active, mode, actions }: { theme: BuiltInTheme | Cus
     <div className="group/theme relative">
       <button type="button" aria-pressed={active} onClick={() => setThemeId(theme.id)} className="flex w-full flex-col gap-1.5 rounded-xl text-left outline-none focus-visible:[&>div]:ring-2 focus-visible:[&>div]:ring-ring/60">
         <div className={cn("w-full overflow-hidden rounded-lg border transition-shadow", active ? "ring-2 ring-ring ring-offset-2 ring-offset-background" : "group-hover/theme:border-foreground/25")}>
-          <MiniApp tokens={tokens} />
+          <MiniApp tokens={tokens} wallpaper={"nameKey" in theme ? theme.wallpaper : undefined} />
         </div>
         <span className="flex min-w-0 items-center gap-1.5 px-0.5 text-xs">
           <span className={cn("truncate", active ? "font-medium text-foreground" : "text-foreground/80")}>{name}</span>
@@ -160,8 +179,9 @@ export function ThemeGallery() {
     });
   };
 
+  const wallpapers = BUILT_IN_THEMES.filter((theme) => theme.category === "wallpaper");
+  const vivid = BUILT_IN_THEMES.filter((theme) => theme.category === "vivid");
   const paper = BUILT_IN_THEMES.filter((theme) => theme.category === "paper");
-  const classics = BUILT_IN_THEMES.filter((theme) => theme.category === "t3");
   const builtInActions = (theme: BuiltInTheme) => (
     <CardAction label={t("theme.customize")} onClick={() => setEditing(customFromBuiltIn(theme, t("theme.copyName", { name: t(theme.nameKey) })))}>
       <PaintbrushIcon />
@@ -183,14 +203,19 @@ export function ThemeGallery() {
           </Button>
         </div>
       </div>
-      <div className="flex flex-col gap-5 rounded-xl border bg-card/80 p-4">
-        <GalleryGroup title={t("theme.category.paper")}>
-          {paper.map((theme) => (
+      <div className="flex flex-col gap-5 rounded-2xl border border-white/60 bg-popover/78 p-4 shadow-[inset_0_1px_0_rgb(255_255_255/70%),0_6px_18px_-8px_rgb(22_30_58/12%)] backdrop-blur-md dark:border-white/[0.1] dark:bg-card/72 dark:shadow-[inset_0_1px_0_rgb(255_255_255/8%),0_8px_22px_-10px_rgb(0_0_0/52%)]">
+        <GalleryGroup title={t("theme.category.wallpaper")}>
+          {wallpapers.map((theme) => (
             <ThemeCard key={theme.id} theme={theme} active={activeId === theme.id} mode={mode} actions={builtInActions(theme)} />
           ))}
         </GalleryGroup>
-        <GalleryGroup title={t("theme.category.t3")}>
-          {classics.map((theme) => (
+        <GalleryGroup title={t("theme.category.vivid")}>
+          {vivid.map((theme) => (
+            <ThemeCard key={theme.id} theme={theme} active={activeId === theme.id} mode={mode} actions={builtInActions(theme)} />
+          ))}
+        </GalleryGroup>
+        <GalleryGroup title={t("theme.category.paper")}>
+          {paper.map((theme) => (
             <ThemeCard key={theme.id} theme={theme} active={activeId === theme.id} mode={mode} actions={builtInActions(theme)} />
           ))}
         </GalleryGroup>

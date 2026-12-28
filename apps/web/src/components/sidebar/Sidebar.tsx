@@ -75,7 +75,7 @@ import {
   MenuTrigger,
   Tip,
 } from "../ui/overlay";
-import { Spinner } from "../ui/primitives";
+import { DotLoader, Spinner } from "../ui/primitives";
 import { useHeaderChromeClass, useSidebarBrand, useWindowDragProps } from "../WindowChrome";
 import { LuneeMark } from "../LuneeMark";
 
@@ -83,10 +83,10 @@ const PAGE = 5;
 const QUICK_KEY = "\u0000quick";
 
 const rowBase =
-  "group/sidebar-row relative flex w-full cursor-pointer select-none items-center gap-2.5 overflow-hidden rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  "group/sidebar-row relative flex w-full cursor-pointer select-none items-center gap-2.5 overflow-hidden rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 const ATTENTION = {
-  running: { Icon: LoaderCircleIcon, className: "text-info-foreground", spin: true, label: "status.running" },
+  running: { Icon: LoaderCircleIcon, className: "text-primary", spin: true, label: "status.running" },
   input: { Icon: MessageCircleQuestionIcon, className: "text-warning-foreground", spin: false, label: "status.awaiting_input" },
   error: { Icon: CircleAlertIcon, className: "text-error-foreground", spin: false, label: "status.error" },
 } as const;
@@ -99,8 +99,14 @@ function StatusLabel({ thread, iconOnly }: { thread: ThreadSummary; iconOnly?: b
   const status = ATTENTION[attention];
   const label = t(status.label);
   return (
-    <span className={cn("inline-flex items-center gap-1 text-xs font-medium", status.className)} title={label}>
-      <status.Icon className={cn("size-3.5", status.spin && "animate-spin")} aria-label={label} />
+    <span className={cn("inline-flex items-center gap-1.5 text-xs font-medium", status.className)} title={label}>
+      {attention === "running" ? (
+        <DotLoader size={12} className="text-primary" />
+      ) : attention === "input" ? (
+        <span className="size-2 shrink-0 rounded-full bg-warning shadow-[0_0_8px_var(--warning)] animate-status-pulse" aria-label={label} />
+      ) : (
+        <status.Icon className={cn("size-3.5", status.spin && "animate-spin")} aria-label={label} />
+      )}
       {iconOnly ? null : (
         <span aria-hidden className="hidden @min-[20rem]:inline">
           {label}
@@ -290,8 +296,8 @@ const ThreadRow = memo(function ThreadRow({
           parentId ? "ps-4" : "ps-2.5",
           inProject && (parentId ? "ps-6" : "ps-4.5"),
           active
-            ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
-            : "text-sidebar-foreground hover:bg-sidebar-row-hover data-popup-open:bg-sidebar-row-hover",
+            ? "bg-sidebar-row-active text-sidebar-foreground shadow-[0_1px_3px_rgb(35_25_15/7%),0_0_0_0.5px_rgb(35_25_15/6%)] dark:shadow-[inset_0_1px_0_rgb(255_255_255/7%),0_1px_3px_rgb(0_0_0/28%)]"
+            : "text-sidebar-foreground hover:bg-sidebar-row-hover/80 data-popup-open:bg-sidebar-row-hover/80",
         )}
       >
         {parentId ? <CornerDownRightIcon className="size-3 shrink-0 text-sidebar-muted-foreground/60" /> : null}
@@ -373,7 +379,7 @@ const ThreadRow = memo(function ThreadRow({
                   {thread.archived ? <ArchiveRestoreIcon className="size-3.5" /> : <ArchiveIcon className="size-3.5" />}
                 </span>
               ) : null}
-              {unread ? <span className="size-1.5 rounded-full bg-info" aria-label={t("sidebar.unread")} /> : null}
+              {unread ? <span className="size-2 rounded-full bg-info shadow-[0_0_8px_color-mix(in_srgb,var(--info)_70%,transparent)]" aria-label={t("sidebar.unread")} /> : null}
               <span className={cn(!parentId && "group-focus-within/sidebar-row:hidden group-hover/sidebar-row:hidden")}>
                 {relativeTime(thread.updatedAt, t, now)}
               </span>
@@ -608,13 +614,13 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
           {project.exists && real ? (
             <ProjectMonogram name={project.name} className={cn("size-4 shrink-0", project.hidden && "opacity-55")} />
           ) : project.exists ? (
-            <FolderIcon className="size-4 shrink-0 text-sidebar-muted-foreground" />
+            <FolderIcon className="size-4 shrink-0 fill-current/14 text-info" strokeWidth={1.85} />
           ) : (
             <FolderXIcon className="size-4 shrink-0 text-sidebar-muted-foreground/70" />
           )}
           <span
             className={cn(
-              "min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90",
+              "min-w-0 flex-1 truncate text-sm font-semibold text-sidebar-foreground",
               (!project.exists || project.hidden) && "text-sidebar-muted-foreground",
               real &&
                 (project.exists
@@ -1451,7 +1457,11 @@ export function SidebarContent() {
     // A folder discovered from history whose threads are all filtered out (archived, internal,
     // another agent) would render as an empty row; only added, pinned or active folders stay.
     const listed = (entry: ProjectEntry) =>
-      filtering ? entry.list.length > 0 || entry.containsActive || entry.manual : entry.list.length > 0 || entry.manual || entry.sticky || remoteFor(entry) > 0;
+      attentionFilter !== "all"
+        ? entry.list.length > 0
+        : filtering
+          ? entry.list.length > 0 || entry.containsActive || entry.manual
+          : entry.list.length > 0 || entry.manual || entry.sticky || remoteFor(entry) > 0;
 
     const add = (entry: ProjectEntry, defaultExpanded: boolean, suffix?: string) => {
       const { project, list } = entry;
@@ -1460,12 +1470,14 @@ export function SidebarContent() {
       const attention = !collapsed
         ? null
         : list.some((thread) => threadAttention(thread) === "input")
-          ? "bg-warning"
+          ? "bg-warning shadow-[0_0_6px_var(--warning)]"
           : list.some(hasUnseenFailure)
-            ? "bg-destructive"
-            : list.some((thread) => thread.status === "running" || !!unreadCompleted[thread.id])
-              ? "bg-info"
-              : null;
+            ? "bg-destructive shadow-[0_0_6px_var(--destructive)]"
+            : list.some((thread) => thread.status === "running")
+              ? "bg-primary shadow-[0_0_6px_var(--primary)]"
+              : list.some((thread) => !!unreadCompleted[thread.id])
+                ? "bg-info shadow-[0_0_6px_var(--info)]"
+                : null;
       const attentionCount = !collapsed
         ? 0
         : list.filter((thread) => {
@@ -1611,7 +1623,7 @@ export function SidebarContent() {
     <RenameContext value={setRenaming}>
       <DeleteContext value={setDeleting}>
       <div className="flex h-full min-h-0 flex-col select-none">
-        <div {...drag} className={cn("flex h-(--workspace-topbar-height) shrink-0 items-center gap-1 ps-4 pe-2", chromeClass)}>
+        <div {...drag} data-sidebar-topbar className={cn("flex h-(--workspace-topbar-height) shrink-0 items-center gap-1 ps-4 pe-2", chromeClass)}>
           {brand ? (
             <>
               <LuneeMark className="size-4.5" />
@@ -1674,10 +1686,10 @@ export function SidebarContent() {
           if (total === 0 && attentionFilter === "all") return null;
           const chips: { id: AttentionFilter; count: number; dot?: string }[] = [
             { id: "all", count: total },
-            ...(ac.input > 0 || attentionFilter === "input" ? [{ id: "input" as const, count: ac.input, dot: "bg-warning" }] : []),
-            ...(ac.error > 0 || attentionFilter === "error" ? [{ id: "error" as const, count: ac.error, dot: "bg-destructive" }] : []),
-            ...(ac.running > 0 || attentionFilter === "running" ? [{ id: "running" as const, count: ac.running, dot: "bg-info" }] : []),
-            ...(ac.unread > 0 || attentionFilter === "unread" ? [{ id: "unread" as const, count: ac.unread, dot: "bg-info" }] : []),
+            ...(ac.input > 0 || attentionFilter === "input" ? [{ id: "input" as const, count: ac.input, dot: "bg-warning shadow-[0_0_6px_var(--warning)]" }] : []),
+            ...(ac.error > 0 || attentionFilter === "error" ? [{ id: "error" as const, count: ac.error, dot: "bg-destructive shadow-[0_0_6px_var(--destructive)]" }] : []),
+            ...(ac.running > 0 || attentionFilter === "running" ? [{ id: "running" as const, count: ac.running, dot: "bg-primary shadow-[0_0_6px_var(--primary)]" }] : []),
+            ...(ac.unread > 0 || attentionFilter === "unread" ? [{ id: "unread" as const, count: ac.unread, dot: "bg-info shadow-[0_0_6px_var(--info)]" }] : []),
           ];
           return (
             <div className="flex shrink-0 flex-wrap items-center gap-1 px-2.5 pb-1.5">
@@ -1692,7 +1704,7 @@ export function SidebarContent() {
                     className={cn(
                       "inline-flex h-5 cursor-pointer items-center gap-1 rounded-full px-1.5 text-[11px] font-medium transition-colors",
                       activeChip
-                        ? "bg-sidebar-row-active text-sidebar-foreground ring-1 ring-inset ring-sidebar-border"
+                        ? "bg-sidebar-row-active text-sidebar-foreground shadow-[0_1px_2px_rgb(35_25_15/7%),0_0_0_0.5px_rgb(35_25_15/7%)] dark:shadow-[inset_0_1px_0_rgb(255_255_255/8%)]"
                         : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
                     )}
                   >
@@ -1714,7 +1726,7 @@ export function SidebarContent() {
           onToggleGroup={toggleGroup}
           onToggleChildren={toggleChildren}
         />
-        <div className="shrink-0 border-t border-sidebar-border/60 px-1.5 pt-1">
+        <div className="shrink-0 border-t border-sidebar-border/45 px-1.5 pt-1">
           <ServerStatusFooter />
         </div>
         <footer className="flex shrink-0 items-center justify-between gap-2 px-2 pt-1 pb-[calc(0.5rem+env(safe-area-inset-bottom))]">

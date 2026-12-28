@@ -155,6 +155,7 @@ export const en = {
   "thread.deleteUnsupported": "{agent} can't delete a single conversation",
   "thread.deleteTitle": "Delete this conversation for good?",
   "thread.deleteBody": "{agent} deletes it from its own records, so it is gone from {agent} too. Lunee also clears its search entry, draft, name and diagnostics. Files in the project stay as they are.",
+  "thread.deleteBodyLocal": "{agent} has no delete command for a single conversation, so this removes it from Lunee only and clears its search entry, draft, name, diagnostics and cached images. {agent}'s own records and project files stay as they are.",
   "thread.deleteChildren": "This also permanently deletes linked background sub-sessions ({count}) and clears their drafts.",
   "thread.deleteConfirm": "Delete",
   "thread.deleted": "Conversation deleted",
@@ -382,6 +383,46 @@ export const en = {
   "raw.entries": "{n} lines",
 
   "settings.title": "Settings",
+
+  "common.clear": "Clear",
+
+  "common.back": "Back",
+
+  "settings.group.basics": "Basics",
+
+  "settings.group.workspace": "Sessions & AI",
+
+  "settings.group.system": "System",
+
+  "settings.search": "Search settings…",
+
+  "settings.searchEmpty": "No matching settings.",
+
+  "settings.aiHelpers": "AI helpers",
+
+  "settings.surfaceStyle": "Glass & texture",
+
+  "settings.glassStrength": "Glass translucency",
+
+  "settings.glassStrengthHint": "Controls frost opacity and blur across the floating panes.",
+
+  "settings.glassStrength.clear": "Clear",
+
+  "settings.glassStrength.balanced": "Balanced",
+
+  "settings.glassStrength.solid": "Solid",
+
+  "settings.typographyPreview": "Preview",
+
+  "settings.typographyPreviewBody": "Focused, translucent conversations with crisp code chips like",
+
+  "settings.systemInfo": "Host & protocol",
+
+  "usage.liveQuotas": "Live quotas",
+
+  "usage.historyStats": "History totals",
+
+  "usage.credits": "Credits",
   "settings.agents": "Agents",
   "settings.voice": "Voice",
   "settings.remote": "Remote access",
@@ -408,7 +449,6 @@ export const en = {
   "usage.updatedNow": "Updated just now",
   "usage.routed": "Routed via {provider} · local account only",
   "usage.cost": "Cost",
-  "usage.credits": "Credits",
   "usage.threads": "threads",
   "usage.byAgent": "By agent",
   "usage.recent": "Recent threads",
@@ -826,19 +866,21 @@ export const en = {
   "settings.chatWidth.wide": "Wide",
   "settings.chatWidth.full": "Full",
   "settings.paperGrain": "Paper texture",
-  "settings.paperGrainHint": "A faint grain over the window. Pairs well with Warm Paper and Parchment.",
-  "theme.name.paper": "Warm Paper",
+  "settings.paperGrainHint": "A faint grain over the window. Pairs well with Still Glass and Parchment.",
+  "theme.name.paper": "Still Glass",
   "theme.name.parchment": "Parchment",
   "theme.name.solarized": "Solarized",
   "theme.name.rosePine": "Rosé Pine",
-  "theme.name.default": "Default",
-  "theme.name.t3Chat": "T3 Chat",
-  "theme.name.grove": "Grove",
-  "theme.name.ocean": "Ocean",
-  "theme.name.ember": "Ember",
-  "theme.name.iris": "Iris",
+  "theme.name.sakura": "Sakura",
+  "theme.name.matcha": "Matcha",
+  "theme.name.cobalt": "Cobalt",
+  "theme.name.amber": "Amber Dusk",
+  "theme.name.sunsetGlass": "Sunset Glass",
+  "theme.name.fjordMist": "Fjord Mist",
+  "theme.name.auroraGlass": "Aurora Glass",
   "theme.category.paper": "Paper & Warm",
-  "theme.category.t3": "T3 Code & Classics",
+  "theme.category.vivid": "Vivid Palettes",
+  "theme.category.wallpaper": "Wallpaper Glass",
   "theme.category.custom": "Custom",
   "theme.new": "New theme",
   "theme.import": "Import JSON",
@@ -997,7 +1039,7 @@ export const en = {
   "settings.fontScale.xlarge": "Extra large",
   "settings.typographyCode": "Fonts & code",
   "settings.interfaceFont": "Interface font",
-  "settings.interfaceFontHint": "Custom font family for the interface and sans-serif messages. Leave blank for default.",
+  "settings.interfaceFontHint": "Custom font family for the interface and messages. Leave blank for default.",
   "settings.codeFont": "Monospace font",
   "settings.codeFontHint": "Custom monospace font for code blocks, diffs, and file previews.",
   "settings.fontInvalid": "Font family not found on this device.",

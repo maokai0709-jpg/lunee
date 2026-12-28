@@ -364,9 +364,10 @@ export function EditorTabView({
   const activeLspLang = activeDoc ? lspLanguageForMonaco(activeDoc.language) : null;
   const activeLsp = activeLspLang ? lspStates[activeLspLang] : undefined;
 
+  const hasDrawer = useStore((s) => !!s.rightDrawer);
   return (
-    <div className="flex min-h-0 flex-1">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div className={cn("flex min-h-0 flex-1", hasDrawer && "md:gap-2")}>
+      <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", hasDrawer && "lunee-split-pane")}>
         <header {...drag} className={cn("flex h-(--workspace-topbar-height) shrink-0 items-center gap-2 border-b px-(--workspace-gutter)", chromeClass)}>
           <MobileSidebarButton />
           <ThreadTabs activeId={null} tabRoot={tabRoot} activeEditorId={editorId} projectPath={rootPath} />

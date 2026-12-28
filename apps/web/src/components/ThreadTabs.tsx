@@ -107,8 +107,10 @@ export function ThreadTabs({
               aria-selected={active}
               data-thread-tab={id}
               className={cn(
-                "group/tab relative flex h-7 max-w-44 min-w-0 shrink-0 items-center overflow-hidden rounded-(--control-radius) px-2 text-sm",
-                active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                "group/tab relative flex h-7 max-w-44 min-w-0 shrink-0 items-center overflow-hidden rounded-full px-2.5 text-sm transition-[background-color,color,box-shadow]",
+                active
+                  ? "bg-popover text-foreground shadow-[0_1px_3px_rgb(35_25_15/8%),0_0_0_0.5px_rgb(35_25_15/7%)] dark:bg-white/[0.12] dark:shadow-[inset_0_1px_0_rgb(255_255_255/10%),0_1px_3px_rgb(0_0_0/30%)]"
+                  : "text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground",
               )}
             >
               <button
@@ -146,8 +148,10 @@ export function ThreadTabs({
               role="tab"
               aria-selected={active}
               className={cn(
-                "group/tab relative flex h-7 max-w-44 min-w-0 shrink-0 items-center overflow-hidden rounded-(--control-radius) px-2 text-sm",
-                active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                "group/tab relative flex h-7 max-w-44 min-w-0 shrink-0 items-center overflow-hidden rounded-full px-2.5 text-sm transition-[background-color,color,box-shadow]",
+                active
+                  ? "bg-popover text-foreground shadow-[0_1px_3px_rgb(35_25_15/8%),0_0_0_0.5px_rgb(35_25_15/7%)] dark:bg-white/[0.12] dark:shadow-[inset_0_1px_0_rgb(255_255_255/10%),0_1px_3px_rgb(0_0_0/30%)]"
+                  : "text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground",
               )}
             >
               <button
@@ -184,8 +188,10 @@ export function ThreadTabs({
               role="tab"
               aria-selected={active}
               className={cn(
-                "group/tab relative flex h-7 max-w-44 min-w-0 shrink-0 items-center overflow-hidden rounded-(--control-radius) px-2 text-sm",
-                active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                "group/tab relative flex h-7 max-w-44 min-w-0 shrink-0 items-center overflow-hidden rounded-full px-2.5 text-sm transition-[background-color,color,box-shadow]",
+                active
+                  ? "bg-popover text-foreground shadow-[0_1px_3px_rgb(35_25_15/8%),0_0_0_0.5px_rgb(35_25_15/7%)] dark:bg-white/[0.12] dark:shadow-[inset_0_1px_0_rgb(255_255_255/10%),0_1px_3px_rgb(0_0_0/30%)]"
+                  : "text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground",
               )}
             >
               <button
@@ -219,7 +225,7 @@ export function ThreadTabs({
             role="tab"
             aria-selected
             data-draft-tab
-            className="group/tab relative flex h-7 max-w-44 min-w-0 shrink-0 items-center overflow-hidden rounded-(--control-radius) bg-accent px-2 text-sm text-foreground"
+            className="group/tab relative flex h-7 max-w-44 min-w-0 shrink-0 items-center overflow-hidden rounded-full bg-popover px-2.5 text-sm text-foreground shadow-[0_1px_3px_rgb(35_25_15/8%),0_0_0_0.5px_rgb(35_25_15/7%)] dark:bg-white/[0.12] dark:shadow-[inset_0_1px_0_rgb(255_255_255/10%),0_1px_3px_rgb(0_0_0/30%)]"
           >
             <span className="min-w-0 truncate group-hover/tab:[mask-image:linear-gradient(to_right,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] group-focus-within/tab:[mask-image:linear-gradient(to_right,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] rtl:group-hover/tab:[mask-image:linear-gradient(to_left,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] rtl:group-focus-within/tab:[mask-image:linear-gradient(to_left,black_calc(100%-2.25rem),transparent_calc(100%-1rem))]">{t("sidebar.newThread")}</span>
             <button
@@ -242,7 +248,7 @@ export function ThreadTabs({
                 type="button"
                 aria-label={t("tabs.newThread")}
                 data-new-thread-tab
-                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-(--control-radius) text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               />
             }
           >

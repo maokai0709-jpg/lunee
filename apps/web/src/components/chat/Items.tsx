@@ -136,7 +136,7 @@ export const UserMessage = memo(function UserMessage({
   const t = useT();
   const [copied, setCopied] = useState(false);
   const editText = editLabel ?? t("history.rollback");
-  const rawText = item.content.map((block) => (block.type === "text" ? block.text : "")).join("\n");
+  const rawText = item.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
   const handoff = parseHandoffBlock(rawText);
   const text = handoff ? handoff.rest : rawText;
   const [showHandoffContext, setShowHandoffContext] = useState(false);
@@ -189,7 +189,7 @@ export const UserMessage = memo(function UserMessage({
         </div>
       ) : null}
       {text ? (
-        <div className="min-w-0 max-w-[80%] rounded-2xl bg-message px-4 py-2.5 text-message-foreground">
+        <div className="min-w-0 max-w-[80%] rounded-[20px] rounded-br-[6px] border border-white/50 bg-message/92 px-4 py-2.5 text-message-foreground shadow-[inset_0_1px_0_rgb(255_255_255/55%),0_4px_14px_-6px_rgb(24_32_62/14%)] backdrop-blur-sm dark:border-white/[0.1] dark:shadow-[inset_0_1px_0_rgb(255_255_255/10%),0_6px_18px_-6px_rgb(0_0_0/52%)]">
           <CollapsibleUserText itemId={item.id} text={text} />
           {files.length > 0 ? (
             <div className="mt-2 flex flex-wrap gap-1.5">
@@ -494,7 +494,7 @@ function ChildSessionCapsule({ threadId, call, callRunning }: { threadId: string
       aria-pressed={active}
       onClick={() => actions.openChildDrawer(threadId)}
       className={cn(
-        "group/capsule my-1 ms-7 flex w-[calc(100%-1.75rem)] min-w-0 cursor-pointer items-center gap-2 rounded-lg border bg-card/60 px-2.5 py-1.5 text-left text-sm transition-colors hover:bg-accent/60 dark:bg-white/[0.015]",
+        "group/capsule my-1 ms-7 flex w-[calc(100%-1.75rem)] min-w-0 cursor-pointer items-center gap-2 rounded-xl border border-foreground/[0.09] bg-card/72 px-3 py-2 text-left text-sm shadow-[inset_0_1px_0_rgb(255_255_255/45%),0_4px_14px_-8px_rgb(22_30_58/12%)] backdrop-blur-sm transition-colors hover:bg-accent/70 dark:border-white/[0.09] dark:bg-card/68 dark:shadow-[inset_0_1px_0_rgb(255_255_255/7%),0_6px_18px_-10px_rgb(0_0_0/52%)]",
         active && "border-ring/50 bg-accent/70 ring-1 ring-ring/25",
       )}
     >
@@ -511,11 +511,11 @@ export const PlanCard = memo(function PlanCard({ item }: { item: ItemOf<"plan"> 
   const t = useT();
   const done = item.entries.filter((entry) => entry.status === "completed").length;
   return (
-    <div className="rounded-xl border bg-card/60 px-3 py-2.5 dark:bg-white/[0.015]">
-      <div className="mb-1.5 flex items-center gap-2 text-sm">
-        <ListTodoIcon className="size-4 text-icon-muted" />
-        <span className="font-medium">{t("item.plan")}</span>
-        <span className="text-xs text-muted-foreground">{t("item.planProgress", { done, total: item.entries.length })}</span>
+    <div className="rounded-2xl border border-foreground/[0.09] bg-card/72 px-3.5 py-3 shadow-[inset_0_1px_0_rgb(255_255_255/45%),0_6px_18px_-10px_rgb(22_30_58/14%)] backdrop-blur-sm dark:border-white/[0.09] dark:bg-card/68 dark:shadow-[inset_0_1px_0_rgb(255_255_255/7%),0_8px_22px_-12px_rgb(0_0_0/55%)]">
+      <div className="mb-2 flex items-center gap-2 text-sm">
+        <ListTodoIcon className="size-4 text-info-foreground" />
+        <span className="font-semibold">{t("item.plan")}</span>
+        <span className="rounded-full bg-info/12 px-2 py-0.5 text-[11px] font-medium tabular-nums text-info-foreground">{t("item.planProgress", { done, total: item.entries.length })}</span>
       </div>
       <ol className="flex flex-col gap-1">
         {item.entries.map((entry, index) => (
@@ -574,6 +574,7 @@ function useCountdown(expiresAt: number | null | undefined) {
 export const RequestItem = memo(function RequestItem({ item, threadId }: { item: ItemOf<"request">; threadId: string }) {
   const t = useT();
   const questionTitle = useQuestionTitle(item, threadId);
+  const agentId = useStore((s) => (s.open[threadId]?.summary ?? s.threads[threadId])?.agentId);
   const remainingMs = useCountdown(item.resolution ? null : item.expiresAt);
   if (item.resolution) {
     const rejected =
@@ -603,55 +604,42 @@ export const RequestItem = memo(function RequestItem({ item, threadId }: { item:
   const select = (optionId: string) => void actions.respond(threadId, item.requestId, { type: "selected", optionId });
   const risks = detectApprovalRisks(item.title, item.detail);
   const highRisk = risks.length > 0;
+  const singleLineCmd = Boolean(item.detail && !item.detail.includes("\n") && item.detail.trim().length > 0);
   return (
-    <div
-      className={cn(
-        "overflow-hidden rounded-xl border shadow-composer",
-        highRisk ? "border-destructive/50 bg-destructive/5" : "border-warning/40 bg-warning-surface/60",
-      )}
-    >
-      <div className="flex items-start gap-2.5 px-3.5 pt-3">
-        {highRisk ? (
-          <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-destructive-foreground" />
+    <div className="overflow-hidden rounded-2xl border border-foreground/[0.09] bg-card/86 p-4 shadow-[inset_0_1px_0_rgb(255_255_255/32%),0_10px_28px_-14px_rgb(20_26_48/18%)] backdrop-blur-md dark:border-white/[0.1] dark:bg-card/88 dark:shadow-[inset_0_1px_0_rgb(255_255_255/8%),0_14px_34px_-14px_rgb(0_0_0/68%)]">
+      <div className="flex items-center gap-2.5">
+        {agentId ? (
+          <AgentIcon agentId={agentId} className="size-4.5 shrink-0" />
+        ) : highRisk ? (
+          <TriangleAlertIcon className="size-4 shrink-0 text-warning-foreground" />
         ) : (
-          <ShieldQuestionIcon className="mt-0.5 size-4 shrink-0 text-warning-foreground" />
+          <ShieldQuestionIcon className="size-4 shrink-0 text-warning-foreground" />
         )}
-        <div className="min-w-0 flex-1">
-          <div
-            className={cn(
-              "flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-xs font-medium",
-              highRisk ? "text-destructive-foreground" : "text-warning-foreground",
-            )}
-          >
-            <span>{t("request.waiting")}</span>
-            {remainingMs != null ? (
-              <span className="font-normal tabular-nums opacity-80">
-                {t("request.autoDenyIn", { time: formatCountdown(remainingMs) })}
-              </span>
-            ) : null}
-          </div>
-          {highRisk ? (
-            <div className="mt-1 flex flex-wrap gap-1">
-              {risks.map((kind) => (
-                <span
-                  key={kind}
-                  className="inline-flex items-center gap-1 rounded bg-destructive/15 px-1.5 py-0.5 text-[11px] font-medium text-destructive-foreground"
-                >
-                  {t(`request.risk.${kind}`)}
-                </span>
-              ))}
-            </div>
+        <div className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{item.title}</div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {remainingMs != null ? (
+            <span className="rounded-md bg-foreground/[0.06] px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground dark:bg-white/[0.08]">
+              {formatCountdown(remainingMs)}
+            </span>
           ) : null}
-          <div className="mt-0.5 text-sm font-medium text-foreground">{item.title}</div>
-          {item.detail ? (
-            <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg border bg-background/70 px-2.5 py-1.5 font-mono text-xs text-foreground/90">
-              {item.detail}
-            </pre>
+          {highRisk ? (
+            <span
+              className="inline-flex items-center rounded-md bg-warning/16 px-2 py-0.5 text-[11px] font-medium text-warning-foreground"
+              title={risks.map((kind) => t(`request.risk.${kind}`)).join(" · ")}
+            >
+              {t(`request.risk.${risks[0]!}`)}
+            </span>
           ) : null}
         </div>
       </div>
+      {item.detail ? (
+        <pre className="mt-3 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-foreground/[0.06] bg-background/55 px-3.5 py-2.5 font-mono text-xs text-foreground/92 dark:border-white/[0.06] dark:bg-black/28">
+          {singleLineCmd ? <span className="me-2 select-none text-muted-foreground">$</span> : null}
+          {item.detail}
+        </pre>
+      ) : null}
       <div
-        className="group/options flex flex-wrap gap-2 px-3.5 pt-3 pb-3 ps-10"
+        className="group/options mt-3.5 flex flex-wrap items-center gap-2"
         onKeyDown={(event) => {
           if (event.defaultPrevented || event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.metaKey || event.ctrlKey || event.altKey || !/^[1-9]$/.test(event.key)) return;
@@ -662,20 +650,34 @@ export const RequestItem = memo(function RequestItem({ item, threadId }: { item:
           select(option.id);
         }}
       >
-        {body.options.map((option, index) => (
-          <Button
-            key={option.id}
-            size="sm"
-            variant={index === primary ? "default" : "outline"}
-            aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
-            onClick={() => select(option.id)}
-          >
-            {option.label}
-            {index < 9 ? (
-              <Kbd className="-me-1 hidden h-4 min-w-4 bg-current/12 px-1 text-[10px] text-current group-focus-within/options:sm:inline-flex">{index + 1}</Kbd>
-            ) : null}
-          </Button>
-        ))}
+        {body.options.map((option, index) => {
+          const isPrimary = index === primary;
+          const isDenyOnce = option.kind === "reject_once";
+          return (
+            <Button
+              key={option.id}
+              size="sm"
+              variant={isPrimary ? "default" : "outline"}
+              className={cn(
+                "rounded-full px-4 font-medium",
+                isPrimary
+                  ? "border-transparent bg-foreground text-background shadow-xs hover:bg-foreground/90"
+                  : "border-foreground/[0.15] bg-transparent text-foreground/90 hover:bg-foreground/[0.06] dark:border-white/[0.16] dark:hover:bg-white/[0.08]",
+              )}
+              aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
+              onClick={() => select(option.id)}
+            >
+              {option.label}
+              {isPrimary ? (
+                <span aria-hidden className="-me-0.5 text-xs opacity-65">↵</span>
+              ) : isDenyOnce ? (
+                <Kbd className="-me-1 h-4 min-w-4 border-foreground/15 bg-foreground/[0.06] px-1 text-[10px] text-muted-foreground dark:border-white/15 dark:bg-white/[0.08]">Esc</Kbd>
+              ) : index < 9 ? (
+                <Kbd className="-me-1 hidden h-4 min-w-4 bg-current/12 px-1 text-[10px] text-current group-focus-within/options:sm:inline-flex">{index + 1}</Kbd>
+              ) : null}
+            </Button>
+          );
+        })}
       </div>
     </div>
   );
