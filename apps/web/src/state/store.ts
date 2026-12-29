@@ -519,6 +519,17 @@ function initialDrawer(panel: string | null): RightDrawer | null {
   return null;
 }
 
+const dirtyEditorTabs = new Set<string>();
+
+export function setEditorTabDirty(editorId: string, dirty: boolean) {
+  if (dirty) dirtyEditorTabs.add(editorId);
+  else dirtyEditorTabs.delete(editorId);
+}
+
+function defaultEditorTitle(lang: ReturnType<typeof resolvedLanguage>, num: number) {
+  return num === 1 ? translate(lang, "editor.tabTitle") : translate(lang, "editor.tabTitleN", { n: num });
+}
+
 export const useStore = create<State>(() => ({
   connection: "connecting",
   detachPrompt: null,
@@ -1866,11 +1877,14 @@ export const actions = {
 
   openNewTerminalTab(tabRoot: string, cwd: string, shell?: string, initialCommand?: string) {
     const existing = get().terminalTabs[tabRoot] ?? [];
-    const num = existing.length + 1;
+    const lang = resolvedLanguage(usePrefs.getState().language);
+    const used = new Set(existing.map((entry) => entry.title));
+    let num = 1;
+    while (used.has(translate(lang, "terminal.tabTitleN", { n: num }))) num += 1;
     const id = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const tab: TerminalTab = {
       id,
-      title: `终端 ${num}`,
+      title: translate(lang, "terminal.tabTitleN", { n: num }),
       cwd,
       ...(shell ? { shell } : {}),
       ...(initialCommand ? { initialCommand } : {}),
@@ -1934,11 +1948,14 @@ export const actions = {
 
   openNewEditorTab(tabRoot: string, cwd: string, initialFile?: string) {
     const existing = get().editorTabs[tabRoot] ?? [];
-    const num = existing.length + 1;
+    const lang = resolvedLanguage(usePrefs.getState().language);
+    const used = new Set(existing.map((entry) => entry.title));
+    let num = 1;
+    while (used.has(defaultEditorTitle(lang, num))) num += 1;
     const id = `editor-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const tab: EditorTab = {
       id,
-      title: num === 1 ? "编辑器" : `编辑器 ${num}`,
+      title: defaultEditorTitle(lang, num),
       cwd,
       files: initialFile ? [initialFile] : [],
       activeFile: initialFile ?? null,
@@ -1990,6 +2007,11 @@ export const actions = {
   },
 
   closeEditorTab(tabRoot: string, editorId: string) {
+    const lang = resolvedLanguage(usePrefs.getState().language);
+    if (dirtyEditorTabs.has(editorId) && !window.confirm(translate(lang, "editor.confirmCloseTab"))) {
+      return;
+    }
+    dirtyEditorTabs.delete(editorId);
     const list = get().editorTabs[tabRoot] ?? [];
     const remaining = list.filter((entry) => entry.id !== editorId);
     const next = { ...get().editorTabs };

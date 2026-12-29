@@ -113,7 +113,7 @@ export function PrPanel({ threadId, cwd }: { threadId: string; cwd: string | nul
       setCreating(false);
       setTitle("");
       setBody("");
-      toast.success("已创建");
+      toast.success(t("pr.created"));
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -127,7 +127,7 @@ export function PrPanel({ threadId, cwd }: { threadId: string; cwd: string | nul
     try {
       const res = await client().request("forge.mergePr", { cwd, method, auto });
       setStatus(res.status);
-      toast.success(auto ? "已启用 Auto-merge" : "已合并");
+      toast.success(auto ? t("pr.autoMergeEnabled") : t("pr.merged"));
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -135,7 +135,7 @@ export function PrPanel({ threadId, cwd }: { threadId: string; cwd: string | nul
     }
   };
 
-  if (!cwd) return <p className="px-4 py-8 text-center text-sm text-muted-foreground">当前会话没有工作目录。</p>;
+  if (!cwd) return <p className="px-4 py-8 text-center text-sm text-muted-foreground">{t("changes.noFolder")}</p>;
 
   const brand = status?.forge === "gitlab" ? "GitLab MR" : "GitHub PR";
   const pr = status?.pr ?? null;
@@ -147,7 +147,7 @@ export function PrPanel({ threadId, cwd }: { threadId: string; cwd: string | nul
           <GitPullRequestIcon className="size-3.5 text-muted-foreground" />
           {brand}
         </span>
-        <Tip label="刷新">
+        <Tip label={t("changes.refresh")}>
           <Button size="icon-xs" variant="ghost" disabled={loading} onClick={() => void load()}>
             {loading ? <Spinner className="size-3.5" /> : <RefreshCwIcon className="size-3.5" />}
           </Button>
@@ -201,15 +201,15 @@ export function PrPanel({ threadId, cwd }: { threadId: string; cwd: string | nul
             <Spinner className="size-4 text-muted-foreground" />
           </div>
         ) : !status?.forge ? (
-          <p className="py-8 text-center text-xs text-muted-foreground">未检测到 GitHub / GitLab 远程仓库。</p>
+          <p className="py-8 text-center text-xs text-muted-foreground">{t("pr.noRemote")}</p>
         ) : !status.cliAvailable ? (
           <div className="space-y-2 rounded-lg border bg-muted/40 p-3 text-xs">
-            <p className="font-medium">未安装 {status.forge === "gitlab" ? "glab" : "gh"} CLI</p>
-            <p className="text-muted-foreground">安装并登录后即可在这里查看、创建和合并 {brand}。</p>
+            <p className="font-medium">{t("pr.cliMissing", { cli: status.forge === "gitlab" ? "glab" : "gh" })}</p>
+            <p className="text-muted-foreground">{t("pr.cliInstallHint", { brand })}</p>
           </div>
         ) : !status.authenticated ? (
           <div className="space-y-2 rounded-lg border bg-muted/40 p-3 text-xs">
-            <p className="font-medium">尚未登录 {brand}</p>
+            <p className="font-medium">{t("pr.notSignedIn", { brand })}</p>
             <p className="font-mono text-muted-foreground">{status.forge === "gitlab" ? "glab auth login" : "gh auth login"}</p>
           </div>
         ) : pr ? (
@@ -221,7 +221,7 @@ export function PrPanel({ threadId, cwd }: { threadId: string; cwd: string | nul
                     {pr.title} <span className="font-mono text-xs text-muted-foreground">#{pr.number}</span>
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                    <span className="rounded bg-accent px-1.5 py-0.5 font-medium text-foreground">{pr.isDraft ? "草稿" : pr.state}</span>
+                    <span className="rounded bg-accent px-1.5 py-0.5 font-medium text-foreground">{pr.isDraft ? t("pr.draft") : pr.state}</span>
                     <span className="font-mono">{pr.headRef} → {pr.baseRef}</span>
                     {pr.reviewDecision ? <span>· {pr.reviewDecision}</span> : null}
                     {(() => {
@@ -246,7 +246,7 @@ export function PrPanel({ threadId, cwd }: { threadId: string; cwd: string | nul
                   <Menu>
                     <MenuTrigger render={<Button size="xs" disabled={acting} />}>
                       <GitMergeIcon className="size-3.5" />
-                      合并
+                      {t("pr.merge")}
                     </MenuTrigger>
                     <MenuPopup align="start" className="w-44">
                       <MenuItem onClick={() => void mergePr("squash")}>Merge (squash)</MenuItem>
@@ -255,7 +255,7 @@ export function PrPanel({ threadId, cwd }: { threadId: string; cwd: string | nul
                       <MenuItem onClick={() => void mergePr("squash", true)}>Auto merge (squash)</MenuItem>
                     </MenuPopup>
                   </Menu>
-                  {pr.autoMerge ? <span className="text-[11px] text-success-foreground">Auto-merge 已启用</span> : null}
+                  {pr.autoMerge ? <span className="text-[11px] text-success-foreground">{t("pr.autoMergeEnabled")}</span> : null}
                 </div>
               ) : null}
             </div>
@@ -269,7 +269,7 @@ export function PrPanel({ threadId, cwd }: { threadId: string; cwd: string | nul
             <div className="space-y-1.5">
               <div className="text-xs font-medium text-muted-foreground">Checks ({pr.checks.length})</div>
               {pr.checks.length === 0 ? (
-                <p className="text-xs text-muted-foreground">没有检查</p>
+                <p className="text-xs text-muted-foreground">{t("pr.noChecks")}</p>
               ) : (
                 <div className="divide-y rounded-lg border">
                   {pr.checks.map((c, idx) => (
@@ -288,16 +288,16 @@ export function PrPanel({ threadId, cwd }: { threadId: string; cwd: string | nul
             </div>
 
             <div className="space-y-1.5">
-              <div className="text-xs font-medium text-muted-foreground">动态与评论 ({pr.comments.length})</div>
+              <div className="text-xs font-medium text-muted-foreground">{t("pr.activityTitle", { n: pr.comments.length })}</div>
               {pr.comments.length === 0 ? (
-                <p className="text-xs text-muted-foreground">暂无评论</p>
+                <p className="text-xs text-muted-foreground">{t("pr.noComments")}</p>
               ) : (
                 <div className="space-y-2">
                   {pr.comments.map((c) => (
                     <div key={c.id} className="rounded-lg border bg-muted/20 p-2.5 text-xs">
                       <div className="mb-1 flex items-center justify-between gap-2">
                         <span className="font-medium">{c.author}</span>
-                        <Tip label="添加到聊天">
+                        <Tip label={t("files.addToChat")}>
                           <Button
                             size="icon-xs"
                             variant="ghost-muted"
@@ -318,37 +318,37 @@ export function PrPanel({ threadId, cwd }: { threadId: string; cwd: string | nul
           <div className="space-y-2.5">
             <input
               value={title}
-              placeholder={`${brand} 标题`}
+              placeholder={t("pr.titlePlaceholder", { brand })}
               onChange={(e) => setTitle(e.target.value)}
               className="h-8 w-full rounded-md border bg-background px-2.5 text-xs outline-none focus:border-ring"
             />
             <textarea
               rows={5}
               value={body}
-              placeholder="描述（可选）"
+              placeholder={t("pr.bodyPlaceholder")}
               onChange={(e) => setBody(e.target.value)}
               className="w-full rounded-md border bg-background p-2.5 text-xs outline-none focus:border-ring"
             />
             <label className="flex items-center gap-2 text-xs text-muted-foreground">
               <input type="checkbox" checked={draft} onChange={(e) => setDraft(e.target.checked)} />
-              创建为草稿
+              {t("pr.createDraft")}
             </label>
             <div className="flex gap-2">
               <Button size="xs" disabled={acting || !title.trim()} onClick={() => void createPr()}>
                 {acting ? <Spinner className="size-3" /> : null}
-                创建
+                {t("pr.create")}
               </Button>
               <Button size="xs" variant="outline" onClick={() => setCreating(false)}>
-                取消
+                {t("common.cancel")}
               </Button>
             </div>
           </div>
         ) : (
           <div className="flex flex-col items-center gap-3 py-8 text-center">
-            <p className="text-sm font-medium">尚无 {brand}</p>
-            <p className="max-w-56 text-xs text-muted-foreground">{status.error || "为此分支创建后，可在此查看检查状态和评论。"}</p>
+            <p className="text-sm font-medium">{t("pr.none", { brand })}</p>
+            <p className="max-w-56 text-xs text-muted-foreground">{status.error || t("pr.noneHint")}</p>
             <Button size="xs" onClick={() => setCreating(true)}>
-              创建 {brand}
+              {t("pr.createBrand", { brand })}
             </Button>
           </div>
         )}

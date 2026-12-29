@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { basename } from "./format";
 
 export type DesktopPlatform = "windows" | "macos" | "linux" | "web";
 /** `custom`: frameless window, Lunee draws the caption buttons. `overlay`: native traffic lights
@@ -245,6 +246,36 @@ export async function pickSystemFiles(): Promise<string[]> {
   } catch {
     return [];
   }
+}
+
+/**
+ * Opens the native file picker through the approved-window command and grants single-use read
+ * access for the chosen files. Throws if the desktop shell is too old to expose `pick_files`.
+ */
+export async function pickRemoteFiles(): Promise<string[]> {
+  const invoke = state.chrome !== "web" ? window.__TAURI_INTERNALS__?.invoke : undefined;
+  if (!invoke) throw new Error("Desktop picker unavailable");
+  const result = await invoke("pick_files");
+  return Array.isArray(result) ? result.filter((path): path is string => typeof path === "string" && path.trim() !== "") : [];
+}
+
+function mimeFromFileName(name: string): string {
+  const ext = name.split(".").pop()?.toLowerCase();
+  if (ext === "png") return "image/png";
+  if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
+  if (ext === "gif") return "image/gif";
+  if (ext === "webp") return "image/webp";
+  return "";
+}
+
+/** Reads bytes of a file explicitly dropped or picked in this desktop window. */
+export async function readGrantedFile(path: string): Promise<File> {
+  const invoke = state.chrome !== "web" ? window.__TAURI_INTERNALS__?.invoke : undefined;
+  if (!invoke) throw new Error("Desktop file read unavailable");
+  const data = await invoke("read_granted_file", { path });
+  if (!(data instanceof ArrayBuffer)) throw new Error("Unexpected file payload");
+  const name = basename(path) || "file";
+  return new File([data], name, { type: mimeFromFileName(name) });
 }
 
 /** The image on the clipboard when the webview withholds it from the page, as WebKitGTK does before 2.54.1. */

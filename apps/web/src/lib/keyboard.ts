@@ -230,7 +230,15 @@ export function formatShortcut(shortcut: string): string {
 export function ariaShortcut(shortcut: string): string | undefined {
   const parsed = parseShortcut(shortcut);
   if (!parsed) return undefined;
-  const key = parsed.key.length === 1 ? parsed.key.toUpperCase() : parsed.key.replace(/^arrow/, "Arrow").replace(/^./, (c) => c.toUpperCase());
+  const ARIA_SPECIAL: Record<string, string> = {
+    arrowup: "ArrowUp",
+    arrowdown: "ArrowDown",
+    arrowleft: "ArrowLeft",
+    arrowright: "ArrowRight",
+    pageup: "PageUp",
+    pagedown: "PageDown",
+  };
+  const key = parsed.key.length === 1 ? parsed.key.toUpperCase() : (ARIA_SPECIAL[parsed.key] ?? parsed.key.replace(/^./, (c) => c.toUpperCase()));
   return [parsed.mod && (isMac ? "Meta" : "Control"), parsed.ctrl && "Control", parsed.alt && "Alt", parsed.shift && "Shift", key]
     .filter(Boolean)
     .join("+");
@@ -258,7 +266,7 @@ export function bindingProblem(id: CommandId, shortcut: string): BindingProblem 
   if (!shortcut) return null;
   const parsed = parseShortcut(shortcut);
   if (!parsed) return { kind: "modifier" };
-  const standsAlone = /^fd+$/.test(parsed.key) || (id === "stop" && parsed.key === "escape");
+  const standsAlone = /^f\d+$/.test(parsed.key) || (id === "stop" && parsed.key === "escape");
   if (!parsed.mod && !parsed.ctrl && !parsed.alt && !standsAlone) return { kind: "modifier" };
   const reserved = reservedBy(parsed);
   if (reserved) return { kind: "taken", by: reserved };

@@ -286,7 +286,7 @@ export function PreviewPanel({ cwd, path, line, embedded }: { cwd: string; path:
       });
       if (res.conflict) {
         setConflict(true);
-        toast.error("磁盘上的文件已更改，请选择覆盖或重新加载");
+        toast.error(t("editor.conflictToast"));
         return;
       }
       setSavedText(draft);
@@ -302,7 +302,7 @@ export function PreviewPanel({ cwd, path, line, embedded }: { cwd: string; path:
         },
       });
       void actions.refreshGitStatus(cwd);
-      toast.success("已保存");
+      toast.success(t("editor.saved"));
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -336,6 +336,15 @@ export function PreviewPanel({ cwd, path, line, embedded }: { cwd: string; path:
   useEffect(() => {
     if (hasRenderedView && line) setMode("source");
   }, [hasRenderedView, line]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
 
   const updateCursor = (el: HTMLTextAreaElement) => {
     const before = el.value.slice(0, el.selectionStart);
@@ -371,11 +380,11 @@ export function PreviewPanel({ cwd, path, line, embedded }: { cwd: string; path:
           </Tip>
         ) : null}
         {canEdit ? (
-          <Tip label={mode === "edit" ? "只读源码" : "编辑"}>
+          <Tip label={mode === "edit" ? t("preview.readOnlySource") : t("preview.edit")}>
             <Button
               size="icon-sm"
               variant="ghost"
-              aria-label="编辑"
+              aria-label={t("preview.edit")}
               aria-pressed={mode === "edit"}
               className={cn(mode === "edit" && "bg-accent text-foreground")}
               onClick={() => setMode(mode === "edit" ? "source" : "edit")}
@@ -385,8 +394,8 @@ export function PreviewPanel({ cwd, path, line, embedded }: { cwd: string; path:
           </Tip>
         ) : null}
         {dirty ? (
-          <Tip label="保存 (Ctrl/⌘+S)">
-            <Button size="icon-sm" variant="ghost" aria-label="保存" disabled={saving} onClick={() => void saveFile(false)}>
+          <Tip label={t("preview.saveShortcut")}>
+            <Button size="icon-sm" variant="ghost" aria-label={t("editor.save")} disabled={saving} onClick={() => void saveFile(false)}>
               {saving ? <Spinner className="size-3.5" /> : <SaveIcon />}
             </Button>
           </Tip>
@@ -435,13 +444,13 @@ export function PreviewPanel({ cwd, path, line, embedded }: { cwd: string; path:
       )}
       {conflict ? (
         <div className="flex items-center justify-between gap-2 border-b bg-warning/10 px-3 py-1.5 text-xs">
-          <span>磁盘上的文件已更改</span>
+          <span>{t("editor.conflictBanner")}</span>
           <div className="flex gap-1.5">
             <Button size="xs" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
-              重新加载
+              {t("editor.reload")}
             </Button>
             <Button size="xs" variant="destructive" onClick={() => void saveFile(true)}>
-              覆盖
+              {t("editor.overwrite")}
             </Button>
           </div>
         </div>
@@ -532,8 +541,8 @@ export function PreviewPanel({ cwd, path, line, embedded }: { cwd: string; path:
       </div>
       {mode === "edit" && canEdit ? (
         <div className="flex items-center justify-between border-t px-3 py-1 text-[10px] text-muted-foreground tabular-nums">
-          <span>{dirty ? "未保存的更改" : "已保存"}</span>
-          <span>第 {cursor.line} 行，第 {cursor.col} 列</span>
+          <span>{dirty ? t("preview.unsavedChanges") : t("editor.saved")}</span>
+          <span>{t("preview.cursorPos", { line: cursor.line, col: cursor.col })}</span>
         </div>
       ) : null}
     </>

@@ -5,6 +5,7 @@ import { getSession } from "./session";
 
 /** The core's own limits (`attachments.rs`), checked here first so nothing too large is uploaded. */
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+export const MAX_FILE_BYTES = 50 * 1024 * 1024;
 export const MAX_MESSAGE_IMAGE_BYTES = 24 * 1024 * 1024;
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
@@ -53,6 +54,22 @@ export async function addAttachment(source: Blob | string): Promise<Attachment> 
   const init = { method: "POST", ...(typeof source === "string" ? {} : { body: source }) };
   const query = typeof source === "string" ? `?${new URLSearchParams({ path: source }).toString()}` : "";
   return request(query, init, (response) => response.json() as Promise<Attachment>);
+}
+
+export interface UploadedFile {
+  id: string;
+  name: string;
+  path: string;
+  sizeBytes: number;
+}
+
+/** Uploads any dropped/picked file to the host's attachment folder and returns its absolute path. */
+export async function uploadFile(file: File): Promise<UploadedFile> {
+  if (isMock) {
+    return { id: `mock-${Date.now()}`, name: file.name, path: `/mock/uploads/${file.name}`, sizeBytes: file.size };
+  }
+  const query = `?${new URLSearchParams({ name: file.name }).toString()}`;
+  return request(`/file${query}`, { method: "POST", body: file }, (response) => response.json() as Promise<UploadedFile>);
 }
 
 export async function readAttachment(id: string): Promise<Blob> {

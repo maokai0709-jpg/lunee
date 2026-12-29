@@ -1,5 +1,5 @@
 import { CheckIcon, ChevronDownIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { AgentInfo, ConfigOption } from "~/api/types";
 type ConfigChoice = ConfigOption["choices"][number];
 import { useT } from "~/i18n";
@@ -71,6 +71,7 @@ export function AgentModelPicker({
   const [highlightIndex, setHighlightIndex] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const listboxId = useId();
 
   const visibleAgents = useMemo(() => {
     const installed = agents.filter((a) => a.installed && !a.error);
@@ -277,6 +278,9 @@ export function AgentModelPicker({
             }}
             placeholder={t("modelPicker.search")}
             aria-label={t("modelPicker.search")}
+            aria-controls={listboxId}
+            aria-expanded={open}
+            aria-activedescendant={rows[highlightIndex] ? `${listboxId}-opt-${highlightIndex}` : undefined}
             className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-placeholder"
           />
           {query ? (
@@ -357,6 +361,7 @@ export function AgentModelPicker({
             ) : null}
             <div
               ref={listRef}
+              id={listboxId}
               role="listbox"
               aria-label={focusedAgent?.name ?? t("modelPicker.search")}
               data-agent-model-list
@@ -374,9 +379,11 @@ export function AgentModelPicker({
                   return (
                     <button
                       key={row.key}
+                      id={`${listboxId}-opt-${index}`}
                       type="button"
                       role="option"
-                      aria-selected={isSelected}
+                      aria-selected={index === highlightIndex}
+                      data-current={isSelected ? "true" : undefined}
                       data-row-index={index}
                       data-model-row={row.choice?.value ?? "default"}
                       data-row-agent={row.agent.id}

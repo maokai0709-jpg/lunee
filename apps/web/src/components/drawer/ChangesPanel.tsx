@@ -276,6 +276,7 @@ function SplitDiffView({
   wrap: boolean;
   onAddComment: (line: number) => void;
 }) {
+  const t = useT();
   const rows = useMemo(() => buildSplitRows(diff), [diff]);
   return (
     <div className="overflow-x-auto font-mono text-[11px] leading-5">
@@ -302,7 +303,7 @@ function SplitDiffView({
                   "w-9 cursor-pointer select-none border-r px-1.5 text-right text-muted-foreground/60 tabular-nums hover:text-foreground",
                   r.rightKind === "add" && "bg-diff-addition/20",
                 )}
-                title="点击添加 Review 评论"
+                title={t("changes.addReviewHint")}
               >
                 {r.rightNum ?? ""}
               </td>
@@ -549,17 +550,17 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
     const list = conflictFiles.map((file) => `- ${file.path}`).join("\n");
     mentionComposerText(
       threadId,
-      `请帮我检查并解决当前分支（${branch}）的 Git 合并冲突：\n${list}\n\n要求：\n1. 逐个检查冲突标记，结合两侧意图做最小、正确的合并。\n2. 不要丢失任何有效改动，不要跳过验证或自动提交。\n3. 解决后说明每个冲突文件的处理方式并提示我确认是否继续提交/合并/变基。`,
+      t("changes.conflictPrompt", { branch, list }),
     );
   };
 
   const handoffCommitMessage = () => {
     if (!canMention) return;
-    const scope = (repo?.stagedCount ?? 0) > 0 ? "已暂存（git diff --cached）" : "工作区（git diff）";
-    const langHint = lang.startsWith("zh") ? "使用英文 type/scope、简洁中文描述" : "使用简洁英文";
+    const scope = (repo?.stagedCount ?? 0) > 0 ? t("changes.scopeStaged") : t("changes.scopeWorking");
+    const langHint = t("changes.commitLangHint");
     mentionComposerText(
       threadId,
-      `请查看当前${scope}变更，遵循 Conventional Commits（${langHint}）为我生成一条简洁的 Git Commit 信息，只输出 Commit 信息本身，不要自动提交。`,
+      t("changes.commitPrompt", { scope, langHint }),
     );
   };
 
@@ -577,7 +578,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
       const msg = errorMessage(err);
       if (canMention && /does not support/i.test(msg)) {
         handoffCommitMessage();
-        toast.info("所选 Agent 不支持无会话后台生成 Commit 信息，已将生成请求填入当前输入框。");
+        toast.info(t("changes.commitFallbackInfo"));
       } else {
         toast.error(msg);
       }
@@ -621,7 +622,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
       }
       await client().request("workspace.switchBranch", { cwd, branch, create: false });
       setBranchDialog({ open: false, target: "", dirtyPrompt: false });
-      toast.success(`已切换到 ${branch}`);
+      toast.success(t("changes.switchedTo", { branch }));
       refresh();
     } catch (err) {
       toast.error(errorMessage(err));
@@ -634,7 +635,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
     if (!cwd) return;
     try {
       const res = await client().request("workspace.gitCommitFiles", { cwd, sha: c.sha, compareHead: compareHead || undefined });
-      setSelectedCommit({ sha: res.sha, subject: compareHead ? `与 HEAD 比较 · ${c.shortSha} ${res.subject}` : res.subject, files: res.files, compareHead });
+      setSelectedCommit({ sha: res.sha, subject: compareHead ? t("changes.compareHeadTitle", { sha: c.shortSha, subject: res.subject }) : res.subject, files: res.files, compareHead });
       setOpen({});
     } catch (err) {
       toast.error(errorMessage(err));
@@ -644,13 +645,13 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
   const sendReviewFeedback = () => {
     if (reviewComments.length === 0) return;
     const body = [
-      "请处理以下 Code Review 评论：",
+      t("changes.reviewPromptHeader"),
       "",
       ...reviewComments.map((c) => `- \`${c.path}:${c.line}\`: ${c.text}`),
     ].join("\n");
     mentionComposerText(threadId, body);
     setReviewComments([]);
-    toast.success("已将 Review 评论发送到输入框");
+    toast.success(t("changes.reviewSent"));
   };
 
   const turnMode = view === "changes" && turnId !== null;
@@ -706,10 +707,10 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
         {result.truncated ? <p className="border-t px-3 py-1.5 text-xs text-muted-foreground">{t("changes.truncated")}</p> : null}
         {!commitSha ? (
           <div className="flex items-center justify-between border-t px-2 py-1">
-            <div className="text-[10px] text-muted-foreground">{fileComments.length > 0 ? `${fileComments.length} 条 Review 评论` : ""}</div>
+            <div className="text-[10px] text-muted-foreground">{fileComments.length > 0 ? t("changes.reviewCount", { n: fileComments.length }) : ""}</div>
             <Button size="xs" variant="ghost-muted" onClick={() => setCommentDraft({ path: file.path, line: 1, text: "" })}>
               <MessageSquarePlusIcon className="size-3" />
-              添加评论
+              {t("changes.addComment")}
             </Button>
           </div>
         ) : null}
@@ -776,7 +777,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
           <div className="hidden shrink-0 items-center gap-0.5 group-hover/file:flex group-focus-within/file:flex" onClick={(e) => e.stopPropagation()}>
             {mode === "uncommitted" && !commitSha && cwd ? (
               <>
-                <Tip label={file.staged ? "取消暂存" : "暂存"}>
+                <Tip label={file.staged ? t("changes.unstage") : t("changes.stage")}>
                   <Button
                     size="icon-xs"
                     variant="ghost-muted"
@@ -787,7 +788,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                     {file.staged ? <MinusIcon className="size-3.5" /> : <PlusIcon className="size-3.5" />}
                   </Button>
                 </Tip>
-                <Tip label="放弃更改">
+                <Tip label={t("files.discard")}>
                   <Button size="icon-xs" variant="ghost-muted" className="size-6" disabled={acting} onClick={() => setDiscardConfirm({ path: file.path })}>
                     <Undo2Icon className="size-3.5" />
                   </Button>
@@ -854,47 +855,47 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
               </Button>
             </Tip>
             <Menu>
-              <MenuTrigger render={<Button size="icon-xs" variant="ghost" aria-label="更多 Git 操作" />}>
+              <MenuTrigger render={<Button size="icon-xs" variant="ghost" aria-label={t("changes.moreGitActions")} />}>
                 <MoreHorizontalIcon className="size-3.5" />
               </MenuTrigger>
               <MenuPopup align="end" className="w-48">
                 <MenuItem disabled={acting} onClick={() => cwd && void applyOp(client().request("workspace.gitPullAndPush", { cwd }))}>
                   <ArrowUpDownIcon />
-                  Pull 并 push
+                  {t("changes.pullAndPush")}
                 </MenuItem>
                 <MenuItem onClick={() => setRenameDialog({ open: true, value: repo.branch ?? "" })}>
                   <PencilIcon />
-                  重命名当前分支
+                  {t("changes.renameBranch")}
                 </MenuItem>
                 <MenuItem onClick={() => void loadStashes()}>
                   <ArchiveIcon />
-                  Stash 管理
+                  {t("changes.stashManage")}
                 </MenuItem>
                 {repo.baseRef ? (
                   <MenuItem disabled={acting} onClick={() => cwd && void applyOp(client().request("workspace.gitMerge", { cwd, target: repo.baseRef! }))}>
                     <GitMergeIcon />
-                    从 {repo.baseRef} 更新
+                    {t("changes.updateFrom", { base: repo.baseRef })}
                   </MenuItem>
                 ) : null}
                 <MenuSeparator />
                 <MenuItem onClick={() => setDiffStyle((s) => (s === "unified" ? "split" : "unified"))}>
                   {diffStyle === "unified" ? <Columns2Icon /> : <Rows2Icon />}
-                  {diffStyle === "unified" ? "切换到 Split 视图" : "切换到 Unified 视图"}
+                  {diffStyle === "unified" ? t("changes.switchSplit") : t("changes.switchUnified")}
                 </MenuItem>
                 <MenuItem onClick={() => setHideWhitespace((v) => !v)}>
                   <CheckIcon className={cn(!hideWhitespace && "opacity-0")} />
-                  忽略空白字符
+                  {t("changes.ignoreWhitespace")}
                 </MenuItem>
                 <MenuItem onClick={() => setWrapLines((v) => !v)}>
                   <WrapTextIcon />
-                  {wrapLines ? "关闭自动换行" : "开启自动换行"}
+                  {wrapLines ? t("changes.disableWrap") : t("changes.enableWrap")}
                 </MenuItem>
                 {files.length > 0 && mode === "uncommitted" ? (
                   <>
                     <MenuSeparator />
                     <MenuItem className="text-destructive-foreground" onClick={() => setDiscardConfirm({ all: true })}>
                       <Trash2Icon />
-                      放弃全部更改
+                      {t("changes.discardAll")}
                     </MenuItem>
                   </>
                 ) : null}
@@ -920,9 +921,9 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
         <div className="flex shrink-0 flex-col border-b">
           <div className="flex items-center gap-0.5 overflow-x-auto px-2 text-xs [scrollbar-width:none]">
             {([
-              { id: "changes", label: "更改", icon: FileDiffIcon },
-              { id: "graph", label: "提交图", icon: GitCommitHorizontalIcon },
-              { id: "branches", label: "分支", icon: GitBranchIcon },
+              { id: "changes", label: t("changes.tabChanges"), icon: FileDiffIcon },
+              { id: "graph", label: t("changes.tabGraph"), icon: GitCommitHorizontalIcon },
+              { id: "branches", label: t("changes.tabBranches"), icon: GitBranchIcon },
               { id: "pr", label: "PR", icon: GitPullRequestIcon },
             ] as const).map(({ id, label, icon: Icon }) => {
               const active = view === id;
@@ -960,7 +961,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                     mode === m ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  {m === "uncommitted" ? "未提交" : m === "all" ? "全部" : "已提交"}
+                  {m === "uncommitted" ? t("changes.filterUncommitted") : m === "all" ? t("changes.filterAll") : t("changes.filterCommitted")}
                 </button>
               ))}
               <button
@@ -999,11 +1000,11 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                   onClick={() => setSelectedCommit(null)}
                   className="mb-1 inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
                 >
-                  ← 返回提交图
+                  {t("changes.backToGraph")}
                 </button>
                 <div className="px-2 pb-1 text-xs font-medium">{selectedCommit.subject}</div>
                 {selectedCommit.files.length === 0 ? (
-                  <p className="px-2 py-6 text-center text-xs text-muted-foreground">无文件差异</p>
+                  <p className="px-2 py-6 text-center text-xs text-muted-foreground">{t("changes.noFileDiff")}</p>
                 ) : (
                   selectedCommit.files.map((f) => renderFileRow(f, `c:${selectedCommit.compareHead ? "h:" : ""}${selectedCommit.sha}:${f.path}`, selectedCommit.sha, selectedCommit.compareHead))
                 )}
@@ -1014,7 +1015,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                   <SearchIcon className="pointer-events-none absolute top-1.5 left-3 size-3.5 text-muted-foreground" />
                   <input
                     value={graphQuery}
-                    placeholder="筛选提交 / 分支 / 作者..."
+                    placeholder={t("changes.filterGraphPlaceholder")}
                     onChange={(e) => setGraphQuery(e.target.value)}
                     className="h-7 w-full rounded-md border bg-muted/40 pl-7 pr-2 text-xs outline-none focus:border-ring"
                   />
@@ -1058,8 +1059,8 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                     onRebase: (_c, target) => {
                       if (cwd) void applyOp(client().request("workspace.gitCommitAction", { cwd, target, action: "rebase" }));
                     },
-                    onCopySha: (c) => void copyText(c.sha).then((ok) => ok && toast.success("已复制提交哈希")),
-                    onCopySubject: (c) => void copyText(c.subject).then((ok) => ok && toast.success("已复制提交标题")),
+                    onCopySha: (c) => void copyText(c.sha).then((ok) => ok && toast.success(t("changes.shaCopied"))),
+                    onCopySubject: (c) => void copyText(c.subject).then((ok) => ok && toast.success(t("changes.subjectCopied"))),
                   }}
                 />
               </div>
@@ -1069,7 +1070,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
               <div className="flex gap-1.5">
                 <input
                   value={newBranchName}
-                  placeholder="新建分支名..."
+                  placeholder={t("changes.newBranchPlaceholder")}
                   onChange={(e) => setNewBranchName(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && newBranchName.trim() && cwd) {
@@ -1079,7 +1080,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                       void client()
                         .request("workspace.switchBranch", { cwd, branch: b, create: true })
                         .then(() => {
-                          toast.success(`已创建并切换到 ${b}`);
+                          toast.success(t("changes.createdSwitched", { branch: b }));
                           refresh();
                         })
                         .catch((err) => toast.error(errorMessage(err)))
@@ -1099,7 +1100,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                     void client()
                       .request("workspace.switchBranch", { cwd, branch: b, create: true })
                       .then(() => {
-                        toast.success(`已创建并切换到 ${b}`);
+                        toast.success(t("changes.createdSwitched", { branch: b }));
                         refresh();
                       })
                       .catch((err) => toast.error(errorMessage(err)))
@@ -1107,14 +1108,14 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                   }}
                 >
                   <GitBranchPlusIcon className="size-3.5" />
-                  新建
+                  {t("pr.create")}
                 </Button>
               </div>
               <div className="relative">
                 <SearchIcon className="pointer-events-none absolute top-1.5 left-2 size-3.5 text-muted-foreground" />
                 <input
                   value={branchQuery}
-                  placeholder="搜索分支..."
+                  placeholder={t("changes.searchBranches")}
                   onChange={(e) => setBranchQuery(e.target.value)}
                   className="h-7 w-full rounded-md border bg-muted/40 pl-7 pr-2 text-xs outline-none focus:border-ring"
                 />
@@ -1141,10 +1142,10 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                           {b}
                         </button>
                         {isCurrent ? (
-                          <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary">当前</span>
+                          <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary">{t("changes.current")}</span>
                         ) : (
                           <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/br:opacity-100">
-                            <Tip label={`合并 ${b} 到当前分支`}>
+                            <Tip label={t("changes.mergeBranchTip", { branch: b })}>
                               <Button
                                 size="icon-xs"
                                 variant="ghost-muted"
@@ -1154,7 +1155,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                                 <GitMergeIcon className="size-3.5" />
                               </Button>
                             </Tip>
-                            <Tip label={`删除 ${b}`}>
+                            <Tip label={t("changes.deleteBranchTip", { branch: b })}>
                               <Button
                                 size="icon-xs"
                                 variant="ghost-muted"
@@ -1169,7 +1170,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                       </div>
                     );
                   })}
-                {branches.length === 0 ? <p className="py-6 text-center text-xs text-muted-foreground">暂无本地分支</p> : null}
+                {branches.length === 0 ? <p className="py-6 text-center text-xs text-muted-foreground">{t("changes.noLocalBranches")}</p> : null}
               </div>
             </div>
           ) : (
@@ -1201,7 +1202,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
               {conflictFiles.length > 0 ? (
                 <div className="mx-1 mb-2 flex items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-2 text-xs">
                   <span className="min-w-0 truncate text-destructive-foreground">
-                    检测到 {conflictFiles.length} 个合并冲突文件
+                    {t("changes.conflictDetected", { n: conflictFiles.length })}
                   </span>
                   <Button
                     size="xs"
@@ -1211,7 +1212,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                     className="shrink-0"
                   >
                     <SparklesIcon className="size-3" />
-                    用 AI 解决冲突
+                    {t("changes.resolveWithAi")}
                   </Button>
                 </div>
               ) : null}
@@ -1221,11 +1222,11 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                   {mode === "uncommitted" && cwd ? (
                     <div className="flex gap-1">
                       <button type="button" className="hover:text-foreground" onClick={() => void applyOp(client().request("workspace.gitStage", { cwd, paths: null, all: true, unstage: false }))}>
-                        全部暂存
+                        {t("changes.stageAll")}
                       </button>
                       {(repo?.stagedCount ?? 0) > 0 ? (
                         <button type="button" className="hover:text-foreground" onClick={() => void applyOp(client().request("workspace.gitStage", { cwd, paths: null, all: true, unstage: true }))}>
-                          全部取消
+                          {t("changes.unstageAll")}
                         </button>
                       ) : null}
                     </div>
@@ -1251,10 +1252,10 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
 
       {reviewComments.length > 0 ? (
         <div className="flex shrink-0 items-center justify-between border-t bg-accent/40 px-3 py-1.5 text-xs">
-          <span>待发送 Review 评论：{reviewComments.length}</span>
+          <span>{t("changes.pendingReviews", { n: reviewComments.length })}</span>
           <Button size="xs" onClick={sendReviewFeedback}>
             <SendIcon className="size-3" />
-            发送反馈
+            {t("changes.sendFeedback")}
           </Button>
         </div>
       ) : null}
@@ -1264,7 +1265,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
           <textarea
             rows={2}
             value={commitMsg}
-            placeholder="输入 Commit 信息..."
+            placeholder={t("changes.commitPlaceholder")}
             onChange={(e) => setCommitMsg(e.target.value)}
             className="w-full resize-none rounded-xl border border-foreground/[0.1] bg-popover/80 px-3 py-2 text-xs outline-none backdrop-blur-sm transition-[border-color,box-shadow] focus:border-ring focus:ring-3 focus:ring-ring/18"
           />
@@ -1274,10 +1275,10 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
               variant="ghost-muted"
               disabled={acting || generatingCommit || !repo.dirty}
               onClick={() => void generateCommitMessage()}
-              title="根据当前变更生成 Commit 信息（仅回填输入框，不自动提交）"
+              title={t("changes.generateCommitTip")}
             >
               {generatingCommit ? <Spinner className="size-3" /> : <SparklesIcon className="size-3" />}
-              生成
+              {t("changes.generate")}
             </Button>
             <Button
               size="xs"
@@ -1301,20 +1302,20 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
         <DialogPopup>
           {branchDialog.dirtyPrompt ? (
             <>
-              <DialogTitle>未提交的变更</DialogTitle>
-              <DialogDescription>切换到“{branchDialog.target}”前需要先 Stash 当前更改吗？</DialogDescription>
+              <DialogTitle>{t("changes.uncommittedTitle")}</DialogTitle>
+              <DialogDescription>{t("changes.stashBeforeSwitch", { branch: branchDialog.target })}</DialogDescription>
               <div className="mt-4 flex justify-end gap-2">
                 <Button size="sm" variant="outline" onClick={() => setBranchDialog({ open: false, target: "", dirtyPrompt: false })}>
-                  取消
+                  {t("common.cancel")}
                 </Button>
                 <Button size="sm" disabled={acting} onClick={() => void attemptSwitchBranch(branchDialog.target, true)}>
-                  Stash 并切换
+                  {t("changes.stashAndSwitch")}
                 </Button>
               </div>
             </>
           ) : (
             <>
-              <DialogTitle>切换分支</DialogTitle>
+              <DialogTitle>{t("changes.switchBranch")}</DialogTitle>
               <div className="mt-2 max-h-64 space-y-0.5 overflow-y-auto">
                 {branches.map((b) => (
                   <button
@@ -1335,7 +1336,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
 
       <Dialog open={renameDialog.open} onOpenChange={(o) => !o && setRenameDialog({ open: false, value: "" })}>
         <DialogPopup>
-          <DialogTitle>重命名当前分支</DialogTitle>
+          <DialogTitle>{t("changes.renameBranch")}</DialogTitle>
           <input
             autoFocus
             value={renameDialog.value}
@@ -1344,7 +1345,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
           />
           <div className="mt-4 flex justify-end gap-2">
             <Button size="sm" variant="outline" onClick={() => setRenameDialog({ open: false, value: "" })}>
-              取消
+              {t("common.cancel")}
             </Button>
             <Button
               size="sm"
@@ -1355,7 +1356,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                 if (cwd) void applyOp(client().request("workspace.gitRenameBranch", { cwd, branch }));
               }}
             >
-              确定
+              {t("changes.confirm")}
             </Button>
           </div>
         </DialogPopup>
@@ -1363,11 +1364,11 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
 
       <Dialog open={stashOpen} onOpenChange={setStashOpen}>
         <DialogPopup>
-          <DialogTitle>Stash 管理</DialogTitle>
+          <DialogTitle>{t("changes.stashManage")}</DialogTitle>
           <div className="mt-2 flex gap-1.5">
             <input
               value={stashMsg}
-              placeholder="Stash 说明（可选）"
+              placeholder={t("changes.stashPlaceholder")}
               onChange={(e) => setStashMsg(e.target.value)}
               className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-xs outline-none focus:border-ring"
             />
@@ -1380,12 +1381,12 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                 if (cwd) void applyOp(client().request("workspace.gitStashSave", { cwd, message, includeUntracked: true })).then(() => setStashOpen(false));
               }}
             >
-              保存
+              {t("common.save")}
             </Button>
           </div>
           <div className="mt-3 max-h-56 space-y-1 overflow-y-auto">
             {stashes.length === 0 ? (
-              <p className="py-4 text-center text-xs text-muted-foreground">暂无 Stash</p>
+              <p className="py-4 text-center text-xs text-muted-foreground">{t("changes.noStashes")}</p>
             ) : (
               stashes.map((s) => (
                 <div key={s.index} className="flex items-center justify-between gap-2 rounded border px-2 py-1.5 text-xs">
@@ -1398,7 +1399,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                       if (cwd) void applyOp(client().request("workspace.gitStashPop", { cwd, index: s.index })).then(() => setStashOpen(false));
                     }}
                   >
-                    恢复
+                    {t("changes.popStash")}
                   </Button>
                 </div>
               ))
@@ -1409,13 +1410,13 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
 
       <Dialog open={!!discardConfirm} onOpenChange={(o) => !o && setDiscardConfirm(null)}>
         <DialogPopup>
-          <DialogTitle>放弃更改？</DialogTitle>
+          <DialogTitle>{t("files.discardTitle")}</DialogTitle>
           <DialogDescription>
-            {discardConfirm?.all ? "工作区的所有未提交更改和未跟踪文件将被永久删除。" : `对“${discardConfirm?.path}”的更改将被永久放弃。`}
+            {discardConfirm?.all ? t("changes.discardAllBody") : t("changes.discardOneBody", { path: discardConfirm?.path ?? "" })}
           </DialogDescription>
           <div className="mt-4 flex justify-end gap-2">
             <Button size="sm" variant="outline" onClick={() => setDiscardConfirm(null)}>
-              取消
+              {t("common.cancel")}
             </Button>
             <Button
               size="sm"
@@ -1426,7 +1427,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                 if (cwd && req) void applyOp(client().request("workspace.gitDiscard", { cwd, path: req.path ?? null, all: !!req.all }));
               }}
             >
-              放弃
+              {t("files.discardAction")}
             </Button>
           </div>
         </DialogPopup>
@@ -1434,12 +1435,12 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
 
       <Dialog open={!!commitRefDialog} onOpenChange={(o) => !o && setCommitRefDialog(null)}>
         <DialogPopup>
-          <DialogTitle>{commitRefDialog?.kind === "createTag" ? "在此处创建标签" : "在此处创建分支"}</DialogTitle>
-          <DialogDescription>基于提交 {commitRefDialog?.shortSha}</DialogDescription>
+          <DialogTitle>{commitRefDialog?.kind === "createTag" ? t("changes.createTagTitle") : t("changes.createBranchTitle")}</DialogTitle>
+          <DialogDescription>{t("changes.basedOnCommit", { sha: commitRefDialog?.shortSha ?? "" })}</DialogDescription>
           <input
             autoFocus
             value={commitRefDialog?.value ?? ""}
-            placeholder={commitRefDialog?.kind === "createTag" ? "例如 v1.0.0" : "例如 feat/new-branch"}
+            placeholder={commitRefDialog?.kind === "createTag" ? t("changes.tagPlaceholder") : t("changes.branchPlaceholder")}
             onChange={(e) => setCommitRefDialog((cur) => (cur ? { ...cur, value: e.target.value } : null))}
             onKeyDown={(e) => {
               if (e.key === "Enter" && commitRefDialog?.value.trim() && cwd) {
@@ -1452,7 +1453,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
           />
           <div className="mt-4 flex justify-end gap-2">
             <Button size="sm" variant="outline" onClick={() => setCommitRefDialog(null)}>
-              取消
+              {t("common.cancel")}
             </Button>
             <Button
               size="sm"
@@ -1465,7 +1466,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                 }
               }}
             >
-              创建
+              {t("pr.create")}
             </Button>
           </div>
         </DialogPopup>
@@ -1473,14 +1474,14 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
 
       <Dialog open={!!resetDialog} onOpenChange={(o) => !o && setResetDialog(null)}>
         <DialogPopup>
-          <DialogTitle>将当前分支重置到 {resetDialog?.shortSha}</DialogTitle>
+          <DialogTitle>{t("changes.resetTitle", { sha: resetDialog?.shortSha ?? "" })}</DialogTitle>
           <DialogDescription className="truncate">{resetDialog?.subject}</DialogDescription>
           <div className="mt-3 space-y-2">
             {(
               [
-                { action: "resetSoft", label: "软重置（--soft）", desc: "保留暂存区和工作区更改" },
-                { action: "resetMixed", label: "混合重置（--mixed）", desc: "取消暂存，保留工作区更改" },
-                { action: "resetHard", label: "硬重置（--hard）", desc: "丢弃暂存区与工作区的所有更改" },
+                { action: "resetSoft", label: t("changes.resetSoft"), desc: t("changes.resetSoftDesc") },
+                { action: "resetMixed", label: t("changes.resetMixed"), desc: t("changes.resetMixedDesc") },
+                { action: "resetHard", label: t("changes.resetHard"), desc: t("changes.resetHardDesc") },
               ] as const
             ).map((opt) => (
               <button
@@ -1506,7 +1507,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
           </div>
           <div className="mt-3 flex justify-end">
             <Button size="sm" variant="outline" onClick={() => setResetDialog(null)}>
-              取消
+              {t("common.cancel")}
             </Button>
           </div>
         </DialogPopup>
@@ -1514,7 +1515,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
 
       <Dialog open={!!commentDraft} onOpenChange={(o) => !o && setCommentDraft(null)}>
         <DialogPopup>
-          <DialogTitle>添加 Review 评论</DialogTitle>
+          <DialogTitle>{t("changes.addReviewTitle")}</DialogTitle>
           <DialogDescription>
             {commentDraft?.path}:{commentDraft?.line}
           </DialogDescription>
@@ -1522,13 +1523,13 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
             autoFocus
             rows={3}
             value={commentDraft?.text ?? ""}
-            placeholder="输入评论内容..."
+            placeholder={t("changes.reviewPlaceholder")}
             onChange={(e) => setCommentDraft((cur) => (cur ? { ...cur, text: e.target.value } : null))}
             className="mt-2 w-full rounded-md border bg-background p-2 text-xs outline-none focus:border-ring"
           />
           <div className="mt-3 flex justify-end gap-2">
             <Button size="sm" variant="outline" onClick={() => setCommentDraft(null)}>
-              取消
+              {t("common.cancel")}
             </Button>
             <Button
               size="sm"
@@ -1543,7 +1544,7 @@ export function ChangesPanel({ threadId, embedded }: { threadId: string; embedde
                 setCommentDraft(null);
               }}
             >
-              保存
+              {t("common.save")}
             </Button>
           </div>
         </DialogPopup>

@@ -310,14 +310,14 @@ export function CommitGraph({
   const { rows, overflowed } = useMemo(() => layoutGraph(commits), [commits]);
 
   if (commits.length === 0) {
-    return <p className="py-10 text-center text-xs text-muted-foreground">尚无提交</p>;
+    return <p className="py-10 text-center text-xs text-muted-foreground">{t("git.noCommits")}</p>;
   }
 
   return (
     <div>
       {overflowed ? (
         <p className="border-b border-border/50 px-2 py-1 text-[11px] text-muted-foreground">
-          并行的分支超过 {MAX_LANES} 条，超出部分的分支线未绘制。
+          {t("git.tooManyLanes", { n: MAX_LANES })}
         </p>
       ) : null}
       <div className="py-0.5">
@@ -438,7 +438,7 @@ export function CommitGraph({
 
               <Menu>
                 <MenuTrigger
-                  aria-label="提交操作"
+                  aria-label={t("git.commitActions")}
                   className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
                 >
                   <MoreHorizontalIcon className="size-3.5" />
@@ -446,58 +446,58 @@ export function CommitGraph({
                 <MenuPopup align="end" className="w-52">
                   <MenuItem disabled={disabled} onClick={() => graphActions.onCheckout(row.commit)}>
                     <GitCommitHorizontalIcon className="size-3.5" />
-                    <span>检出（分离头指针）</span>
+                    <span>{t("git.checkoutDetached")}</span>
                   </MenuItem>
                   <MenuItem disabled={disabled} onClick={() => graphActions.onCreateBranch(row.commit)}>
                     <GitBranchPlusIcon className="size-3.5" />
-                    <span>在此处创建分支...</span>
+                    <span>{t("git.createBranchHere")}</span>
                   </MenuItem>
                   <MenuItem disabled={disabled} onClick={() => graphActions.onCreateTag(row.commit)}>
                     <TagIcon className="size-3.5" />
-                    <span>在此处创建标签...</span>
+                    <span>{t("git.createTagHere")}</span>
                   </MenuItem>
                   <MenuSeparator />
                   <MenuItem disabled={disabled} onClick={() => graphActions.onCherryPick(row.commit)}>
                     <GitCommitHorizontalIcon className="size-3.5" />
-                    <span>拣选</span>
+                    <span>{t("git.cherryPick")}</span>
                   </MenuItem>
                   <MenuItem disabled={disabled} onClick={() => graphActions.onRevert(row.commit)}>
                     <Undo2Icon className="size-3.5" />
-                    <span>还原</span>
+                    <span>{t("git.revert")}</span>
                   </MenuItem>
                   <MenuItem disabled={disabled} onClick={() => graphActions.onReset(row.commit)}>
                     <RotateCcwIcon className="size-3.5" />
-                    <span>将当前分支重置到此处...</span>
+                    <span>{t("git.resetBranchHere")}</span>
                   </MenuItem>
                   <MenuItem disabled={disabled} onClick={() => graphActions.onInteractiveRebase(row.commit)}>
                     <GitBranchIcon className="size-3.5" />
-                    <span>从此处开始交互式变基...</span>
+                    <span>{t("git.interactiveRebase")}</span>
                   </MenuItem>
                   <MenuItem disabled={disabled} onClick={() => graphActions.onMerge(row.commit, targetRef)}>
                     <GitMergeIcon className="size-3.5" />
-                    <span className="truncate">合并到当前分支</span>
+                    <span className="truncate">{t("git.mergeIntoCurrent")}</span>
                   </MenuItem>
                   <MenuItem disabled={disabled} onClick={() => graphActions.onRebase(row.commit, targetRef)}>
                     <GitBranchIcon className="size-3.5" />
-                    <span className="truncate">将当前分支变基到</span>
+                    <span className="truncate">{t("git.rebaseCurrentOnto")}</span>
                   </MenuItem>
                   <MenuSeparator />
                   <MenuItem onClick={() => graphActions.onCompareHead(row.commit)}>
                     <DiffIcon className="size-3.5" />
-                    <span>与 HEAD 比较</span>
+                    <span>{t("git.compareWithHead")}</span>
                   </MenuItem>
                   <MenuItem onClick={() => graphActions.onSelect(row.commit)}>
                     <FileTextIcon className="size-3.5" />
-                    <span>选择</span>
+                    <span>{t("git.select")}</span>
                   </MenuItem>
                   <MenuSeparator />
                   <MenuItem onClick={() => graphActions.onCopySha(row.commit)}>
                     <CopyIcon className="size-3.5" />
-                    <span>复制提交哈希</span>
+                    <span>{t("git.copySha")}</span>
                   </MenuItem>
                   <MenuItem onClick={() => graphActions.onCopySubject(row.commit)}>
                     <FileTextIcon className="size-3.5" />
-                    <span>复制提交标题</span>
+                    <span>{t("git.copySubject")}</span>
                   </MenuItem>
                 </MenuPopup>
               </Menu>

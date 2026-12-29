@@ -2,3 +2,8 @@
 identifier = "allow-desktop-actions"
 description = "Save a user-selected download, open a separate paired host window, or read a pasted image."
 commands.allow = ["save_download", "open_host", "desktop_recovery", "clipboard_image"]
+
+[[permission]]
+identifier = "allow-remote-file-drop"
+description = "Pick files via the native dialog or read bytes from files the user explicitly dropped or picked in this window."
+commands.allow = ["pick_files", "read_granted_file"]

@@ -210,15 +210,15 @@ export function Shell() {
       const running = summary?.status === "running" || summary?.status === "awaiting_input";
       const quiet = !overlayOpen() && !state.paletteOpen;
       if (
-        run("palette", () => useStore.setState((current) => ({ paletteOpen: !current.paletteOpen }))) ||
+        run("palette", () => useStore.setState((current) => ({ paletteOpen: !current.paletteOpen })), !overlayOpen() || state.paletteOpen) ||
         run("find", () => {
           const selected = window.getSelection()?.toString().trim();
           actions.openFind(threadId!, selected && selected.length <= 200 && !/[\r\n]/.test(selected) ? selected : undefined);
-        }, !!threadId && !state.paletteOpen) ||
+        }, !!threadId && quiet) ||
         run("quoteSelection", () => {
           quoteActiveSelection(threadId!);
         }, !!threadId && quiet) ||
-        run("sidebar", () => actions.toggleSidebar()) ||
+        run("sidebar", () => actions.toggleSidebar(), quiet) ||
         run("newThread", () => {
           const rawCwd = summary?.cwd?.trim() ? summary.cwd : null;
           const known = rawCwd ? state.projects.find((project) => samePath(project.path, rawCwd)) : undefined;
@@ -227,9 +227,9 @@ export function Shell() {
               ? (known?.path ?? rawCwd)
               : null;
           actions.navigate({ view: "new", projectPath: cwd, agentId: null });
-        }) ||
-        run("changes", () => actions.toggleChangesDrawer(), !!threadId) ||
-        run("rawLog", () => actions.toggleRawDrawer(), !!threadId) ||
+        }, quiet) ||
+        run("changes", () => actions.toggleChangesDrawer(), !!threadId && quiet) ||
+        run("rawLog", () => actions.toggleRawDrawer(), !!threadId && quiet) ||
         run("previousTurn", () => stepTurn(-1), !!threadId && quiet) ||
         run("nextTurn", () => stepTurn(1), !!threadId && quiet) ||
         run("previousThread", () => actions.cycleThread(-1), quiet && !(event.target instanceof HTMLSelectElement)) ||

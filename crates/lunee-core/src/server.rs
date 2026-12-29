@@ -156,6 +156,7 @@ impl Server {
             .route("/api/auth/session", get(auth::session))
             .route("/api/workspace/file", get(workspace_file))
             .route("/api/attachments", post(add_attachment))
+            .route("/api/attachments/file", post(add_file_attachment))
             .route(
                 "/api/attachments/{id}",
                 get(attachment).delete(remove_attachment),
@@ -856,13 +857,66 @@ async fn add_attachment(
     }
 }
 
+#[derive(Deserialize)]
+struct AddFileAttachmentQuery {
+    #[serde(default)]
+    name: String,
+}
+
+async fn add_file_attachment(
+    State(state): State<Arc<HttpState>>,
+    axum::Extension(host): axum::Extension<RequestHost>,
+    headers: HeaderMap,
+    Query(query): Query<AddFileAttachmentQuery>,
+    body: Body,
+) -> Response {
+    let Some(client) = auth::bearer_client(&state, &host, &headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let mut stopping = state.stopping.clone();
+    let received = tokio::select! {
+        _ = stopping.wait_for(|stopping| *stopping) => Err(StatusCode::SERVICE_UNAVAILABLE),
+        received = tokio::time::timeout(UPLOAD_TIMEOUT, receive_bytes(&state, body, attachments::FILE_LIMIT)) => {
+            received.unwrap_or(Err(StatusCode::REQUEST_TIMEOUT))
+        }
+    };
+    let data = match received {
+        Ok(_) if !client.valid(&state) => return StatusCode::UNAUTHORIZED.into_response(),
+        Ok(data) => data,
+        Err(status) => return status.into_response(),
+    };
+    let device = client.device_key().to_owned();
+    let core = state.core.clone();
+    let name = query.name;
+    let stored = tokio::task::spawn_blocking(move || {
+        attachments::store_uploaded_file(&core.home, &device, &name, &data)
+    })
+    .await;
+    match stored.map_err(internal).and_then(|stored| stored) {
+        Ok(Ok(file)) => Json(file).into_response(),
+        Ok(Err(attachments::Rejected::TooLarge)) => StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+        Ok(Err(attachments::Rejected::NotAnImage)) => {
+            StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response()
+        }
+        Err(error) => attachment_error(error),
+    }
+}
+
 async fn receive_image(state: &HttpState, body: Body) -> std::result::Result<Vec<u8>, StatusCode> {
+    receive_bytes(state, body, attachments::IMAGE_LIMIT).await
+}
+
+async fn receive_bytes(
+    state: &HttpState,
+    body: Body,
+    limit: usize,
+) -> std::result::Result<Vec<u8>, StatusCode> {
     let _permit = state.uploads.acquire().await;
     let mut chunks = body.into_data_stream();
     let mut data = Vec::new();
     while let Some(chunk) = chunks.next().await {
         data.extend_from_slice(&chunk.map_err(|_| StatusCode::BAD_REQUEST)?);
-        if data.len() > attachments::IMAGE_LIMIT {
+        if data.len() > limit {
             return Err(StatusCode::PAYLOAD_TOO_LARGE);
         }
     }
@@ -1015,14 +1069,28 @@ async fn static_ui(State(state): State<Arc<HttpState>>, request: Request) -> Res
     {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let mut asset = None;
+    let accept_gzip = request
+        .headers()
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|enc| {
+            enc.split(',').any(|part| {
+                let mut pieces = part.trim().split(';');
+                let coding = pieces.next().unwrap_or("").trim();
+                let q = pieces
+                    .find_map(|p| p.trim().strip_prefix("q="))
+                    .and_then(|v| v.parse::<f32>().ok());
+                coding.eq_ignore_ascii_case("gzip") && q != Some(0.0)
+            })
+        });
+    let mut asset: Option<(&str, Body, bool)> = None;
     if let Some(root) = &state.web_dir {
         if let Ok(root) = tokio::fs::canonicalize(root).await {
             for name in [target, "index.html"] {
                 if let Ok(path) = tokio::fs::canonicalize(root.join(name)).await {
                     if path.starts_with(&root) {
                         if let Ok(bytes) = tokio::fs::read(path).await {
-                            asset = Some((name, Body::from(bytes)));
+                            asset = Some((name, Body::from(bytes), false));
                             break;
                         }
                     }
@@ -1030,9 +1098,10 @@ async fn static_ui(State(state): State<Arc<HttpState>>, request: Request) -> Res
             }
         }
     } else {
-        asset = embedded(target).or_else(|| embedded("index.html"));
+        asset = embedded(target, accept_gzip).or_else(|| embedded("index.html", accept_gzip));
     }
-    let (name, body) = asset.unwrap_or_else(|| ("index.html", Body::from(PLACEHOLDER)));
+    let (name, body, is_gzip) =
+        asset.unwrap_or_else(|| ("index.html", Body::from(PLACEHOLDER), false));
     let mime = mime_guess::from_path(name).first_or_octet_stream();
     let body = if request.method() == Method::HEAD {
         Body::empty()
@@ -1048,6 +1117,14 @@ async fn static_ui(State(state): State<Arc<HttpState>>, request: Request) -> Res
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
+    if is_gzip {
+        response
+            .headers_mut()
+            .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        response
+            .headers_mut()
+            .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    }
     let cache_control = if name.starts_with("assets/") {
         HeaderValue::from_static("public, max-age=31536000, immutable")
     } else {
@@ -1059,9 +1136,28 @@ async fn static_ui(State(state): State<Arc<HttpState>>, request: Request) -> Res
     response
 }
 
-fn embedded(name: &str) -> Option<(&str, Body)> {
-    let (_, bytes) = EMBEDDED.iter().find(|(path, _)| *path == name)?;
-    Some((name, Body::from(*bytes)))
+fn embedded_map() -> &'static std::collections::HashMap<&'static str, (&'static [u8], bool)> {
+    static MAP: std::sync::OnceLock<
+        std::collections::HashMap<&'static str, (&'static [u8], bool)>,
+    > = std::sync::OnceLock::new();
+    MAP.get_or_init(|| {
+        EMBEDDED
+            .iter()
+            .map(|&(path, bytes, gz)| (path, (bytes, gz)))
+            .collect()
+    })
+}
+
+fn embedded(name: &str, accept_gzip: bool) -> Option<(&str, Body, bool)> {
+    let &(bytes, gz) = embedded_map().get(name)?;
+    if gz && !accept_gzip {
+        use std::io::Read;
+        let mut decoder = flate2::read::GzDecoder::new(bytes);
+        let mut plain = Vec::new();
+        decoder.read_to_end(&mut plain).ok()?;
+        return Some((name, Body::from(plain), false));
+    }
+    Some((name, Body::from(bytes), gz))
 }
 
 #[cfg(test)]

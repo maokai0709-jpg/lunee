@@ -160,20 +160,20 @@ export function ThreadTabs({
                   if (!active) actions.navigate({ view: "terminal", tabRoot: rootId, terminalId: tab.id, cwd: tab.cwd });
                 }}
                 title={tab.title}
-                className="flex min-w-0 cursor-pointer items-center gap-1.5 outline-none group-hover/tab:[mask-image:linear-gradient(to_right,black_calc(100%-2.25rem),transparent_calc(100%-1rem))]"
+                className="flex min-w-0 cursor-pointer items-center gap-1.5 outline-none group-hover/tab:[mask-image:linear-gradient(to_right,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] group-focus-within/tab:[mask-image:linear-gradient(to_right,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] rtl:group-hover/tab:[mask-image:linear-gradient(to_left,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] rtl:group-focus-within/tab:[mask-image:linear-gradient(to_left,black_calc(100%-2.25rem),transparent_calc(100%-1rem))]"
               >
                 <SquareTerminalIcon className="size-3.5 shrink-0" />
                 <span className="min-w-0 truncate">{tab.title}</span>
               </button>
               <button
                 type="button"
-                aria-label="关闭终端"
-                title="关闭终端"
+                aria-label={t("terminal.closeTab")}
+                title={t("terminal.closeTab")}
                 onClick={(event) => {
                   event.stopPropagation();
                   actions.closeTerminalTab(rootId, tab.id);
                 }}
-                className="pointer-events-none absolute inset-y-0 end-1 my-auto inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity group-hover/tab:pointer-events-auto group-hover/tab:opacity-100 hover:bg-foreground/10 hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100"
+                className="pointer-events-none absolute inset-y-0 end-1 my-auto inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity group-hover/tab:pointer-events-auto group-hover/tab:opacity-100 group-focus-within/tab:pointer-events-auto group-focus-within/tab:opacity-100 hover:bg-foreground/10 hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100"
               >
                 <XIcon className="size-3" />
               </button>
@@ -200,20 +200,20 @@ export function ThreadTabs({
                   if (!active) actions.navigate({ view: "editor", tabRoot: rootId, editorId: tab.id, cwd: tab.cwd });
                 }}
                 title={tab.title}
-                className="flex min-w-0 cursor-pointer items-center gap-1.5 outline-none group-hover/tab:[mask-image:linear-gradient(to_right,black_calc(100%-2.25rem),transparent_calc(100%-1rem))]"
+                className="flex min-w-0 cursor-pointer items-center gap-1.5 outline-none group-hover/tab:[mask-image:linear-gradient(to_right,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] group-focus-within/tab:[mask-image:linear-gradient(to_right,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] rtl:group-hover/tab:[mask-image:linear-gradient(to_left,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] rtl:group-focus-within/tab:[mask-image:linear-gradient(to_left,black_calc(100%-2.25rem),transparent_calc(100%-1rem))]"
               >
                 <Code2Icon className="size-3.5 shrink-0" />
                 <span className="min-w-0 truncate">{tab.title}</span>
               </button>
               <button
                 type="button"
-                aria-label="关闭编辑器"
-                title="关闭编辑器"
+                aria-label={t("editor.closeTab")}
+                title={t("editor.closeTab")}
                 onClick={(event) => {
                   event.stopPropagation();
                   actions.closeEditorTab(rootId, tab.id);
                 }}
-                className="pointer-events-none absolute inset-y-0 end-1 my-auto inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity group-hover/tab:pointer-events-auto group-hover/tab:opacity-100 hover:bg-foreground/10 hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100"
+                className="pointer-events-none absolute inset-y-0 end-1 my-auto inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity group-hover/tab:pointer-events-auto group-hover/tab:opacity-100 group-focus-within/tab:pointer-events-auto group-focus-within/tab:opacity-100 hover:bg-foreground/10 hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100"
               >
                 <XIcon className="size-3" />
               </button>
@@ -258,7 +258,7 @@ export function ThreadTabs({
         <MenuPopup align="start" className="w-40">
           <MenuItem onClick={openNewTab}>
             <SquarePenIcon />
-            智能体
+            {t("tab.agent")}
           </MenuItem>
           <MenuItem
             onClick={() => {
@@ -267,7 +267,7 @@ export function ThreadTabs({
             }}
           >
             <Code2Icon />
-            编辑器
+            {t("tab.editor")}
           </MenuItem>
           <MenuItem
             onClick={() => {
@@ -276,7 +276,7 @@ export function ThreadTabs({
             }}
           >
             <SquareTerminalIcon />
-            终端
+            {t("tab.terminal")}
           </MenuItem>
         </MenuPopup>
       </Menu>

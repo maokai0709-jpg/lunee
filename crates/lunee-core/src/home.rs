@@ -44,6 +44,9 @@ pub(crate) struct State {
     pub projects: BTreeMap<String, ProjectOverlay>,
     pub options: BTreeMap<String, AgentOptionsResult>,
     pub prefs: BTreeMap<String, serde_json::Value>,
+    /// Shared conversation tab groups across local and paired devices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_groups: Option<serde_json::Value>,
     /// Latest cumulative token totals per thread, for the local usage dashboard.
     #[serde(default)]
     pub usage: BTreeMap<String, UsageRecord>,
@@ -187,6 +190,25 @@ pub(crate) struct ProjectOverlay {
     pub added: bool,
     #[serde(default)]
     pub scripts: Vec<ProjectScript>,
+}
+
+fn first_non_empty_tab_groups(
+    prefs: &BTreeMap<String, serde_json::Value>,
+) -> Option<serde_json::Value> {
+    prefs.values().find_map(|entry| {
+        let groups = entry.get("tabGroups")?;
+        groups
+            .as_object()
+            .is_some_and(|map| !map.is_empty())
+            .then(|| groups.clone())
+    })
+}
+
+fn shared_tab_groups(state: &State) -> Option<serde_json::Value> {
+    state
+        .tab_groups
+        .clone()
+        .or_else(|| first_non_empty_tab_groups(&state.prefs))
 }
 
 impl Home {
@@ -537,7 +559,52 @@ impl Home {
     }
 
     pub(crate) fn prefs(&self, device_id: &str) -> serde_json::Value {
-        self.read_state(|state| state.prefs.get(device_id).cloned().unwrap_or_default())
+        self.read_state(|state| {
+            let mut value = state
+                .prefs
+                .get(device_id)
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            if let Some(groups) = shared_tab_groups(state) {
+                if !value.is_object() {
+                    value = serde_json::json!({});
+                }
+                if let Some(map) = value.as_object_mut() {
+                    map.insert("tabGroups".into(), groups);
+                }
+            }
+            value
+        })
+    }
+
+    pub(crate) fn set_prefs(&self, device_id: &str, mut prefs: serde_json::Value) -> Result<()> {
+        self.change_state(|state| {
+            let prev_groups = state
+                .prefs
+                .get(device_id)
+                .and_then(|p| p.get("tabGroups"))
+                .cloned();
+            let existing_shared = shared_tab_groups(state);
+            if state.tab_groups.is_none() {
+                state.tab_groups = existing_shared.clone();
+            }
+            if let Some(next_groups) = prefs.get("tabGroups").cloned() {
+                let next_is_empty = next_groups.as_object().is_some_and(|map| map.is_empty());
+                let keep_shared = prev_groups.is_none()
+                    && next_is_empty
+                    && existing_shared
+                        .as_ref()
+                        .and_then(serde_json::Value::as_object)
+                        .is_some_and(|map| !map.is_empty());
+                if !keep_shared && prev_groups.as_ref() != Some(&next_groups) {
+                    state.tab_groups = Some(next_groups);
+                }
+            }
+            if let (Some(shared), Some(map)) = (state.tab_groups.clone(), prefs.as_object_mut()) {
+                map.insert("tabGroups".into(), shared);
+            }
+            state.prefs.insert(device_id.into(), prefs);
+        })
     }
 
     pub(crate) fn change_state<T>(&self, action: impl FnOnce(&mut State) -> T) -> Result<T> {
@@ -1268,4 +1335,54 @@ fn thread_queues_persist_within_bounds_and_clear_when_empty() {
     }
     let count = home.read_state(|state| state.queues.len());
     assert_eq!(count, MAX_PERSISTED_QUEUE_THREADS);
+}
+
+#[test]
+fn tab_groups_sync_across_devices_and_migrate_without_clobber() {
+    let parent = tempfile::tempdir().unwrap();
+    let home = Home::open(parent.path().join(".lunee"), parent.path().into()).unwrap();
+    let group = serde_json::json!({
+        "a:1": { "tabs": ["a:1", "b:2"], "activeId": "a:1" }
+    });
+
+    // Legacy state: group exists only under device-a; device-b and local are empty.
+    home.change_state(|state| {
+        state
+            .prefs
+            .insert("device-a".into(), serde_json::json!({ "tabGroups": group }));
+        state
+            .prefs
+            .insert("device-b".into(), serde_json::json!({ "tabGroups": {} }));
+    })
+    .unwrap();
+
+    assert_eq!(home.prefs("device-b")["tabGroups"], group);
+    assert_eq!(home.prefs("device-c")["tabGroups"], group);
+
+    // Stale device-b updating theme with empty tabGroups must not wipe shared groups.
+    home.set_prefs(
+        "device-b",
+        serde_json::json!({ "theme": "dark", "tabGroups": {} }),
+    )
+    .unwrap();
+    assert_eq!(home.prefs("device-a")["tabGroups"], group);
+    assert_eq!(home.prefs("device-b")["theme"], "dark");
+    assert_eq!(home.prefs("device-b")["tabGroups"], group);
+
+    // Fresh device-c sending default empty tabGroups must not wipe shared groups.
+    home.set_prefs(
+        "device-c",
+        serde_json::json!({ "theme": "light", "tabGroups": {} }),
+    )
+    .unwrap();
+    assert_eq!(home.prefs("device-a")["tabGroups"], group);
+
+    // Once device-b has seen the shared group, an explicit removal clears it for everyone.
+    home.set_prefs(
+        "device-b",
+        serde_json::json!({ "theme": "dark", "tabGroups": {} }),
+    )
+    .unwrap();
+    assert_eq!(home.prefs("device-a")["tabGroups"], serde_json::json!({}));
+    assert_eq!(home.prefs("device-b")["tabGroups"], serde_json::json!({}));
 }

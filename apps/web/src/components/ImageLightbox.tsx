@@ -144,7 +144,7 @@ export function ImageLightbox() {
             </div>
           </div>
           <div
-            className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-6 sm:p-10"
+            className="flex min-h-0 flex-1 overflow-auto p-6 sm:p-10"
             onClick={(event) => {
               if (event.target === event.currentTarget) actions.closeLightbox();
             }}
@@ -155,7 +155,7 @@ export function ImageLightbox() {
                 alt={lightbox.alt || t("item.image")}
                 onClick={() => setZoomed((value) => !value)}
                 className={cn(
-                  "rounded-lg bg-background/5 shadow-2xl transition-transform select-none",
+                  "m-auto rounded-lg bg-background/5 shadow-2xl transition-transform select-none",
                   zoomed ? "max-w-none cursor-zoom-out" : "max-h-[86vh] max-w-[92vw] cursor-zoom-in object-contain",
                 )}
               />

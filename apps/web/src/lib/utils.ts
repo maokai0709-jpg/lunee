@@ -38,6 +38,8 @@ export async function copyText(text: string) {
   }
 }
 
+export const OVERLAY_SELECTOR = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot$="popup"]';
+
 export function overlayOpen() {
-  return document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]') !== null;
+  return document.querySelector(OVERLAY_SELECTOR) !== null;
 }

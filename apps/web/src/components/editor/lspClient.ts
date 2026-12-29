@@ -89,6 +89,7 @@ function mapCompletionKind(monaco: typeof Monaco, kind?: number): Monaco.languag
 export class EditorLspBridge {
   private sessions = new Map<string, Session>();
   private starting = new Map<string, Promise<Session | null>>();
+  private pendingOpen = new Map<string, string>();
   private statusListeners = new Set<(language: string, status: LspStatus, detail?: string) => void>();
 
   constructor(
@@ -237,11 +238,14 @@ export class EditorLspBridge {
     return null;
   }
 
-  private sendRaw(session: Session, payload: unknown) {
-    if (session.closed) return;
+  private sendRaw(session: Session, payload: unknown, onError?: (err: unknown) => void) {
+    if (session.closed) {
+      onError?.(new Error("LSP closed"));
+      return;
+    }
     void client()
       .request("lsp.send", { id: session.id, message: JSON.stringify(payload) })
-      .catch(() => undefined);
+      .catch((err: unknown) => onError?.(err));
   }
 
   private notify(session: Session, method: string, params: unknown) {
@@ -253,22 +257,40 @@ export class EditorLspBridge {
     const id = session.nextId++;
     return new Promise((resolve, reject) => {
       session.pending.set(id, { resolve, reject });
-      this.sendRaw(session, { jsonrpc: "2.0", id, method, params });
+      this.sendRaw(session, { jsonrpc: "2.0", id, method, params }, (err) => {
+        const entry = session.pending.get(id);
+        if (!entry) return;
+        session.pending.delete(id);
+        entry.reject(err instanceof Error ? err : new Error(String(err)));
+      });
     });
   }
 
+  private docKey(language: string, relPath: string) {
+    return `${language}\0${relPath}`;
+  }
+
   async didOpen(language: string, relPath: string, text: string) {
+    const key = this.docKey(language, relPath);
+    this.pendingOpen.set(key, text);
     const session = await this.ensureSession(language);
-    if (!session || session.closed) return;
+    const latest = this.pendingOpen.get(key);
+    this.pendingOpen.delete(key);
+    if (!session || session.closed || latest === undefined) return;
     const uri = pathToFileUri(this.cwd, relPath);
     if (session.openVersions.has(uri)) return;
     session.openVersions.set(uri, 1);
     this.notify(session, "textDocument/didOpen", {
-      textDocument: { uri, languageId: language, version: 1, text },
+      textDocument: { uri, languageId: language, version: 1, text: latest },
     });
   }
 
   didChange(language: string, relPath: string, text: string) {
+    const key = this.docKey(language, relPath);
+    if (this.pendingOpen.has(key)) {
+      this.pendingOpen.set(key, text);
+      return;
+    }
     const session = this.sessions.get(language);
     if (!session || session.closed) return;
     const uri = pathToFileUri(this.cwd, relPath);
@@ -297,6 +319,7 @@ export class EditorLspBridge {
   }
 
   didClose(language: string, relPath: string) {
+    this.pendingOpen.delete(this.docKey(language, relPath));
     const session = this.sessions.get(language);
     if (!session || session.closed) return;
     const uri = pathToFileUri(this.cwd, relPath);

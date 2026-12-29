@@ -21,6 +21,18 @@ export function App({ pairingCode, localToken }: { pairingCode: string; localTok
     document.documentElement.lang = htmlLangTag(displayLang);
   }, [displayLang]);
 
+  useEffect(() => {
+    const preventFileNavigation = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+    };
+    window.addEventListener("dragover", preventFileNavigation);
+    window.addEventListener("drop", preventFileNavigation);
+    return () => {
+      window.removeEventListener("dragover", preventFileNavigation);
+      window.removeEventListener("drop", preventFileNavigation);
+    };
+  }, []);
+
   const check = async () => {
     if (checking.current) return;
     checking.current = true;

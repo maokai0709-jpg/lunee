@@ -26,6 +26,10 @@ const MESSAGE_LIMIT: u64 = 24 * 1024 * 1024;
 const TOTAL_LIMIT: u64 = 256 * 1024 * 1024;
 const KEEP: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 const SENT_DIR: &str = "sent";
+const FILES_DIR: &str = "files";
+pub(crate) const FILE_LIMIT: usize = 50 * 1024 * 1024;
+const FILE_TOTAL_LIMIT: u64 = 512 * 1024 * 1024;
+const MAX_UPLOAD_NAME_CHARS: usize = 120;
 const SENT_KEEP: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const SENT_TOTAL_LIMIT: u64 = 256 * 1024 * 1024;
 const LOCAL_IMAGE_LIMIT: u64 = 8 * 1024 * 1024;
@@ -164,11 +168,101 @@ pub(crate) fn resolve(home: &Home, device: &str, content: &mut [ContentBlock]) -
 }
 
 pub(crate) fn forget_device(home: &Home, device: &str) {
-    match fs::remove_dir_all(root(home).join(folder_name(device))) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            home.log(&format!("Could not remove a device's attachments: {error}"));
+    let key = folder_name(device);
+    for dir in [root(home).join(&key), root(home).join(FILES_DIR).join(&key)] {
+        match fs::remove_dir_all(dir) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                home.log(&format!("Could not remove a device's attachments: {error}"));
+            }
+            _ => {}
         }
-        _ => {}
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UploadedFile {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub size_bytes: u64,
+}
+
+fn sanitize_file_name(raw: &str) -> String {
+    let tail = raw.rsplit(['/', '\\']).next().unwrap_or("");
+    let cleaned: String = tail
+        .chars()
+        .filter(|ch| !ch.is_control() && !matches!(ch, '/' | '\\' | '\0'))
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    let limited: String = trimmed.chars().take(MAX_UPLOAD_NAME_CHARS).collect();
+    if limited.is_empty() {
+        "file".into()
+    } else {
+        limited
+    }
+}
+
+pub(crate) fn store_uploaded_file(
+    home: &Home,
+    device: &str,
+    raw_name: &str,
+    data: &[u8],
+) -> Result<std::result::Result<UploadedFile, Rejected>> {
+    if data.len() > FILE_LIMIT {
+        return Ok(Err(Rejected::TooLarge));
+    }
+    let id = secret(16)?;
+    let name = sanitize_file_name(raw_name);
+    let dir = root(home)
+        .join(FILES_DIR)
+        .join(folder_name(device))
+        .join(&id);
+    fs::create_dir_all(&dir).map_err(internal)?;
+    let target = dir.join(&name);
+    atomic(&target, |file| file.write_all(data))?;
+    trim_uploaded_files(home);
+    Ok(Ok(UploadedFile {
+        id,
+        name,
+        path: target.to_string_lossy().into_owned(),
+        size_bytes: data.len() as u64,
+    }))
+}
+
+fn trim_uploaded_files(home: &Home) {
+    let files_dir = root(home).join(FILES_DIR);
+    let mut entries: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+    let now = SystemTime::now();
+    for dev in fs::read_dir(&files_dir).into_iter().flatten().flatten() {
+        for item in fs::read_dir(dev.path()).into_iter().flatten().flatten() {
+            let item_path = item.path();
+            let mut size = 0u64;
+            let mut modified = SystemTime::UNIX_EPOCH;
+            for file in fs::read_dir(&item_path).into_iter().flatten().flatten() {
+                if let Ok(meta) = file.metadata() {
+                    size += meta.len();
+                    if let Ok(m) = meta.modified() {
+                        modified = modified.max(m);
+                    }
+                }
+            }
+            if now.duration_since(modified).unwrap_or_default() > KEEP {
+                let _ = fs::remove_dir_all(&item_path);
+            } else {
+                entries.push((modified, size, item_path));
+            }
+        }
+    }
+    entries.sort_by_key(|(time, _, _)| *time);
+    let mut total: u64 = entries.iter().map(|(_, size, _)| *size).sum();
+    for (_, size, path) in entries {
+        if total <= FILE_TOTAL_LIMIT {
+            break;
+        }
+        if fs::remove_dir_all(&path).is_ok() {
+            total = total.saturating_sub(size);
+        }
     }
 }
 
@@ -185,7 +279,7 @@ pub(crate) fn prune(home: &Home) {
     });
     for entry in fs::read_dir(root(home)).into_iter().flatten().flatten() {
         let name = entry.file_name();
-        if name == SENT_DIR {
+        if name == SENT_DIR || name == FILES_DIR {
             continue;
         }
         if !known.iter().any(|known| name == known.as_str()) {
@@ -741,5 +835,27 @@ mod tests {
                 }
             ));
         }
+    }
+
+    #[test]
+    fn stores_generic_uploaded_files_with_sanitized_names_and_cleans_on_forget() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::open(dir.path().join(".lunee"), dir.path().into()).unwrap();
+        let uploaded = store_uploaded_file(&home, "remote-mac", "../../evil/report.pdf", b"hello")
+            .unwrap()
+            .ok()
+            .unwrap();
+        assert_eq!(uploaded.name, "report.pdf");
+        assert_eq!(uploaded.size_bytes, 5);
+        assert_eq!(fs::read(&uploaded.path).unwrap(), b"hello");
+
+        let oversized = vec![0u8; FILE_LIMIT + 1];
+        assert!(matches!(
+            store_uploaded_file(&home, "remote-mac", "big.bin", &oversized),
+            Ok(Err(Rejected::TooLarge))
+        ));
+
+        forget_device(&home, "remote-mac");
+        assert!(!Path::new(&uploaded.path).exists());
     }
 }

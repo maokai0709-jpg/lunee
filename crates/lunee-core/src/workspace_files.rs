@@ -25,6 +25,16 @@ pub(crate) fn modified_ms(meta: &fs::Metadata) -> Option<i64> {
         .and_then(|d| i64::try_from(d.as_millis()).ok())
 }
 
+fn is_git_segment(name: &std::ffi::OsStr) -> bool {
+    let text = name.to_string_lossy();
+    let trimmed = if cfg!(windows) {
+        text.trim_end_matches(['.', ' '])
+    } else {
+        &text
+    };
+    trimmed.eq_ignore_ascii_case(".git")
+}
+
 fn validate_rel_path(raw: &str, allow_empty: bool) -> Result<PathBuf> {
     let trimmed = raw.trim().replace('\\', "/");
     let trimmed = trimmed.trim_start_matches("./");
@@ -45,7 +55,7 @@ fn validate_rel_path(raw: &str, allow_empty: bool) -> Result<PathBuf> {
     for part in path.components() {
         match part {
             Component::Normal(name) => {
-                if name == ".git" {
+                if is_git_segment(name) {
                     return Err(bad_request("Git metadata cannot be modified here"));
                 }
                 clean.push(name);
@@ -102,10 +112,11 @@ pub(crate) fn list_dir(cwd: &Path, params: &WorkspaceDirParams) -> Result<Worksp
         fs::read_dir(&target).map_err(|e| bad_request(format!("Could not read directory: {e}")))?;
     for item in rd {
         let Ok(entry) = item else { continue };
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name == ".git" {
+        let raw_name = entry.file_name();
+        if is_git_segment(&raw_name) {
             continue;
         }
+        let name = raw_name.to_string_lossy().into_owned();
         if !show_hidden && name.starts_with('.') {
             continue;
         }
@@ -160,11 +171,19 @@ pub(crate) fn write_file(
     }
     let rel = validate_rel_path(&params.path, false)?;
     let target = resolve_checked(cwd, &rel)?;
-    if target.is_dir() {
+    let existing_meta = match fs::symlink_metadata(&target) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(bad_request("Cannot overwrite a symbolic link directly"));
+        }
+        Ok(meta) => Some(meta),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(internal(error)),
+    };
+    if existing_meta.as_ref().is_some_and(fs::Metadata::is_dir) {
         return Err(bad_request("Cannot overwrite a directory"));
     }
-    if let (Some(expected), Ok(meta)) = (params.expected_modified_ms, fs::metadata(&target)) {
-        if let Some(current) = modified_ms(&meta) {
+    if let (Some(expected), Some(meta)) = (params.expected_modified_ms, existing_meta.as_ref()) {
+        if let Some(current) = modified_ms(meta) {
             if (current - expected).abs() > 1 {
                 return Ok(WorkspaceWriteResult {
                     path: to_slash(&rel),
@@ -185,6 +204,11 @@ pub(crate) fn write_file(
     temp.write_all(params.content.as_bytes())
         .map_err(internal)?;
     temp.flush().map_err(internal)?;
+    if let Some(meta) = existing_meta {
+        temp.as_file()
+            .set_permissions(meta.permissions())
+            .map_err(internal)?;
+    }
     temp.persist(&target).map_err(|e| internal(e.error))?;
     let meta = fs::metadata(&target).map_err(internal)?;
     Ok(WorkspaceWriteResult {
@@ -420,5 +444,58 @@ mod tests {
         )
         .unwrap();
         assert_eq!(listing.entries.len(), 1);
+    }
+
+    #[test]
+    fn rejects_case_variant_git_paths_and_symlinks_and_preserves_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert!(validate_rel_path(".GIT/config", false).is_err());
+        assert!(validate_rel_path("sub/.Git/HEAD", false).is_err());
+
+        let cwd = root.to_string_lossy().into_owned();
+        let script = root.join("run.sh");
+        fs::write(&script, "#!/bin/sh\necho old\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        write_file(
+            root,
+            &WorkspaceWriteParams {
+                cwd: cwd.clone(),
+                path: "run.sh".into(),
+                content: "#!/bin/sh\necho new\n".into(),
+                expected_modified_ms: None,
+            },
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&script).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o755);
+        }
+
+        #[cfg(unix)]
+        {
+            let link = root.join("link.sh");
+            std::os::unix::fs::symlink(&script, &link).unwrap();
+            assert!(write_file(
+                root,
+                &WorkspaceWriteParams {
+                    cwd,
+                    path: "link.sh".into(),
+                    content: "nope".into(),
+                    expected_modified_ms: None,
+                },
+            )
+            .is_err());
+            assert!(fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink());
+        }
     }
 }

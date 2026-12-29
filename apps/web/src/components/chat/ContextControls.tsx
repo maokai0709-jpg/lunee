@@ -1,6 +1,7 @@
 import { CheckIcon, SlidersHorizontalIcon } from "lucide-react";
 import type { ConfigOption, ThreadUsage } from "~/api/types";
 import { Menu, MenuItem, MenuPopup, MenuTrigger, Popover, PopoverPopup, PopoverTrigger, Tip } from "~/components/ui/overlay";
+import { useT } from "~/i18n";
 import { formatTokens } from "~/lib/format";
 import { cn } from "~/lib/utils";
 import { savePrefs, usePrefs } from "~/state/prefs";
@@ -8,7 +9,7 @@ import { findNativeContextOption } from "./optionChoices";
 import { composerControlClass } from "./OptionPicker";
 
 export const CONTEXT_WINDOW_PRESETS = [
-  { value: 0, label: "自动", desc: "使用模型默认上下文" },
+  { value: 0, label: "Auto", desc: "" },
   { value: 128_000, label: "128K", desc: "128,000 tokens" },
   { value: 200_000, label: "200K", desc: "200,000 tokens" },
   { value: 256_000, label: "256K", desc: "256,000 tokens" },
@@ -18,7 +19,7 @@ export const CONTEXT_WINDOW_PRESETS = [
 ] as const;
 
 export function formatContextCompact(tokens: number): string {
-  if (!Number.isFinite(tokens) || tokens <= 0) return "自动";
+  if (!Number.isFinite(tokens) || tokens <= 0) return "Auto";
   if (tokens >= 1_000_000) {
     const m = tokens / 1_000_000;
     return (Number.isInteger(m) ? m.toString() : m.toFixed(1)) + "M";
@@ -91,6 +92,7 @@ export function ContextWindowPicker({
   disabled?: boolean;
   onOptionChange: (optionId: string, value: string) => void;
 }) {
+  const t = useT();
   const byThread = usePrefs((s) => s.contextWindowByThread);
   const byAgent = usePrefs((s) => s.contextWindowByAgent);
   const { selectedOverride, effectiveWindow, modelOption } = useEffectiveContextWindow({
@@ -126,15 +128,15 @@ export function ContextWindowPicker({
     }
   };
 
-  const buttonLabel = formatContextCompact(effectiveWindow);
+  const buttonLabel = effectiveWindow > 0 ? formatContextCompact(effectiveWindow) : t("context.auto");
 
   return (
     <Menu>
-      <Tip label={"上下文窗口：" + buttonLabel + (selectedOverride === 0 ? "（自动）" : "")}>
+      <Tip label={t("context.windowLabel", { size: buttonLabel }) + (selectedOverride === 0 ? ` (${t("context.auto")})` : "")}>
         <MenuTrigger
           disabled={disabled}
           data-testid="context-window-picker"
-          aria-label={"选择上下文窗口，当前 " + buttonLabel}
+          aria-label={t("context.selectWindow", { size: buttonLabel })}
           className={cn(composerControlClass, "shrink-0 gap-1 px-1.5 tabular-nums")}
         >
           <SlidersHorizontalIcon className="size-3.5 opacity-75" />
@@ -144,7 +146,7 @@ export function ContextWindowPicker({
       <MenuPopup side="top" align="start" className="w-52">
         {CONTEXT_WINDOW_PRESETS.map((preset) => {
           const active = selectedOverride === preset.value;
-          const title = preset.value === 0 ? preset.label + " (" + formatContextCompact(effectiveWindow) + ")" : preset.label;
+          const title = preset.value === 0 ? `${t("context.auto")} (${buttonLabel})` : preset.label;
           return (
             <MenuItem
               key={preset.value}
@@ -153,7 +155,7 @@ export function ContextWindowPicker({
             >
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="text-xs font-medium text-foreground">{title}</span>
-                <span className="text-[11px] text-muted-foreground">{preset.desc}</span>
+                <span className="text-[11px] text-muted-foreground">{preset.value === 0 ? t("context.autoDesc") : preset.desc}</span>
               </span>
               {active ? <CheckIcon className="size-3.5 shrink-0 text-primary" /> : null}
             </MenuItem>
@@ -174,6 +176,7 @@ export function ContextRingButton({
   usage?: ThreadUsage | null;
 }) {
   const safeWindow = window > 0 ? window : 200_000;
+  const t = useT();
   const safeUsed = Math.max(0, used);
   const ratio = Math.min(1, safeUsed / safeWindow);
   const percent = Math.round(ratio * 100);
@@ -198,7 +201,7 @@ export function ContextRingButton({
         ? "bg-warning"
         : "bg-primary";
 
-  const label = "上下文用量 " + percent + "% (" + formatTokens(safeUsed) + " / " + formatTokens(safeWindow) + ")";
+  const label = t("context.usageAria", { percent, used: formatTokens(safeUsed), window: formatTokens(safeWindow) });
 
   return (
     <Popover>
@@ -241,7 +244,7 @@ export function ContextRingButton({
         className="w-60 rounded-xl border border-border/80 bg-popover p-3 text-xs text-popover-foreground shadow-lg"
       >
         <div className="flex items-center justify-between gap-2">
-          <span className="font-medium text-foreground">上下文用量</span>
+          <span className="font-medium text-foreground">{t("context.usageTitle")}</span>
           <span className="font-semibold tabular-nums text-foreground">{percent}%</span>
         </div>
         <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted-foreground/20">
@@ -251,7 +254,7 @@ export function ContextRingButton({
           />
         </div>
         <div className="mt-2 flex items-center justify-between text-muted-foreground tabular-nums">
-          <span>当前 / 上限</span>
+          <span>{t("context.usedOverLimit")}</span>
           <span className="font-medium text-foreground">
             {formatTokens(safeUsed)} / {formatTokens(safeWindow)}
           </span>
@@ -260,19 +263,19 @@ export function ContextRingButton({
           <div className="mt-2 space-y-1 border-t border-border/60 pt-2 text-[11px] text-muted-foreground tabular-nums">
             {last.input != null ? (
               <div className="flex items-center justify-between">
-                <span>本轮输入</span>
+                <span>{t("context.turnInput")}</span>
                 <span className="text-foreground">{formatTokens(last.input)}</span>
               </div>
             ) : null}
             {last.cachedInput != null && last.cachedInput > 0 ? (
               <div className="flex items-center justify-between">
-                <span>缓存命中</span>
+                <span>{t("context.cacheHit")}</span>
                 <span className="text-foreground">{formatTokens(last.cachedInput)}</span>
               </div>
             ) : null}
             {last.output != null ? (
               <div className="flex items-center justify-between">
-                <span>本轮输出</span>
+                <span>{t("context.turnOutput")}</span>
                 <span className="text-foreground">{formatTokens(last.output)}</span>
               </div>
             ) : null}
@@ -281,13 +284,13 @@ export function ContextRingButton({
           <div className="mt-2 space-y-1 border-t border-border/60 pt-2 text-[11px] text-muted-foreground tabular-nums">
             {total.input != null ? (
               <div className="flex items-center justify-between">
-                <span>累计输入</span>
+                <span>{t("context.totalInput")}</span>
                 <span className="text-foreground">{formatTokens(total.input)}</span>
               </div>
             ) : null}
             {total.output != null ? (
               <div className="flex items-center justify-between">
-                <span>累计输出</span>
+                <span>{t("context.totalOutput")}</span>
                 <span className="text-foreground">{formatTokens(total.output)}</span>
               </div>
             ) : null}

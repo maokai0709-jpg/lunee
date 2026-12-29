@@ -1,5 +1,5 @@
 import { BrainIcon, CheckIcon, ChevronDownIcon, CpuIcon, RotateCcwIcon, SearchIcon, ShieldIcon, ShieldOffIcon, SlidersHorizontalIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import type { ConfigOption } from "~/api/types";
 import { useT } from "~/i18n";
 import { cn } from "~/lib/utils";
@@ -195,6 +195,7 @@ function SearchablePicker({
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const listboxId = useId();
   useCurrentInView(open, () => listRef.current);
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
   const filtered = choices.filter((choice) => {
@@ -231,6 +232,9 @@ function SearchablePicker({
             value={query}
             placeholder={`${name}…`}
             aria-label={t("sidebar.search")}
+            aria-controls={listboxId}
+            aria-expanded={open}
+            aria-activedescendant={ordered[active] ? `${listboxId}-opt-${active}` : undefined}
             onChange={(event) => {
               setQuery(event.target.value);
               setActive(0);
@@ -251,7 +255,7 @@ function SearchablePicker({
             className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-placeholder"
           />
         </div>
-        <div ref={listRef} role="listbox" aria-label={name} className="max-h-[min(22rem,var(--available-height))] overflow-y-auto p-1">
+        <div ref={listRef} id={listboxId} role="listbox" aria-label={name} className="max-h-[min(22rem,var(--available-height))] overflow-y-auto p-1">
           {filtered.length === 0 ? <div className="px-2 py-1.5 text-sm text-muted-foreground">{t("palette.empty")}</div> : null}
           {grouped.map(([section, list]) => (
             <div key={section}>
@@ -263,9 +267,11 @@ function SearchablePicker({
                 return (
                   <button
                     key={choice.value}
+                    id={`${listboxId}-opt-${current}`}
                     type="button"
                     role="option"
-                    aria-selected={selected}
+                    aria-selected={current === active}
+                    data-current={selected ? "true" : undefined}
                     data-index={current}
                     onMouseMove={() => setActive(current)}
                     onClick={() => pick(choice)}

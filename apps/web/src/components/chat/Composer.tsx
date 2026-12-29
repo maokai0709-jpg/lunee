@@ -1,19 +1,19 @@
 import { ContextRingButton, ContextWindowPicker } from "./ContextControls";
 import { AlertTriangleIcon, AppWindowIcon, InfoIcon, FileIcon, ImagePlusIcon, PlusIcon, PuzzleIcon, SlashIcon, SlidersHorizontalIcon, SparklesIcon, XIcon } from "lucide-react";
-import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { client } from "~/api/client";
 import type { AgentInfo, ConfigOption, ContentBlock, MentionKind, MentionTarget, QueuedMessage, SlashCommand, ThreadUsage } from "~/api/types";
 import { useT } from "~/i18n";
 import { extractContextTerms } from "~/lib/audioRecorder";
 import { basename, contextLevel } from "~/lib/format";
-import { getDesktopChrome, listenFileDrops, pickSystemFiles, readClipboardImage } from "~/lib/desktopChrome";
+import { getDesktopChrome, isLocalDesktopShell, listenFileDrops, pickRemoteFiles, pickSystemFiles, readClipboardImage, readGrantedFile } from "~/lib/desktopChrome";
 import { sendsMessage } from "~/lib/keyboard";
 import { insertBlock } from "~/lib/quote";
 import { cn } from "~/lib/utils";
 import { usePrefs } from "~/state/prefs";
 import type { DraftAttachment } from "~/state/draftStorage";
 import { actions, emptyDraft, isSending, nextAttachmentId, shownOutgoing, useStore } from "~/state/store";
-import { addAttachment, AttachmentError, IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_MESSAGE_IMAGE_BYTES, removeAttachment } from "~/api/attachments";
+import { addAttachment, AttachmentError, IMAGE_TYPES, MAX_FILE_BYTES, MAX_IMAGE_BYTES, MAX_MESSAGE_IMAGE_BYTES, removeAttachment, uploadFile } from "~/api/attachments";
 import { errorMessage, toast } from "~/state/toast";
 import { Menu, MenuItem, MenuItemHint, MenuPopup, MenuTrigger, Popover, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
@@ -439,6 +439,7 @@ export function Composer(props: ComposerProps) {
   const highlight = Math.max(0, suggestions.findIndex((suggestion) => suggestion.key === highlightKey));
 
   const listRef = useRef<HTMLDivElement>(null);
+  const suggestionsId = useId();
   useEffect(() => {
     listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
   }, [highlight, suggestions]);
@@ -506,6 +507,26 @@ export function Composer(props: ComposerProps) {
   };
 
   const addPaths = async (paths: string[]) => {
+    if (paths.length === 0) return;
+    if (!isLocalDesktopShell()) {
+      const files: File[] = [];
+      for (const path of paths) {
+        try {
+          files.push(await readGrantedFile(path));
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (message === "tooLarge") {
+            toast.error(t("composer.fileTooLarge", { name: basename(path) || path }));
+          } else if (message === "directory") {
+            toast.error(t("composer.foldersNotSupported", { name: basename(path) || path }));
+          } else {
+            toast.error(errorMessage(error));
+          }
+        }
+      }
+      if (files.length > 0) addFiles(files);
+      return;
+    }
     const images = props.imageInput ? paths.filter((path) => IMAGE_NAME.test(path)) : [];
     let tooLarge = false;
     const handled = new Set<string>();
@@ -535,7 +556,14 @@ export function Composer(props: ComposerProps) {
       fileInputRef.current?.click();
       return;
     }
-    void pickSystemFiles().then((paths) => addPaths(paths));
+    if (isLocalDesktopShell()) {
+      void pickSystemFiles().then((paths) => addPaths(paths));
+      return;
+    }
+    void pickRemoteFiles().then(
+      (paths) => addPaths(paths),
+      () => fileInputRef.current?.click(),
+    );
   };
 
   const addPathsRef = useRef(addPaths);
@@ -556,23 +584,52 @@ export function Composer(props: ComposerProps) {
 
   const addFiles = (list: FileList | File[]) => {
     const all = [...list];
-    const images = all.filter(isImageFile);
-    if (images.length < all.length) toast.info(t("composer.filesNeedDesktop"));
-    if (images.length === 0) return;
-    if (!props.imageInput) {
-      toast.info(t("composer.noImages", { agent: props.agentName }));
-      return;
+    if (all.length === 0) return;
+    const images: File[] = [];
+    const others: File[] = [];
+    for (const file of all) {
+      if (isImageFile(file) && (file.type === "" || IMAGE_TYPES.includes(file.type))) {
+        images.push(file);
+      } else {
+        others.push(file);
+      }
     }
-    const supported = images.filter((file) => file.type === "" || IMAGE_TYPES.includes(file.type));
-    if (supported.length < images.length) toast.error(t("composer.imageType"));
-    const rejected = appendAttachments(supported.map((file) => ({
-      mimeType: file.type,
-      size: file.size,
-      blob: file,
-      url: URL.createObjectURL(file),
-    })));
-    for (const { url } of rejected) URL.revokeObjectURL(url);
-    if (rejected.length) toast.error(t("composer.imageTooLarge"));
+    if (images.length > 0) {
+      if (!props.imageInput) {
+        toast.info(t("composer.noImages", { agent: props.agentName }));
+      } else {
+        const rejected = appendAttachments(images.map((file) => ({
+          mimeType: file.type,
+          size: file.size,
+          blob: file,
+          url: URL.createObjectURL(file),
+        })));
+        for (const { url } of rejected) URL.revokeObjectURL(url);
+        if (rejected.length) toast.error(t("composer.imageTooLarge"));
+      }
+    }
+    if (others.length > 0) {
+      void (async () => {
+        const uploadedPaths: string[] = [];
+        for (const file of others) {
+          if (file.size > MAX_FILE_BYTES) {
+            toast.error(t("composer.fileTooLarge", { name: file.name }));
+            continue;
+          }
+          try {
+            const res = await uploadFile(file);
+            uploadedPaths.push(res.path);
+          } catch (error) {
+            if (error instanceof AttachmentError && error.reason === "tooLarge") {
+              toast.error(t("composer.fileTooLarge", { name: file.name }));
+            } else {
+              toast.error(errorMessage(error));
+            }
+          }
+        }
+        mentionPaths(uploadedPaths);
+      })();
+    }
   };
 
   const addFilesRef = useRef(addFiles);
@@ -737,22 +794,56 @@ export function Composer(props: ComposerProps) {
           "@container relative isolate w-full rounded-[22px] border border-white/60 bg-popover/76 shadow-composer backdrop-blur-[var(--glass-blur)] saturate-[var(--glass-saturation)] transition-[border-color,box-shadow,background-color] focus-within:border-ring/55 focus-within:shadow-[inset_0_1px_0_var(--composer-highlight),0_0_0_3px_color-mix(in_srgb,var(--ring)_18%,transparent),0_18px_42px_-18px_rgb(24_32_62/24%)] dark:border-white/[0.11] dark:bg-surface-raised/70 dark:focus-within:border-ring/50",
           dragging && "border-primary/60 ring-2 ring-primary/20",
         )}
-        onDragOver={(event) => {
-          if ([...event.dataTransfer.items].some((item) => item.kind === "file")) {
-            event.preventDefault();
-            setDragging(true);
-          }
+        onDragEnter={(event) => {
+          const hasFile =
+            event.dataTransfer.types.includes("Files") ||
+            [...event.dataTransfer.items].some((item) => item.kind === "file");
+          if (!hasFile) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+          const related = event.relatedTarget as Node | null;
+          if (!related || !event.currentTarget.contains(related)) setDragging(true);
         }}
-        onDragLeave={() => setDragging(false)}
+        onDragOver={(event) => {
+          const hasFile =
+            event.dataTransfer.types.includes("Files") ||
+            [...event.dataTransfer.items].some((item) => item.kind === "file");
+          if (!hasFile) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+          setDragging(true);
+        }}
+        onDragLeave={(event) => {
+          const related = event.relatedTarget as Node | null;
+          if (!related || !event.currentTarget.contains(related)) setDragging(false);
+        }}
         onDrop={(event) => {
+          const hasFile =
+            event.dataTransfer.types.includes("Files") ||
+            [...event.dataTransfer.items].some((item) => item.kind === "file") ||
+            event.dataTransfer.files.length > 0;
+          if (!hasFile) return;
           event.preventDefault();
           setDragging(false);
-          void addFiles(event.dataTransfer.files);
+          const fromItems: File[] = [];
+          const folders: File[] = [];
+          for (const item of event.dataTransfer.items) {
+            if (item.kind !== "file") continue;
+            const file = item.getAsFile();
+            if (!file) continue;
+            if (item.webkitGetAsEntry?.()?.isDirectory === true) folders.push(file);
+            else fromItems.push(file);
+          }
+          for (const folder of folders) {
+            toast.error(t("composer.foldersNotSupported", { name: folder.name || "folder" }));
+          }
+          const files = fromItems.length > 0 ? fromItems : folders.length > 0 ? [] : [...event.dataTransfer.files];
+          if (files.length > 0) void addFiles(files);
         }}
       >
         {trigger && (suggestions.length > 0 || trigger.kind === "mention") ? (
           <div className="dropdown-glass absolute inset-x-0 bottom-full z-20 mb-2 overflow-hidden rounded-xl shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)]">
-            <div ref={listRef} className="max-h-64 overflow-y-auto p-1" role="listbox">
+            <div ref={listRef} id={suggestionsId} className="max-h-64 overflow-y-auto p-1" role="listbox">
               {suggestions.length === 0 ? (
                 <>
                   <div className="px-2 pt-1 pb-1 text-xs font-medium text-muted-foreground">{t("composer.files")}</div>
@@ -767,6 +858,7 @@ export function Composer(props: ComposerProps) {
                       </div>
                     ) : null}
                     <button
+                      id={`${suggestionsId}-opt-${index}`}
                       type="button"
                       role="option"
                       aria-selected={index === highlight}
@@ -833,6 +925,9 @@ export function Composer(props: ComposerProps) {
           value={draft}
           rows={1}
           disabled={props.readOnly}
+          aria-expanded={Boolean(trigger && (suggestions.length > 0 || trigger.kind === "mention"))}
+          aria-controls={trigger && (suggestions.length > 0 || trigger.kind === "mention") ? suggestionsId : undefined}
+          aria-activedescendant={trigger && suggestions[highlight] ? `${suggestionsId}-opt-${highlight}` : undefined}
           placeholder={props.placeholder}
           onChange={(event) => {
             caretRef.current = {
@@ -1013,7 +1108,6 @@ export function Composer(props: ComposerProps) {
           <input
             ref={fileInputRef}
             type="file"
-            accept={IMAGE_TYPES.join(",")}
             multiple
             hidden
             onChange={(event) => {

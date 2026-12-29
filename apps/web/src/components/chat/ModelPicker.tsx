@@ -1,5 +1,5 @@
 import { CheckIcon, ChevronDownIcon, SearchIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ConfigOption } from "~/api/types";
 import { useT } from "~/i18n";
 import { cn } from "~/lib/utils";
@@ -36,6 +36,7 @@ export function ModelPicker({
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const listboxId = useId();
 
   const searching = query.trim().length > 0;
   const visible: ModelChoice[] = searching
@@ -86,6 +87,9 @@ export function ModelPicker({
             value={query}
             placeholder={`${t("modelPicker.search")}…`}
             aria-label={t("modelPicker.search")}
+            aria-controls={listboxId}
+            aria-expanded={open}
+            aria-activedescendant={visible[active] ? `${listboxId}-opt-${active}` : undefined}
             onChange={(event) => {
               setQuery(event.target.value);
               setActive(0);
@@ -132,16 +136,18 @@ export function ModelPicker({
               })}
             </div>
           ) : null}
-          <div ref={listRef} role="listbox" aria-label={option.name} className="min-w-0 flex-1 overflow-y-auto p-1">
+          <div ref={listRef} id={listboxId} role="listbox" aria-label={option.name} className="min-w-0 flex-1 overflow-y-auto p-1">
             {visible.length === 0 ? <div className="px-2 py-1.5 text-sm text-muted-foreground">{t("palette.empty")}</div> : null}
             {visible.map((choice, index) => {
               const selected = choice.value === option.currentValue;
               return (
                 <button
                   key={choice.value}
+                  id={`${listboxId}-opt-${index}`}
                   type="button"
                   role="option"
-                  aria-selected={selected}
+                  aria-selected={index === active}
+                  data-current={selected ? "true" : undefined}
                   data-index={index}
                   title={choice.description ? `${choice.value} — ${choice.description}` : choice.value}
                   onMouseMove={() => setActive(index)}

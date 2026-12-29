@@ -354,7 +354,7 @@ impl Repository {
         if name.is_empty() {
             return Err(bad_request("Branch name cannot be empty"));
         }
-        if name.starts_with('-') || name.contains(' ') {
+        if name.starts_with('-') || name.contains('\0') {
             return Err(bad_request("Invalid branch name"));
         }
         let Some(checked) = self
@@ -442,7 +442,7 @@ impl Repository {
             .unwrap_or_else(|| "repo".into());
 
         let base_ref = match base_ref.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(r) if r.starts_with('-') || r.contains(' ') => {
+            Some(r) if r.starts_with('-') || r.contains('\0') => {
                 return Err(bad_request("Invalid base ref"));
             }
             other => other,

@@ -17,6 +17,7 @@ import {
   setQuestionFreeText,
 } from "./questionForm";
 import { keepQuestionProgress, questionProgress } from "./questionProgress";
+import { OVERLAY_SELECTOR } from "~/lib/utils";
 import { questionShortcutIndex } from "./questionShortcuts";
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -27,7 +28,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 function isOverlayTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  return Boolean(target.closest('[role="dialog"], [aria-modal="true"], [role="menu"], [role="combobox"], [data-slot$="popup"]'));
+  return Boolean(target.closest(`${OVERLAY_SELECTOR}, [role="combobox"]`));
 }
 
 /** What a request with questions is called: the agent's own words when it gave some. */

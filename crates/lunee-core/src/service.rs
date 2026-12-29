@@ -433,9 +433,7 @@ impl Core {
     }
 
     pub(crate) fn prefs_set(&self, device_id: &str, prefs: Value) -> Result<()> {
-        self.home.change_state(|state| {
-            state.prefs.insert(device_id.into(), prefs);
-        })?;
+        self.home.set_prefs(device_id, prefs)?;
         if device_id == "local" {
             self.home.read_state(|state| {
                 let local = &state.prefs["local"];
@@ -958,6 +956,21 @@ impl Core {
                 agents: agents.clone(),
             });
         }
+    }
+
+    pub(crate) fn refresh_codebuddy_quota(self: &Arc<Self>) {
+        if self.is_shutting_down() || self.check_agent_enabled("codebuddy").is_err() {
+            return;
+        }
+        let epoch = self.agent_config_epoch("codebuddy");
+        let core = Arc::clone(self);
+        tokio::spawn(async move {
+            if let Some((limits, _)) = crate::rate_limits::read_codebuddy_quota(true).await {
+                if !core.is_shutting_down() && core.agent_config_epoch("codebuddy") == epoch {
+                    core.record_agent_rate_limits("codebuddy", limits);
+                }
+            }
+        });
     }
 
     pub(crate) fn record_agent_rate_limits(&self, agent_id: &str, limits: Vec<RateLimit>) {

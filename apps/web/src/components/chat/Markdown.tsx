@@ -16,7 +16,7 @@ import { MermaidBlock } from "./MermaidBlock";
 import { useThreadCwd } from "./threadContext";
 import { Visualization } from "./Visualization";
 
-function CodeBlock({ code, lang }: { code: string; lang?: string }) {
+const CodeBlock = memo(function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
   const globalWrap = usePrefs((s) => s.codeWrap);
@@ -63,9 +63,9 @@ function CodeBlock({ code, lang }: { code: string; lang?: string }) {
       <pre>{html ? <code dangerouslySetInnerHTML={{ __html: html }} /> : <code>{code}</code>}</pre>
     </div>
   );
-}
+});
 
-function MarkdownTable({ table, renderMath }: { table: Tokens.Table; renderMath: MathRenderFn | null }) {
+const MarkdownTable = memo(function MarkdownTable({ table, renderMath }: { table: Tokens.Table; renderMath: MathRenderFn | null }) {
   const t = useT();
   const tableRef = useRef<HTMLTableElement>(null);
   const [copied, setCopied] = useState(false);
@@ -125,7 +125,7 @@ function MarkdownTable({ table, renderMath }: { table: Tokens.Table; renderMath:
       </div>
     </div>
   );
-}
+});
 
 function safeHref(href: string) {
   return /^(https?:|mailto:|#)/i.test(href) ? href : undefined;

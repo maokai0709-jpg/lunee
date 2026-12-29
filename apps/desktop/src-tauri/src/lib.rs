@@ -8,12 +8,13 @@ mod fonts;
 mod placement;
 mod updater;
 
+use std::collections::HashMap;
 use std::error::Error;
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lunee_core::{Core, WindowTheme};
 use lunee_proto::rpc::BadgeParams;
@@ -52,6 +53,8 @@ pub(crate) struct LocalTarget {
 
 pub(crate) struct AllowedHosts(pub(crate) Mutex<Vec<String>>);
 
+pub(crate) struct DroppedFiles(pub(crate) Mutex<HashMap<PathBuf, Instant>>);
+
 pub(crate) struct PendingAddHost(pub(crate) AtomicBool);
 
 const HOST_SWITCH_HOST: &str = "lunee-host.invalid";
@@ -62,7 +65,10 @@ pub(crate) struct InstanceTag(Option<String>);
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-fn require_local_window(window: &WebviewWindow) -> std::result::Result<(), String> {
+fn require_window_origin(
+    window: &WebviewWindow,
+    allow_remote: bool,
+) -> std::result::Result<(), String> {
     let url = window.url().map_err(|error| error.to_string())?;
     let actual_origin = url.origin().ascii_serialization();
     let allowed = window.app_handle().try_state::<LocalOrigin>();
@@ -71,17 +77,36 @@ fn require_local_window(window: &WebviewWindow) -> std::result::Result<(), Strin
         .try_state::<CommittedOrigin>()
         .map(|state| state.0.lock().unwrap().clone());
     let expected = allowed.as_deref().map(|origin| origin.0.as_str());
-    let matches_actual = expected.is_some_and(|origin| origin == actual_origin);
-    let matches_committed = expected.is_some_and(|origin| committed.as_deref() == Some(origin));
-    if window.label() != MAIN_WINDOW || !(matches_actual || matches_committed) {
+    let is_local = expected.is_some_and(|origin| origin == actual_origin)
+        || expected.is_some_and(|origin| committed.as_deref() == Some(origin));
+    let is_remote = allow_remote
+        && window
+            .app_handle()
+            .try_state::<AllowedHosts>()
+            .is_some_and(|hosts| {
+                let list = hosts.0.lock().unwrap();
+                list.contains(&actual_origin)
+                    || committed
+                        .as_deref()
+                        .is_some_and(|origin| list.iter().any(|item| item == origin))
+            });
+    if window.label() != MAIN_WINDOW || !(is_local || is_remote) {
         let expected_origin = expected.unwrap_or("<none>");
         let committed_origin = committed.as_deref().unwrap_or("<none>");
         return Err(format!(
-            "Only available in the local Lunee window (label={}, actual={actual_origin}, committed={committed_origin}, expected={expected_origin})",
+            "Only available in an approved Lunee window (label={}, actual={actual_origin}, committed={committed_origin}, expected={expected_origin})",
             window.label()
         ));
     }
     Ok(())
+}
+
+fn require_local_window(window: &WebviewWindow) -> std::result::Result<(), String> {
+    require_window_origin(window, false)
+}
+
+pub(crate) fn require_allowed_window(window: &WebviewWindow) -> std::result::Result<(), String> {
+    require_window_origin(window, true)
 }
 
 #[tauri::command]
@@ -130,6 +155,8 @@ pub fn run() -> Result<()> {
             files::open_host,
             files::sync_hosts,
             files::desktop_recovery,
+            files::pick_files,
+            files::read_granted_file,
             clipboard::clipboard_image,
             list_font_families,
             launch_at_login,
@@ -293,6 +320,7 @@ fn core_window(
     }
     let initial_hosts = saved_recent_hosts(app);
     app.manage(AllowedHosts(Mutex::new(initial_hosts.clone())));
+    app.manage(DroppedFiles(Mutex::new(HashMap::new())));
     app.manage(PendingAddHost(AtomicBool::new(false)));
     #[cfg(target_os = "windows")]
     let allowed_mic_origin = local_origin.clone();
@@ -593,7 +621,8 @@ fn window_builder<'app>(
         .title(instance_title("Lunee", tag))
         .inner_size(placement::DEFAULT_SIZE.0, placement::DEFAULT_SIZE.1)
         .min_inner_size(900.0, 600.0)
-        .center();
+        .center()
+        .disable_drag_drop_handler();
     #[cfg(target_os = "macos")]
     {
         builder
@@ -742,6 +771,11 @@ fn lunee_home(app: &AppHandle) -> Option<PathBuf> {
 fn watch_window_close(window: &WebviewWindow, core: Weak<Core>) {
     let w = window.clone();
     window.clone().on_window_event(move |event| {
+        if let WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+            if let Some(granted) = w.app_handle().try_state::<DroppedFiles>() {
+                files::grant_paths(&granted, paths);
+            }
+        }
         #[cfg(target_os = "macos")]
         if matches!(
             event,

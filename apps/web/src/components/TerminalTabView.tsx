@@ -1,14 +1,16 @@
 import { PanelRightIcon } from "lucide-react";
-import { useEffect } from "react";
+import { Suspense, lazy, useEffect } from "react";
 import { client } from "~/api/client";
+import { useT } from "~/i18n";
 import { cn } from "~/lib/utils";
 import { actions, useStore } from "~/state/store";
-import { TerminalPanel } from "./drawer/TerminalPanel";
+const TerminalPanel = lazy(() => import("./drawer/TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
 import { RightDrawer } from "./RightDrawer";
 import { MobileSidebarButton } from "./Shell";
 import { ThreadTabs } from "./ThreadTabs";
 import { Button } from "./ui/button";
 import { Tip } from "./ui/overlay";
+import { Spinner } from "./ui/primitives";
 import { useHeaderChromeClass, useWindowDragProps } from "./WindowChrome";
 
 const SHELL_NAMES = new Set(["bash", "zsh", "sh", "fish", "dash", "ksh", "csh", "tcsh", "nu", "pwsh", "powershell", "cmd", "shell"]);
@@ -47,6 +49,7 @@ export function TerminalTabView({
   cwd: string;
 }) {
   const drag = useWindowDragProps();
+  const t = useT();
   const chromeClass = useHeaderChromeClass("main");
   const projects = useStore((s) => s.projects);
   const tab = useStore((s) => s.terminalTabs[tabRoot]?.find((t) => t.id === terminalId));
@@ -83,11 +86,11 @@ export function TerminalTabView({
           <MobileSidebarButton />
           <ThreadTabs activeId={null} tabRoot={tabRoot} activeTerminalId={terminalId} projectPath={rootPath} />
           <div aria-hidden className="min-w-0 flex-1 self-stretch" />
-          <Tip label="右侧面板（文件 / Git / 终端）">
+          <Tip label={t("editor.rightPanelTip")}>
             <Button
               size="icon-sm"
               variant="ghost"
-              aria-label="右侧面板"
+              aria-label={t("editor.rightPanel")}
               onClick={() => {
                 const cur = useStore.getState().rightDrawer;
                 if (cur && ["changes", "files", "terminal", "preview"].includes(cur.kind)) actions.closeDrawer();
@@ -98,23 +101,25 @@ export function TerminalTabView({
             </Button>
           </Tip>
         </header>
-        <TerminalPanel
-          key={terminalId}
-          cwd={cwd}
-          attachId={terminalId}
-          initialShell={tab?.shell}
-          initialCommand={tab?.initialCommand}
-          persistentTab
-          onCreated={(res) => {
-            if (terminalId.startsWith("pending-")) {
-              actions.resolveTerminalTab(tabRoot, terminalId, res);
-            }
-          }}
-          onTitleChange={(title) => {
-            const targetId = useStore.getState().route.view === "terminal" ? (useStore.getState().route as { terminalId: string }).terminalId : terminalId;
-            actions.renameTerminalTab(tabRoot, targetId, title);
-          }}
-        />
+        <Suspense fallback={<div className="flex flex-1 items-center justify-center"><Spinner className="size-4 text-muted-foreground" /></div>}>
+          <TerminalPanel
+            key={terminalId}
+            cwd={cwd}
+            attachId={terminalId}
+            initialShell={tab?.shell}
+            initialCommand={tab?.initialCommand}
+            persistentTab
+            onCreated={(res) => {
+              if (terminalId.startsWith("pending-")) {
+                actions.resolveTerminalTab(tabRoot, terminalId, res);
+              }
+            }}
+            onTitleChange={(title) => {
+              const targetId = useStore.getState().route.view === "terminal" ? (useStore.getState().route as { terminalId: string }).terminalId : terminalId;
+              actions.renameTerminalTab(tabRoot, targetId, title);
+            }}
+          />
+        </Suspense>
       </div>
       <RightDrawer threadId={tabRoot} />
     </div>

@@ -59,7 +59,7 @@ export function FolderBrowser({ open, onOpenChange, onChoose }: { open: boolean;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup className="max-w-xl" position="top">
+      <DialogPopup className="flex max-h-[min(calc(var(--lunee-viewport-height,100dvh)-2rem),42rem)] max-w-xl flex-col" position="top">
         <div className="flex items-center px-5 pt-5 pe-12">
           <DialogTitle>{t("folder.title")}</DialogTitle>
         </div>
@@ -87,7 +87,7 @@ export function FolderBrowser({ open, onOpenChange, onChoose }: { open: boolean;
             className="font-mono text-xs sm:text-xs"
           />
         </form>
-        <div className="mx-5 mt-3 h-80 overflow-y-auto rounded-lg border bg-background/50 p-1">
+        <div className="mx-5 mt-3 h-80 min-h-24 flex-1 overflow-y-auto rounded-lg border bg-background/50 p-1">
           {loading ? (
             <div className="flex h-full items-center justify-center">
               <Spinner className="text-muted-foreground" />
@@ -119,7 +119,7 @@ export function FolderBrowser({ open, onOpenChange, onChoose }: { open: boolean;
             ))
           )}
         </div>
-        <div className="mt-4 flex items-center justify-between gap-2 rounded-b-2xl border-t bg-muted/60 px-5 py-3">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-b-2xl border-t bg-muted/60 px-5 py-3">
           <div>
             {canSystemPick ? (
               <Button

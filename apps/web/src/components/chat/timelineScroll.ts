@@ -1,6 +1,8 @@
 // Scroll target and pane-ownership helpers for Timeline; nested-scroll and follow
 // state concepts adapted from T3 Code (MIT).
 
+import { overlayOpen } from "~/lib/utils";
+
 export type FollowMode = "following" | "released";
 
 /** History loads while the reader is still this many screens away: folded tool calls make a page
@@ -141,7 +143,7 @@ export function timelineScrollKeyDirection(
   if (!direction) return null;
 
   if (isEditableOrOverlayTarget(event.target)) return null;
-  if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return null;
+  if (overlayOpen()) return null;
 
   const target = event.target;
   if (!(target instanceof Node)) return null;

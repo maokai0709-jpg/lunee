@@ -22,6 +22,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { client } from "~/api/client";
 import type { WorkspaceDirEntry } from "~/api/types";
+import { useT } from "~/i18n";
 import { saveBlob } from "~/lib/download";
 import { formatBytes } from "~/lib/format";
 import { cn, copyText } from "~/lib/utils";
@@ -51,6 +52,7 @@ function parentDir(path: string): string {
 }
 
 export function FilesPanel({ threadId, cwd }: { threadId: string; cwd: string | null }) {
+  const t = useT();
   const summary = useStore((s) => s.threads[threadId] ?? s.open[threadId]?.summary);
   const canMention = !!summary?.resumable;
   const gitStatus = useStore((s) => (cwd ? s.gitStatus[cwd] : undefined));
@@ -247,7 +249,7 @@ export function FilesPanel({ threadId, cwd }: { threadId: string; cwd: string | 
       await client().request("workspace.gitDiscard", { cwd, path, all: false });
       await loadDir(parentDir(path));
       void actions.refreshGitStatus(cwd);
-      toast.success("已放弃更改");
+      toast.success(t("files.discarded"));
     } catch (err) {
       toast.error(errorMessage(err));
     }
@@ -263,7 +265,7 @@ export function FilesPanel({ threadId, cwd }: { threadId: string; cwd: string | 
         const bytes = Uint8Array.from(atob(res.content.base64), (c) => c.charCodeAt(0));
         saveBlob(entry.name, new Blob([bytes], { type: res.content.mimeType }));
       } else {
-        toast.error("此文件类型暂不支持直接下载");
+        toast.error(t("files.downloadUnsupported"));
       }
     } catch (err) {
       toast.error(errorMessage(err));
@@ -286,7 +288,7 @@ export function FilesPanel({ threadId, cwd }: { threadId: string; cwd: string | 
               size="icon-xs"
               variant="ghost-muted"
               className="size-6 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"
-              aria-label="更多操作"
+              aria-label={t("files.moreActions")}
               onClick={(e) => e.stopPropagation()}
             />
           }
@@ -297,58 +299,58 @@ export function FilesPanel({ threadId, cwd }: { threadId: string; cwd: string | 
           {!entry.isDir ? (
             <MenuItem onClick={() => openFile(entry.path)}>
               <FileIcon />
-              打开
+              {t("files.open")}
             </MenuItem>
           ) : (
             <>
               <MenuItem onClick={() => setCreating({ parent: entry.path, isDir: false, value: "" })}>
                 <FilePlus2Icon />
-                新建文件
+                {t("files.newFile")}
               </MenuItem>
               <MenuItem onClick={() => setCreating({ parent: entry.path, isDir: true, value: "" })}>
                 <FolderPlusIcon />
-                新建文件夹
+                {t("files.newFolder")}
               </MenuItem>
             </>
           )}
           {canMention ? (
             <MenuItem onClick={() => mentionComposerPath(threadId, entry.path)}>
               <AtSignIcon />
-              添加到聊天
+              {t("files.addToChat")}
             </MenuItem>
           ) : null}
-          <MenuItem onClick={() => void copyText(`${cwd}/${entry.path}`).then((ok) => ok && toast.success("已复制路径"))}>
+          <MenuItem onClick={() => void copyText(`${cwd}/${entry.path}`).then((ok) => ok && toast.success(t("files.pathCopied")))}>
             <CopyIcon />
-            复制路径
+            {t("files.copyPath")}
           </MenuItem>
-          <MenuItem onClick={() => void copyText(entry.path).then((ok) => ok && toast.success("已复制相对路径"))}>
+          <MenuItem onClick={() => void copyText(entry.path).then((ok) => ok && toast.success(t("files.relPathCopied")))}>
             <CopyIcon />
-            复制相对路径
+            {t("files.copyRelPath")}
           </MenuItem>
           {!entry.isDir ? (
             <MenuItem onClick={() => void downloadFile(entry)}>
               <DownloadIcon />
-              下载
+              {t("files.download")}
             </MenuItem>
           ) : null}
           <MenuSeparator />
           <MenuItem onClick={() => setRenaming({ entry, value: entry.name })}>
             <PencilIcon />
-            重命名
+            {t("files.rename")}
           </MenuItem>
           <MenuItem onClick={() => void duplicate(entry)}>
             <CopyIcon />
-            复制副本
+            {t("files.duplicate")}
           </MenuItem>
           {isDirty ? (
             <MenuItem onClick={() => setConfirmRevert(entry.path)}>
               <Undo2Icon />
-              放弃更改
+              {t("files.discard")}
             </MenuItem>
           ) : null}
           <MenuItem className="text-destructive-foreground" onClick={() => setConfirmDelete(entry)}>
             <Trash2Icon />
-            删除
+            {t("common.delete")}
           </MenuItem>
         </MenuPopup>
       </Menu>
@@ -366,7 +368,7 @@ export function FilesPanel({ threadId, cwd }: { threadId: string; cwd: string | 
             <input
               autoFocus
               value={creating.value}
-              placeholder={creating.isDir ? "文件夹名称" : "文件名"}
+              placeholder={creating.isDir ? t("files.folderName") : t("files.fileName")}
               onChange={(e) => setCreating((cur) => (cur ? { ...cur, value: e.target.value } : null))}
               onKeyDown={(e) => {
                 if (e.key === "Enter") void submitCreate();
@@ -451,7 +453,7 @@ export function FilesPanel({ threadId, cwd }: { threadId: string; cwd: string | 
   };
 
   if (!cwd) {
-    return <p className="px-4 py-8 text-center text-sm text-muted-foreground">当前会话没有工作目录。</p>;
+    return <p className="px-4 py-8 text-center text-sm text-muted-foreground">{t("changes.noFolder")}</p>;
   }
 
   return (
@@ -461,7 +463,7 @@ export function FilesPanel({ threadId, cwd }: { threadId: string; cwd: string | 
           <SearchIcon className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground" />
           <input
             value={query}
-            placeholder="搜索文件..."
+            placeholder={t("files.searchPlaceholder")}
             onChange={(e) => setQuery(e.target.value)}
             className="h-7 w-full rounded-md border bg-muted/40 pl-7 pr-6 text-xs outline-none focus:border-ring"
           />
@@ -471,35 +473,35 @@ export function FilesPanel({ threadId, cwd }: { threadId: string; cwd: string | 
             </button>
           ) : null}
         </div>
-        <Tip label="新建文件">
-          <Button size="icon-xs" variant="ghost" aria-label="新建文件" onClick={() => setCreating({ parent: activeParent(), isDir: false, value: "" })}>
+        <Tip label={t("files.newFile")}>
+          <Button size="icon-xs" variant="ghost" aria-label={t("files.newFile")} onClick={() => setCreating({ parent: activeParent(), isDir: false, value: "" })}>
             <FilePlus2Icon className="size-3.5" />
           </Button>
         </Tip>
-        <Tip label="新建文件夹">
-          <Button size="icon-xs" variant="ghost" aria-label="新建文件夹" onClick={() => setCreating({ parent: activeParent(), isDir: true, value: "" })}>
+        <Tip label={t("files.newFolder")}>
+          <Button size="icon-xs" variant="ghost" aria-label={t("files.newFolder")} onClick={() => setCreating({ parent: activeParent(), isDir: true, value: "" })}>
             <FolderPlusIcon className="size-3.5" />
           </Button>
         </Tip>
-        <Tip label={showHidden ? "隐藏隐藏文件" : "显示隐藏文件"}>
-          <Button size="icon-xs" variant="ghost" aria-label="切换隐藏文件" onClick={() => setShowHidden((v) => !v)}>
+        <Tip label={showHidden ? t("files.hideHidden") : t("files.showHidden")}>
+          <Button size="icon-xs" variant="ghost" aria-label={t("files.toggleHidden")} onClick={() => setShowHidden((v) => !v)}>
             {showHidden ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
           </Button>
         </Tip>
         <Menu>
-          <Tip label="排序">
-            <MenuTrigger render={<Button size="icon-xs" variant="ghost" aria-label="排序" />}>
+          <Tip label={t("files.sort")}>
+            <MenuTrigger render={<Button size="icon-xs" variant="ghost" aria-label={t("files.sort")} />}>
               <RotateCcwIcon className="size-3.5" />
             </MenuTrigger>
           </Tip>
           <MenuPopup align="end" className="w-28">
-            <MenuItem onClick={() => setSort("name")}>{sort === "name" ? "✓ " : ""}名称</MenuItem>
-            <MenuItem onClick={() => setSort("modified")}>{sort === "modified" ? "✓ " : ""}修改时间</MenuItem>
-            <MenuItem onClick={() => setSort("size")}>{sort === "size" ? "✓ " : ""}大小</MenuItem>
+            <MenuItem onClick={() => setSort("name")}>{sort === "name" ? "✓ " : ""}{t("files.sortName")}</MenuItem>
+            <MenuItem onClick={() => setSort("modified")}>{sort === "modified" ? "✓ " : ""}{t("files.sortModified")}</MenuItem>
+            <MenuItem onClick={() => setSort("size")}>{sort === "size" ? "✓ " : ""}{t("files.sortSize")}</MenuItem>
           </MenuPopup>
         </Menu>
-        <Tip label="刷新">
-          <Button size="icon-xs" variant="ghost" aria-label="刷新" onClick={refreshAll}>
+        <Tip label={t("changes.refresh")}>
+          <Button size="icon-xs" variant="ghost" aria-label={t("changes.refresh")} onClick={refreshAll}>
             <RefreshCwIcon className="size-3.5" />
           </Button>
         </Tip>
@@ -523,14 +525,14 @@ export function FilesPanel({ threadId, cwd }: { threadId: string; cwd: string | 
               </button>
             ))
           ) : (
-            <p className="py-8 text-center text-xs text-muted-foreground">没有匹配的文件</p>
+            <p className="py-8 text-center text-xs text-muted-foreground">{t("files.noMatches")}</p>
           )
         ) : loading[""] && !dirs[""] ? (
           <div className="flex justify-center py-8">
             <Spinner className="size-4 text-muted-foreground" />
           </div>
         ) : (dirs[""]?.length ?? 0) === 0 && !creating ? (
-          <p className="py-8 text-center text-xs text-muted-foreground">没有文件</p>
+          <p className="py-8 text-center text-xs text-muted-foreground">{t("files.empty")}</p>
         ) : (
           renderTree("", 0)
         )}
@@ -538,14 +540,14 @@ export function FilesPanel({ threadId, cwd }: { threadId: string; cwd: string | 
 
       <Dialog open={!!confirmDelete} onOpenChange={(o) => !o && setConfirmDelete(null)}>
         <DialogPopup>
-          <DialogTitle>{confirmDelete?.isDir ? "删除文件夹？" : "删除文件？"}</DialogTitle>
-          <DialogDescription>“{confirmDelete?.path}”将被永久删除。</DialogDescription>
+          <DialogTitle>{confirmDelete?.isDir ? t("files.deleteFolderTitle") : t("files.deleteFileTitle")}</DialogTitle>
+          <DialogDescription>{t("files.deleteBody", { path: confirmDelete?.path ?? "" })}</DialogDescription>
           <div className="mt-4 flex justify-end gap-2">
             <Button size="sm" variant="outline" onClick={() => setConfirmDelete(null)}>
-              取消
+              {t("common.cancel")}
             </Button>
             <Button size="sm" variant="destructive" onClick={() => void doDelete()}>
-              删除
+              {t("common.delete")}
             </Button>
           </div>
         </DialogPopup>
@@ -553,14 +555,14 @@ export function FilesPanel({ threadId, cwd }: { threadId: string; cwd: string | 
 
       <Dialog open={!!confirmRevert} onOpenChange={(o) => !o && setConfirmRevert(null)}>
         <DialogPopup>
-          <DialogTitle>放弃更改？</DialogTitle>
-          <DialogDescription>对“{confirmRevert}”的未提交更改将被永久放弃。</DialogDescription>
+          <DialogTitle>{t("files.discardTitle")}</DialogTitle>
+          <DialogDescription>{t("files.discardBody", { path: confirmRevert ?? "" })}</DialogDescription>
           <div className="mt-4 flex justify-end gap-2">
             <Button size="sm" variant="outline" onClick={() => setConfirmRevert(null)}>
-              取消
+              {t("common.cancel")}
             </Button>
             <Button size="sm" variant="destructive" onClick={() => void doRevert()}>
-              放弃
+              {t("files.discardAction")}
             </Button>
           </div>
         </DialogPopup>

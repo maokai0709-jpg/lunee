@@ -1,15 +1,21 @@
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
 use tauri::{
-    ipc::{InvokeBody, Request},
+    ipc::{InvokeBody, Request, Response},
     Manager, WebviewWindow,
 };
 use tauri_plugin_dialog::DialogExt;
 
 use super::{
-    publish_hosts_snapshot, remote_window_title, require_local_window, validate_remote_origin,
-    AllowedHosts,
+    publish_hosts_snapshot, remote_window_title, require_allowed_window, require_local_window,
+    validate_remote_origin, AllowedHosts, DroppedFiles,
 };
 
 const MAX_DOWNLOAD_BYTES: usize = 32 * 1024 * 1024;
+const MAX_UPLOAD_BYTES: u64 = 50 * 1024 * 1024;
+const GRANT_TTL: Duration = Duration::from_secs(5 * 60);
+const MAX_GRANTED_FILES: usize = 256;
 
 fn filter_for_extension(ext: &str) -> Option<(&'static str, &'static [&'static str])> {
     match ext {
@@ -138,4 +144,160 @@ pub async fn sync_hosts(window: WebviewWindow, hosts: Vec<String>) -> Result<(),
     }
     publish_hosts_snapshot(&window);
     Ok(())
+}
+
+fn prune_grants(map: &mut std::collections::HashMap<PathBuf, Instant>, now: Instant) {
+    map.retain(|_, granted_at| now.saturating_duration_since(*granted_at) < GRANT_TTL);
+}
+
+pub(crate) fn grant_paths(state: &DroppedFiles, paths: &[PathBuf]) {
+    let now = Instant::now();
+    let mut map = state.0.lock().unwrap();
+    prune_grants(&mut map, now);
+    for raw in paths {
+        let canonical = std::fs::canonicalize(raw).unwrap_or_else(|_| raw.clone());
+        map.insert(canonical, now);
+    }
+    while map.len() > MAX_GRANTED_FILES {
+        let Some(oldest) = map
+            .iter()
+            .min_by_key(|(_, granted_at)| **granted_at)
+            .map(|(path, _)| path.clone())
+        else {
+            break;
+        };
+        map.remove(&oldest);
+    }
+}
+
+fn take_granted_path(state: &DroppedFiles, raw: &Path) -> Result<PathBuf, String> {
+    if !raw.is_absolute() {
+        return Err("File access was not granted by a drop or picker".into());
+    }
+    let canonical = std::fs::canonicalize(raw).unwrap_or_else(|_| raw.to_path_buf());
+    let now = Instant::now();
+    let mut map = state.0.lock().unwrap();
+    prune_grants(&mut map, now);
+    if map.remove(&canonical).is_some() {
+        Ok(canonical)
+    } else {
+        Err("File access was not granted by a drop or picker".into())
+    }
+}
+
+fn read_checked_file(path: &Path) -> Result<Vec<u8>, String> {
+    let metadata = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if metadata.is_dir() {
+        return Err("directory".into());
+    }
+    if !metadata.is_file() {
+        return Err("Unsupported file type".into());
+    }
+    if metadata.len() > MAX_UPLOAD_BYTES {
+        return Err("tooLarge".into());
+    }
+    std::fs::read(path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn pick_files(window: WebviewWindow) -> Result<Vec<String>, String> {
+    require_allowed_window(&window)?;
+    let dialog = window.dialog().file().set_parent(&window);
+    let picked = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_files())
+        .await
+        .map_err(|e| e.to_string())?;
+    let Some(files) = picked else {
+        return Ok(Vec::new());
+    };
+    let mut paths = Vec::new();
+    for file in files {
+        if let Ok(path) = file.into_path() {
+            paths.push(path);
+        }
+    }
+    if let Some(granted) = window.try_state::<DroppedFiles>() {
+        grant_paths(&granted, &paths);
+    }
+    Ok(paths
+        .into_iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect())
+}
+
+#[tauri::command]
+pub async fn read_granted_file(window: WebviewWindow, path: String) -> Result<Response, String> {
+    require_allowed_window(&window)?;
+    let state = window
+        .try_state::<DroppedFiles>()
+        .ok_or("File drop state unavailable")?;
+    let granted = take_granted_path(&state, Path::new(&path))?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || read_checked_file(&granted))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(Response::new(bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "lunee-files-test-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn granted_files_are_single_use_and_reject_ungranted_paths() {
+        let dir = temp_dir("grant");
+        let file = dir.join("note.txt");
+        let other = dir.join("secret.txt");
+        std::fs::write(&file, b"hello").unwrap();
+        std::fs::write(&other, b"nope").unwrap();
+
+        let state = DroppedFiles(Mutex::new(HashMap::new()));
+        assert!(take_granted_path(&state, &other).is_err());
+        assert!(take_granted_path(&state, Path::new("relative.txt")).is_err());
+
+        grant_paths(&state, std::slice::from_ref(&file));
+        let granted = take_granted_path(&state, &file).unwrap();
+        assert_eq!(read_checked_file(&granted).unwrap(), b"hello");
+        assert!(take_granted_path(&state, &file).is_err());
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn granted_files_expire_and_reject_directories_and_oversized_files() {
+        let dir = temp_dir("limits");
+        let sub = dir.join("folder");
+        std::fs::create_dir_all(&sub).unwrap();
+        let huge = dir.join("huge.bin");
+        std::fs::File::create(&huge)
+            .unwrap()
+            .set_len(MAX_UPLOAD_BYTES + 1)
+            .unwrap();
+        let expired = dir.join("old.txt");
+        std::fs::write(&expired, b"old").unwrap();
+
+        let state = DroppedFiles(Mutex::new(HashMap::new()));
+        state.0.lock().unwrap().insert(
+            std::fs::canonicalize(&expired).unwrap(),
+            Instant::now() - GRANT_TTL - Duration::from_secs(1),
+        );
+        assert!(take_granted_path(&state, &expired).is_err());
+        assert_eq!(read_checked_file(&sub).unwrap_err(), "directory");
+        assert_eq!(read_checked_file(&huge).unwrap_err(), "tooLarge");
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

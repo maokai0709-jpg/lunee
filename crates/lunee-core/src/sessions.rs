@@ -1477,6 +1477,7 @@ impl Thread {
                 if !state.confirm_turn_end(end_item_id) {
                     return true;
                 }
+                let refresh_codebuddy = state.summary.agent_id == "codebuddy";
                 core.publish(ServerEvent::ThreadCompleted {
                     thread: core.overlay(state.summary.clone()),
                 });
@@ -1484,6 +1485,9 @@ impl Thread {
                 let initial = state.vouch_confirmed(generation);
                 drop(state);
                 self.turn_confirmed(&core, generation, initial);
+                if refresh_codebuddy {
+                    core.refresh_codebuddy_quota();
+                }
                 return true;
             }
             SessionEvent::Item(mut draft) => {

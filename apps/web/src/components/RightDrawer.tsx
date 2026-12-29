@@ -12,7 +12,7 @@ import {
   TerminalSquareIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "~/i18n";
 import { useDesktopChrome } from "~/lib/desktopChrome";
 import { basename, relativeTime } from "~/lib/format";
@@ -27,7 +27,7 @@ import { DrawerHeader } from "./drawer/DrawerHeader";
 import { EmbeddedAgentPanel } from "./drawer/EmbeddedAgentPanel";
 import { FilesPanel } from "./drawer/FilesPanel";
 import { PreviewPanel } from "./drawer/PreviewPanel";
-import { TerminalPanel } from "./drawer/TerminalPanel";
+const TerminalPanel = lazy(() => import("./drawer/TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
 import { useMediaQuery, useNow } from "./hooks";
 import { RawLogPanel } from "./RawLogPanel";
 import { Button } from "./ui/button";
@@ -80,7 +80,14 @@ export function RightDrawer({ threadId }: { threadId: string }) {
   activeKeyRef.current = activeKey;
   const nextTermNum = useRef(1);
   const drag = useRef<{ x: number; width: number } | null>(null);
+  const [viewportWidth, setViewportWidth] = useState(() => (typeof window === "undefined" ? 1280 : window.innerWidth));
   const t = useT();
+
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener("resize", onResize, { passive: true });
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   useEffect(() => {
     if (!drawer) return;
@@ -156,7 +163,8 @@ export function RightDrawer({ threadId }: { threadId: string }) {
     drawer.kind === "preview" ||
     drawer.kind === "side";
 
-  const width = maximized ? Math.floor(window.innerWidth * 0.85) : Math.min(dragWidth ?? saved, maxWidth());
+  const clampedMax = Math.max(DRAWER_MIN, Math.floor(viewportWidth * MAX_VIEWPORT_SHARE));
+  const width = maximized ? Math.floor(viewportWidth * 0.85) : Math.min(dragWidth ?? saved, clampedMax);
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || maximized) return;
     event.preventDefault();
@@ -285,7 +293,7 @@ export function RightDrawer({ threadId }: { threadId: string }) {
       ) : null}
       <aside
         data-right-drawer={drawer.kind}
-        style={desktop ? { width } : undefined}
+        style={desktop ? { width, maxWidth: maximized ? "85vw" : "72vw" } : undefined}
         className={cn(
           "lunee-split-pane fixed inset-y-0 right-0 z-40 flex min-h-0 w-[min(100vw,32rem)] animate-drawer-in flex-col border-l border-foreground/[0.08] bg-popover/85 pt-[env(safe-area-inset-top)] shadow-2xl backdrop-blur-[var(--glass-blur)] saturate-[var(--glass-saturation)] md:relative md:inset-auto md:z-auto md:shrink-0 md:pt-0 dark:border-white/[0.08]",
           dragWidth === null && "md:transition-[width] md:duration-200 md:ease-(--ease-drawer)",
@@ -373,12 +381,12 @@ export function RightDrawer({ threadId }: { threadId: string }) {
                 </Menu>
               </div>
               <div className="flex shrink-0 items-center gap-0.5">
-                <Tip label={maximized ? "还原" : "最大化"}>
+                <Tip label={maximized ? t("drawer.restore") : t("drawer.maximize")}>
                   <Button
                     size="icon-sm"
                     variant="ghost"
                     className="hidden md:inline-flex"
-                    aria-label={maximized ? "还原" : "最大化"}
+                    aria-label={maximized ? t("drawer.restore") : t("drawer.maximize")}
                     onClick={() => setMaximized((v) => !v)}
                   >
                     {maximized ? <Minimize2Icon className="size-3.5" /> : <Maximize2Icon className="size-3.5" />}
@@ -405,7 +413,9 @@ export function RightDrawer({ threadId }: { threadId: string }) {
               if (!visible && !visitedTerminals[tab.key]) return null;
               return (
                 <div key={tab.key} className={visible ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-                  <TerminalPanel cwd={cwd} />
+                  <Suspense fallback={<div className="flex flex-1 items-center justify-center"><Spinner className="size-4 text-muted-foreground" /></div>}>
+                    <TerminalPanel cwd={cwd} />
+                  </Suspense>
                 </div>
               );
             })}

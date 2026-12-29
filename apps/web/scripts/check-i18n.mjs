@@ -134,5 +134,46 @@ if (errors.length) {
   process.exit(1);
 }
 
+// Guard against hardcoded CJK literals leaking back into UI source outside i18n dictionaries.
+const CJK_RE = /\p{Script=Han}/u;
+const CJK_ALLOWLIST = new Set([
+  "src/state/prefs.ts",
+  "src/components/CommandPalette.tsx",
+  "src/components/settings/SettingsView.tsx",
+]);
+const srcRoot = join(dirname(fileURLToPath(import.meta.url)), "../src");
+
+function stripComments(source) {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "))
+    .replace(/(^|[^:\\])\/\/.*$/gm, (_, prefix) => prefix);
+}
+
+function scanCjk(currentDir) {
+  for (const entry of readdirSync(currentDir, { withFileTypes: true })) {
+    const full = join(currentDir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === "i18n" || entry.name === "mock") continue;
+      scanCjk(full);
+      continue;
+    }
+    if (!/\.(ts|tsx)$/.test(entry.name) || /\.test\.(ts|tsx)$/.test(entry.name)) continue;
+    const rel = full.slice(srcRoot.length - 3).replace(/\\/g, "/");
+    if (CJK_ALLOWLIST.has(rel)) continue;
+    const lines = stripComments(readFileSync(full, "utf8")).split("\n");
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      if (CJK_RE.test(lines[idx])) {
+        errors.push(`${rel}:${idx + 1}: hardcoded CJK literal: ${lines[idx].trim()}`);
+      }
+    }
+  }
+}
+
+scanCjk(srcRoot);
+if (errors.length) {
+  for (const err of errors) console.error(err);
+  process.exit(1);
+}
+
 const names = files.map((file) => file.replace(/\.ts$/, ""));
-console.log(`i18n check passed: ${base.map.size} keys across [${names.join(", ")}]`);
+console.log(`i18n check passed: ${base.map.size} keys across [${names.join(", ")}] (0 hardcoded CJK literals)`);

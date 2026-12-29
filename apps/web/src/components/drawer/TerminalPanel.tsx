@@ -5,6 +5,7 @@ import { RefreshCwIcon, TerminalSquareIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { client } from "~/api/client";
 import type { TerminalCreateResult } from "~/api/types";
+import { useT } from "~/i18n";
 import { subscribeTerminal } from "~/state/terminalBus";
 import { errorMessage, toast } from "~/state/toast";
 import { Button } from "../ui/button";
@@ -27,6 +28,7 @@ export function TerminalPanel({
   onCreated?: (res: TerminalCreateResult) => void;
   onTitleChange?: (title: string) => void;
 }) {
+  const t = useT();
   const containerRef = useRef<HTMLDivElement>(null);
   const [shells, setShells] = useState<string[]>([]);
   const [selectedShell, setSelectedShell] = useState<string>(initialShell ?? "");
@@ -39,6 +41,8 @@ export function TerminalPanel({
   const onTitleRef = useRef(onTitleChange);
   onTitleRef.current = onTitleChange;
   const initCmdRef = useRef(initialCommand);
+  const genRef = useRef(0);
+  const killGensRef = useRef<Set<number>>(new Set());
 
   useEffect(() => {
     client()
@@ -69,6 +73,7 @@ export function TerminalPanel({
     fit.fit();
 
     let disposed = false;
+    const gen = ++genRef.current;
     let activeId: string | null = null;
     let activePersistent = false;
     let unsub: (() => void) | null = null;
@@ -91,8 +96,9 @@ export function TerminalPanel({
       })
       .then((res) => {
         if (disposed) {
+          const forceKill = killGensRef.current.delete(gen);
           void client()
-            .request("terminal.close", { id: res.id, kill: !(res.persistent || persistentTab) })
+            .request("terminal.close", { id: res.id, kill: forceKill || !(res.persistent || persistentTab) })
             .catch(() => undefined);
           return;
         }
@@ -148,9 +154,10 @@ export function TerminalPanel({
       titleDisp.dispose();
       unsub?.();
       if (activeId) {
-        // When backed by herdr-core (or inside a persistent main tab), detach viewer without killing the shell.
+        // Explicit shell-switch/restart kills the previous session; normal unmount detaches persistent ones.
+        const forceKill = killGensRef.current.delete(gen);
         void client()
-          .request("terminal.close", { id: activeId, kill: !(activePersistent || persistentTab) })
+          .request("terminal.close", { id: activeId, kill: forceKill || !(activePersistent || persistentTab) })
           .catch(() => undefined);
       }
       term.dispose();
@@ -158,7 +165,7 @@ export function TerminalPanel({
   }, [cwd, selectedShell, restartKey]);
 
   if (!cwd) {
-    return <p className="px-4 py-8 text-center text-sm text-muted-foreground">当前会话没有工作目录。</p>;
+    return <p className="px-4 py-8 text-center text-sm text-muted-foreground">{t("changes.noFolder")}</p>;
   }
 
   return (
@@ -181,15 +188,30 @@ export function TerminalPanel({
               <MenuTrigger render={<Button size="xs" variant="ghost-muted">Profiles</Button>} />
               <MenuPopup align="end" className="w-44">
                 {shells.map((s) => (
-                  <MenuItem key={s} onClick={() => setSelectedShell(s)}>
+                  <MenuItem
+                    key={s}
+                    onClick={() => {
+                      if (s !== selectedShell) {
+                        killGensRef.current.add(genRef.current);
+                        setSelectedShell(s);
+                      }
+                    }}
+                  >
                     {s === selectedShell ? "✓ " : ""}{s}
                   </MenuItem>
                 ))}
               </MenuPopup>
             </Menu>
           ) : null}
-          <Tip label="重启终端">
-            <Button size="icon-xs" variant="ghost" onClick={() => setRestartKey((k) => k + 1)}>
+          <Tip label={t("terminal.restart")}>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              onClick={() => {
+                killGensRef.current.add(genRef.current);
+                setRestartKey((k) => k + 1);
+              }}
+            >
               <RefreshCwIcon className="size-3.5" />
             </Button>
           </Tip>

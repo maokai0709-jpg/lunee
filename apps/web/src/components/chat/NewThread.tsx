@@ -573,7 +573,7 @@ export function NewThread({
               render={
                 <button
                   type="button"
-                  aria-label="启动类型"
+                  aria-label={t("new.launchType")}
                   className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                 />
               }
@@ -581,12 +581,12 @@ export function NewThread({
               {launchKind === "terminal" ? (
                 <>
                   <SquareTerminalIcon className="size-3.5 shrink-0" />
-                  <span>终端</span>
+                  <span>{t("new.modeTerminal")}</span>
                 </>
               ) : (
                 <>
                   <MessageSquareIcon className="size-3.5 shrink-0" />
-                  <span>对话</span>
+                  <span>{t("new.modeChat")}</span>
                 </>
               )}
               <ChevronDownIcon className="size-3 shrink-0 opacity-70" />
@@ -595,11 +595,11 @@ export function NewThread({
               <MenuRadioGroup value={launchKind} onValueChange={(v) => setLaunchKind(v === "terminal" ? "terminal" : "chat")}>
                 <MenuRadioItem value="chat">
                   <MessageSquareIcon className="size-3.5" />
-                  对话
+                  {t("new.modeChat")}
                 </MenuRadioItem>
                 <MenuRadioItem value="terminal">
                   <SquareTerminalIcon className="size-3.5" />
-                  终端
+                  {t("new.modeTerminal")}
                 </MenuRadioItem>
               </MenuRadioGroup>
             </MenuPopup>
@@ -613,7 +613,7 @@ export function NewThread({
               rows={2}
               value={termCommand}
               disabled={!effectiveCwd || missingFolder}
-              placeholder="输入要运行的命令，或留空以打开空白终端"
+              placeholder={t("new.terminalPlaceholder")}
               onChange={(e) => setTermCommand(e.target.value)}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -627,7 +627,7 @@ export function NewThread({
             <div className="mt-2 flex items-center justify-end">
               <Button
                 size="icon-sm"
-                aria-label="启动终端"
+                aria-label={t("new.startTerminal")}
                 disabled={launchingTerm || !effectiveCwd || missingFolder}
                 onClick={() => void launchTerminal()}
                 className="rounded-full"

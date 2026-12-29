@@ -7,7 +7,7 @@ import { basename } from "~/lib/format";
 import { DEFAULT_MONO_FONT_STACK } from "~/lib/fonts";
 import { cn } from "~/lib/utils";
 import { preferredMode, usePrefs } from "~/state/prefs";
-import { actions, useStore } from "~/state/store";
+import { actions, setEditorTabDirty, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { RightDrawer } from "./RightDrawer";
 import { MobileSidebarButton } from "./Shell";
@@ -299,28 +299,32 @@ export function EditorTabView({
     if (!path || saving) return;
     const doc = docsRef.current.get(path);
     if (!doc || doc.loading || doc.error) return;
+    const savedContent = doc.draft;
     setSaving(true);
     try {
       const res = await client().request("workspace.writeFile", {
         cwd,
         path,
-        content: doc.draft,
+        content: savedContent,
         expectedModifiedMs: force ? null : doc.modifiedMs,
       });
+      const latest = docsRef.current.get(path);
       if (res.conflict) {
-        syncSnapshot(path, { ...doc, conflict: true });
+        if (latest) syncSnapshot(path, { ...latest, conflict: true });
         toast.error(t("editor.conflictToast"));
         return;
       }
-      syncSnapshot(path, {
-        ...doc,
-        savedText: doc.draft,
-        modifiedMs: res.modifiedMs ?? null,
-        dirty: false,
-        conflict: false,
-      });
+      if (latest) {
+        syncSnapshot(path, {
+          ...latest,
+          savedText: savedContent,
+          modifiedMs: res.modifiedMs ?? null,
+          dirty: latest.draft !== savedContent,
+          conflict: false,
+        });
+      }
       const lspLang = lspLanguageForMonaco(doc.language);
-      if (lspLang) lspRef.current?.didSave(lspLang, path, doc.draft);
+      if (lspLang) lspRef.current?.didSave(lspLang, path, savedContent);
       void actions.refreshGitStatus(cwd);
       toast.success(t("editor.saved"));
     } catch (err) {
@@ -337,8 +341,11 @@ export function EditorTabView({
   };
 
   const closeFile = (path: string) => {
-    loadSeqRef.current.set(path, (loadSeqRef.current.get(path) ?? 0) + 1);
     const doc = docsRef.current.get(path);
+    if (doc?.dirty && !window.confirm(t("editor.confirmCloseFile", { name: basename(path) }))) {
+      return;
+    }
+    loadSeqRef.current.set(path, (loadSeqRef.current.get(path) ?? 0) + 1);
     const lspLang = doc ? lspLanguageForMonaco(doc.language) : null;
     if (lspLang) lspRef.current?.didClose(lspLang, path);
     const model = modelsRef.current.get(path);
@@ -361,6 +368,17 @@ export function EditorTabView({
   };
 
   const activeDoc = activePath ? docsSnapshot[activePath] : undefined;
+  const hasDirty = Object.values(docsSnapshot).some((d) => d.dirty);
+  useEffect(() => {
+    setEditorTabDirty(editorId, hasDirty);
+    if (!hasDirty) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [editorId, hasDirty]);
+  useEffect(() => () => setEditorTabDirty(editorId, false), [editorId]);
   const activeLspLang = activeDoc ? lspLanguageForMonaco(activeDoc.language) : null;
   const activeLsp = activeLspLang ? lspStates[activeLspLang] : undefined;
 

@@ -392,11 +392,11 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
         {summary.archived ? <Badge variant="secondary">{t("sidebar.archived")}</Badge> : null}
         <SidePill threadId={threadId} />
         <SubSessionsPill summary={summary} />
-        <Tip label="右侧面板（文件 / Git / 终端）">
+        <Tip label={t("editor.rightPanelTip")}>
           <Button
             size="icon-sm"
             variant="ghost"
-            aria-label="右侧面板"
+            aria-label={t("editor.rightPanel")}
             onClick={() => {
               const cur = useStore.getState().rightDrawer;
               if (cur && ["changes", "files", "terminal", "preview"].includes(cur.kind)) actions.closeDrawer();
