@@ -144,7 +144,8 @@ export function HostSwitcher() {
     if (!open) return;
     let alive = true;
     const savedAddresses = new Set(isLocal ? savedHosts.map((host) => host.address) : []);
-    for (const origin of remoteHosts) {
+    const targets = isLocal ? remoteHosts : [hostsInfo?.localOrigin ?? location.origin, ...remoteHosts];
+    for (const origin of targets) {
       if (origin === location.origin || savedAddresses.has(origin)) continue;
       setStatuses((current) => ({ ...current, [origin]: "checking" }));
       const controller = new AbortController();
@@ -161,7 +162,7 @@ export function HostSwitcher() {
     return () => {
       alive = false;
     };
-  }, [open, remoteHosts, isLocal, savedHosts]);
+  }, [open, remoteHosts, isLocal, savedHosts, hostsInfo?.localOrigin]);
 
   if (!hostsInfo && !canOpenRemoteHost()) return null;
 
@@ -310,19 +311,31 @@ export function HostSwitcher() {
           <div className="flex flex-col gap-0.5 p-1.5">
             <button
               type="button"
+              aria-current={activeIsLocal ? "true" : undefined}
               onClick={handleSelectLocal}
               className={cn(
                 "flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-start transition-colors",
-                activeIsLocal ? "bg-sidebar-row-active/80" : "hover:bg-sidebar-row-hover",
+                activeIsLocal
+                  ? "bg-primary/12 ring-1 ring-inset ring-primary/30"
+                  : "hover:bg-sidebar-row-hover",
               )}
             >
               <span
                 aria-hidden
+                title={
+                  hostStatus(localOrigin) === "online"
+                    ? t("host.online")
+                    : hostStatus(localOrigin) === "offline"
+                      ? t("host.offline")
+                      : t("host.checking")
+                }
                 className={cn(
                   "size-2 shrink-0 rounded-full",
-                  activeIsLocal && connection === "open"
+                  hostStatus(localOrigin) === "online"
                     ? "bg-emerald-600 dark:bg-emerald-500"
-                    : "bg-muted-foreground/35",
+                    : hostStatus(localOrigin) === "offline"
+                      ? "bg-warning/80"
+                      : "bg-muted-foreground/35",
                 )}
               />
               <span className="min-w-0 flex-1">
@@ -351,6 +364,7 @@ export function HostSwitcher() {
                   key={origin}
                   role="button"
                   tabIndex={0}
+                  aria-current={active ? "true" : undefined}
                   onClick={() => void handleSelectRemote(origin)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
@@ -360,7 +374,9 @@ export function HostSwitcher() {
                   }}
                   className={cn(
                     "group/host flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-start transition-colors",
-                    active ? "bg-sidebar-row-active/80" : "hover:bg-sidebar-row-hover",
+                    active
+                      ? "bg-primary/12 ring-1 ring-inset ring-primary/30"
+                      : "hover:bg-sidebar-row-hover",
                   )}
                 >
                   <span

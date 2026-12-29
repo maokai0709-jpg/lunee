@@ -1,4 +1,4 @@
-import { CheckIcon, ChevronDownIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
+import { ChevronDownIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { AgentInfo, ConfigOption } from "~/api/types";
 type ConfigChoice = ConfigOption["choices"][number];
@@ -392,7 +392,11 @@ export function AgentModelPicker({
                       onClick={() => pickRow(row)}
                       className={cn(
                         "flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] transition-colors",
-                        index === highlightIndex && "bg-accent",
+                        isSelected
+                          ? index === highlightIndex
+                            ? "bg-primary/16 font-medium ring-1 ring-inset ring-primary/30"
+                            : "bg-primary/12 font-medium ring-1 ring-inset ring-primary/25"
+                          : index === highlightIndex && "bg-accent",
                       )}
                     >
                       <AgentIcon agentId={row.agent.id} className="size-3.5 shrink-0 text-muted-foreground" />
@@ -419,7 +423,6 @@ export function AgentModelPicker({
                           {row.agent.name}
                         </span>
                       ) : null}
-                      {isSelected ? <CheckIcon className="size-3.5 shrink-0 text-primary" /> : null}
                     </button>
                   );
                 })

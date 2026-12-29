@@ -1,4 +1,4 @@
-import { CheckIcon, ChevronDownIcon, SearchIcon } from "lucide-react";
+import { ChevronDownIcon, SearchIcon } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ConfigOption } from "~/api/types";
 import { useT } from "~/i18n";
@@ -153,8 +153,12 @@ export function ModelPicker({
                   onMouseMove={() => setActive(index)}
                   onClick={() => pick(choice)}
                   className={cn(
-                    "flex min-h-7 w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-sm",
-                    index === active && "bg-accent",
+                    "flex min-h-7 w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-sm transition-colors",
+                    selected
+                      ? index === active
+                        ? "bg-primary/16 font-medium ring-1 ring-inset ring-primary/30"
+                        : "bg-primary/12 font-medium ring-1 ring-inset ring-primary/25"
+                      : index === active && "bg-accent",
                   )}
                 >
                   <span className="min-w-0 flex-1 truncate">
@@ -175,7 +179,6 @@ export function ModelPicker({
                   {searching && choice.section ? (
                     <span className="max-w-28 shrink-0 truncate text-xs text-muted-foreground">{choice.section}</span>
                   ) : null}
-                  {selected ? <CheckIcon className="size-3.5 shrink-0" /> : null}
                 </button>
               );
             })}
