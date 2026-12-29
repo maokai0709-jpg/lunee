@@ -322,12 +322,12 @@ try {
   fixture.stdin.write("complete-sign-in\n");
   assert.deepEqual(await completed, ["sign-in completed"]);
   await send("Page.bringToFront");
-  await visiblePoint("button", "Options…");
+  await visiblePoint('button[aria-label="Model"]', "Native");
   await send("Target.closeTarget", { targetId: providerTab }, null);
   if (remoteSignIn) {
     sessionId = remoteSignIn.sessionId;
     await send("Page.bringToFront");
-    await visiblePoint("button", "Options…");
+    await visiblePoint('button[aria-label="Model"]', "Native");
     await send("Page.navigate", { url: `${remoteProxy.origin}/settings/remote?lang=en` });
     await tap("button", "Revoke");
     await textOnScreen("Connect to Lunee");
@@ -376,7 +376,7 @@ try {
   await clearDraft();
   assert.equal(await evaluate('localStorage.getItem("lunee:drafts")'), null, "moving a draft leaves no duplicate");
   await send("Page.navigate", { url: new URL("/new?agent=fake&lang=en", endpoint).href });
-  await click("button", "Options…");
+  await visiblePoint('button[aria-label="Model"]', "Native");
   assert.equal(await evaluate(`document.body.innerText.includes("Sign in required")`), false);
   await evaluate(`(() => {
     const transmit = WebSocket.prototype.send;
@@ -398,7 +398,8 @@ try {
     transfer.items.add(new File(["test"], "remote-note.txt", { type: "text/plain" }));
     document.querySelector("textarea").dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }));
   })()`);
-  await textOnScreen("Add other files from the desktop app on this machine.");
+  await textOnScreen("remote-note.txt");
+  await click('[title$="remote-note.txt"] button[aria-label="Remove"]');
   await send("DOM.setFileInputFiles", { nodeId: attachmentInput, files: [imagePath] });
   await waitFor(() => evaluate(`document.querySelector('[aria-busy="false"] > img[src^="blob:"]')?.naturalWidth === 1`), "attachment preview");
   await sendPrompt("Browser regression prompt");
@@ -475,7 +476,6 @@ try {
   await visiblePoint('button[aria-label="Model"]', "Chosen");
   await waitFor(() => evaluate("window.savedChosenModel === true"), "remembered model persisted to core");
   await send("Page.navigate", { url: new URL("/new?agent=fake&lang=en", endpoint).href });
-  await visiblePoint("button", "Options…");
   await visiblePoint('button[aria-label="Permissions"]', "Review");
   await visiblePoint('button[aria-label="Model"]', "Chosen");
   await send("Page.navigate", { url: new URL("/t/fake%3Alive?lang=en", endpoint).href });
