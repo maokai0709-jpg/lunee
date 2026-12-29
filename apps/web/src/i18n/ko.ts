@@ -663,6 +663,7 @@ export const ko: Record<MessageKey, string> = {
   "open.copyPath": "폴더 경로 복사",
   "open.reveal": "파일 관리자에서 보기",
   "open.copyFilePath": "경로 복사",
+  "open.downloadLocal": "기기에 다운로드",
   "open.preview": "미리 보기",
   "open.browser": "브라우저에서 열기",
   "open.copyLink": "링크 복사",

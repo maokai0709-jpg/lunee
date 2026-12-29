@@ -343,7 +343,7 @@ impl Agent for CodexAgent {
         system_prompt: Option<&str>,
         sink: EventSink,
     ) -> Result<Arc<dyn Session>> {
-        let content = mapping::without_file_hints(req.content);
+        let content = req.content;
         let input = mapping::input(content.clone())?;
         let app = self.app().await?;
         let catalog = catalog::Catalog::load(&app, Some(&req.cwd)).await?;

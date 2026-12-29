@@ -663,6 +663,7 @@ export const es: Record<MessageKey, string> = {
   "open.copyPath": "Copiar ruta de carpeta",
   "open.reveal": "Mostrar en el gestor de archivos",
   "open.copyFilePath": "Copiar ruta",
+  "open.downloadLocal": "Descargar a este dispositivo",
   "open.preview": "Vista previa",
   "open.browser": "Abrir en el navegador",
   "open.copyLink": "Copiar enlace",

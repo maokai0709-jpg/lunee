@@ -21,6 +21,7 @@ fn filter_for_extension(ext: &str) -> Option<(&'static str, &'static [&'static s
     match ext {
         "md" => Some(("Markdown", &["md"])),
         "pdf" => Some(("PDF", &["pdf"])),
+        "zip" => Some(("ZIP", &["zip"])),
         "jpg" | "jpeg" => Some(("JPEG", &["jpg", "jpeg"])),
         "png" => Some(("PNG", &["png"])),
         "gif" => Some(("GIF", &["gif"])),
@@ -33,9 +34,33 @@ fn filter_for_extension(ext: &str) -> Option<(&'static str, &'static [&'static s
     }
 }
 
+fn validate_download_name(
+    name: &str,
+) -> Result<Option<(&'static str, &'static [&'static str])>, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed != name
+        || trimmed.len() > 200
+        || name
+            .chars()
+            .any(|c| c.is_control() || "/\\:*?\"<>|".contains(c))
+    {
+        return Err("Invalid file name".into());
+    }
+    if let Some((stem, raw_ext)) = name.rsplit_once('.') {
+        if stem.trim_matches(['.', ' ']).is_empty() {
+            return Err("Invalid file name".into());
+        }
+        let ext = raw_ext.to_ascii_lowercase();
+        Ok(filter_for_extension(&ext))
+    } else {
+        Ok(None)
+    }
+}
+
 #[tauri::command]
 pub async fn save_download(window: WebviewWindow, request: Request<'_>) -> Result<bool, String> {
-    require_local_window(&window)?;
+    require_allowed_window(&window)?;
     let InvokeBody::Raw(body) = request.body() else {
         return Err("Expected a binary download".into());
     };
@@ -47,28 +72,15 @@ pub async fn save_download(window: WebviewWindow, request: Request<'_>) -> Resul
         return Err("File is too large to save".into());
     }
     let name = std::str::from_utf8(&body[..end]).map_err(|e| e.to_string())?;
-    let trimmed = name.trim();
-    if trimmed.is_empty()
-        || trimmed != name
-        || trimmed.len() > 200
-        || name
-            .chars()
-            .any(|c| c.is_control() || "/\\:*?\"<>|".contains(c))
-    {
-        return Err("Invalid file name".into());
-    }
-    let (stem, raw_ext) = name.rsplit_once('.').ok_or("Missing extension")?;
-    if stem.trim_matches(['.', ' ']).is_empty() {
-        return Err("Invalid file name".into());
-    }
-    let ext = raw_ext.to_ascii_lowercase();
-    let (filter_label, extensions) = filter_for_extension(&ext).ok_or("Unsupported file type")?;
-    let dialog = window
+    let filter = validate_download_name(name)?;
+    let mut dialog = window
         .dialog()
         .file()
         .set_parent(&window)
-        .set_file_name(name)
-        .add_filter(filter_label, extensions);
+        .set_file_name(name);
+    if let Some((filter_label, extensions)) = filter {
+        dialog = dialog.add_filter(filter_label, extensions);
+    }
     let bytes = body[end + 1..].to_vec();
     tauri::async_runtime::spawn_blocking(move || {
         let Some(path) = dialog.blocking_save_file() else {
@@ -299,5 +311,24 @@ mod tests {
         assert_eq!(read_checked_file(&huge).unwrap_err(), "tooLarge");
 
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn save_download_accepts_general_filenames_and_rejects_unsafe_ones() {
+        assert_eq!(
+            validate_download_name("lanton-boss-main-3cc9ee3.zip").unwrap(),
+            Some(("ZIP", &["zip"][..]))
+        );
+        assert_eq!(
+            validate_download_name("MerchantNamePool.java").unwrap(),
+            None
+        );
+        assert_eq!(validate_download_name("Makefile").unwrap(), None);
+        assert_eq!(validate_download_name("导出包.tar.gz").unwrap(), None);
+        assert!(validate_download_name("").is_err());
+        assert!(validate_download_name("  padded.zip").is_err());
+        assert!(validate_download_name("../escape.zip").is_err());
+        assert!(validate_download_name("bad\nname.zip").is_err());
+        assert!(validate_download_name(".hidden").is_err());
     }
 }

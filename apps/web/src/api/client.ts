@@ -1,6 +1,6 @@
 import { PROTOCOL_VERSION, type AuthApi, type Transport } from "./protocol";
 import { getSession } from "./session";
-import { WsTransport, fetchWorkspacePdf as fetchPdfHttp, httpAuth, wsUrl } from "./ws";
+import { WsTransport, fetchWorkspaceDownload as fetchDownloadHttp, fetchWorkspacePdf as fetchPdfHttp, httpAuth, wsUrl } from "./ws";
 
 export const isMock =
   import.meta.env.VITE_MOCK === "1" || new URLSearchParams(location.search).get("mock") === "1";
@@ -57,4 +57,9 @@ const MOCK_PDF = [
 export async function fetchWorkspacePdf(cwd: string, path: string, signal?: AbortSignal): Promise<Blob> {
   if (isMock) return new Blob([MOCK_PDF], { type: "application/pdf" });
   return fetchPdfHttp(cwd, path, signal);
+}
+
+export async function fetchWorkspaceDownload(cwd: string, path: string, signal?: AbortSignal): Promise<Blob> {
+  if (isMock) return new Blob(["mock download"], { type: "application/octet-stream" });
+  return fetchDownloadHttp(cwd, path, signal);
 }

@@ -467,7 +467,7 @@ async fn test() {
     assert_eq!(sent[1]["request"], json!({"subtype":"get_settings"}));
     assert_eq!(
         sent[2]["message"],
-        json!({"role":"user","content":[{"type":"text","text":PROMPT}]})
+        json!({"role":"user","content":[{"type":"text","text":PROMPT},{"type":"text","text":"@file.rs"}]})
     );
     assert!(!agent.has_native_name(session.native_id()).await.unwrap());
     let suggested = agent
@@ -1658,7 +1658,7 @@ fn fake(args: &[String]) {
                 checkpoint = row["uuid"].clone();
                 assert_eq!(
                     row["message"],
-                    json!({"role":"user","content":[{"type":"text","text":PROMPT}]})
+                    json!({"role":"user","content":[{"type":"text","text":PROMPT},{"type":"text","text":"@file.rs"}]})
                 );
                 emit(row);
                 stream(json!({"type":"message_start","message":{"id":"message"}}));

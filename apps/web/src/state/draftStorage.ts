@@ -26,13 +26,15 @@ export function keepRecentDrafts<T>(entries: [string, T][]): [string, T][] {
 
 /** One draft of two, the first above the second. */
 export function joinDrafts<A>(
-  first: { text: string; mentioned: string[]; attachments: A[] },
-  second: { text: string; mentioned: string[]; attachments: A[] },
+  first: { text: string; mentioned: string[]; attachments: A[]; files?: string[] },
+  second: { text: string; mentioned: string[]; attachments: A[]; files?: string[] },
 ) {
+  const files = [...new Set([...(first.files ?? []), ...(second.files ?? [])])];
   return {
     text: [first.text, second.text].filter((part) => part.trim()).join("\n\n"),
     attachments: [...first.attachments, ...second.attachments],
     mentioned: [...new Set([...first.mentioned, ...second.mentioned])],
+    ...(files.length ? { files } : {}),
   };
 }
 
@@ -52,6 +54,7 @@ type StoredAttachment = Required<Pick<DraftAttachment, "ref" | "mimeType" | "siz
 export interface StoredDraft<Pending = unknown> {
   text: string;
   mentioned: string[];
+  files?: string[];
   attachments?: StoredAttachment[];
   /** Images that were not uploaded when the draft was saved, so they cannot come back. */
   images?: number;
@@ -60,16 +63,18 @@ export interface StoredDraft<Pending = unknown> {
 
 /** What of a draft outlives the page, or null when nothing of it would. */
 export function storeDraft<Pending>(
-  draft: { text: string; mentioned: string[]; attachments: DraftAttachment[] } | undefined,
+  draft: { text: string; mentioned: string[]; files?: string[]; attachments: DraftAttachment[] } | undefined,
   pending?: Pending,
 ): StoredDraft<Pending> | null {
   if (!draft) return null;
   const attachments = draft.attachments.flatMap(({ ref, mimeType, size }) => (ref ? [{ ref, mimeType, size }] : []));
-  if (!draft.text && !attachments.length) return null;
+  const files = draft.files ?? [];
+  if (!draft.text && !attachments.length && !files.length) return null;
   const images = draft.attachments.length - attachments.length;
   return {
     text: draft.text,
     mentioned: draft.mentioned,
+    ...(files.length ? { files } : {}),
     ...(pending ? { pending } : {}),
     ...(attachments.length ? { attachments } : {}),
     ...(images ? { images } : {}),
@@ -82,10 +87,12 @@ export function readStoredDraft<Pending>(entry: StoredDraft<Pending> | null | un
   const attachments = Array.isArray(entry.attachments)
     ? entry.attachments.filter((item) => typeof item?.ref === "string" && typeof item.mimeType === "string" && typeof item.size === "number")
     : [];
-  if (!entry.text && !attachments.length) return null;
+  const files = Array.isArray(entry.files) ? entry.files.filter((path) => typeof path === "string") : [];
+  if (!entry.text && !attachments.length && !files.length) return null;
   return {
     text: entry.text,
     mentioned: Array.isArray(entry.mentioned) ? entry.mentioned.filter((path) => typeof path === "string") : [],
+    ...(files.length ? { files } : {}),
     ...(entry.pending ? { pending: entry.pending } : {}),
     ...(attachments.length ? { attachments } : {}),
     ...(typeof entry.images === "number" && entry.images > 0 ? { images: entry.images } : {}),

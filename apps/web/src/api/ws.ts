@@ -350,6 +350,21 @@ export async function fetchWorkspacePdf(cwd: string, path: string, signal?: Abor
   return response.blob();
 }
 
+export async function fetchWorkspaceDownload(cwd: string, path: string, signal?: AbortSignal): Promise<Blob> {
+  const query = new URLSearchParams({ cwd, path });
+  const session = getSession();
+  const response = await fetch(`/api/workspace/download?${query.toString()}`, {
+    credentials: "same-origin",
+    headers: session ? { authorization: `Bearer ${session}` } : {},
+    signal,
+  });
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    throw new Error(text.trim() || `HTTP ${response.status}`);
+  }
+  return response.blob();
+}
+
 async function authRequest<T>(path: string, init: RequestInit, read: (response: Response) => Promise<T>) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), AUTH_TIMEOUT_MS);

@@ -663,6 +663,7 @@ export const zhHant: Record<MessageKey, string> = {
   "open.copyPath": "複製資料夾路徑",
   "open.reveal": "在檔案管理員中顯示",
   "open.copyFilePath": "複製路徑",
+  "open.downloadLocal": "下載到本機",
   "open.preview": "預覽",
   "open.browser": "在瀏覽器中開啟",
   "open.copyLink": "複製連結",

@@ -7,3 +7,8 @@ commands.allow = ["save_download", "open_host", "desktop_recovery", "clipboard_i
 identifier = "allow-remote-file-drop"
 description = "Pick files via the native dialog or read bytes from files the user explicitly dropped or picked in this window."
 commands.allow = ["pick_files", "read_granted_file"]
+
+[[permission]]
+identifier = "allow-save-download"
+description = "Open the native save dialog for a user-initiated download."
+commands.allow = ["save_download"]

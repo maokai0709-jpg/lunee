@@ -661,6 +661,7 @@ export const en = {
   "open.copyPath": "Copy folder path",
   "open.reveal": "Reveal in file manager",
   "open.copyFilePath": "Copy path",
+  "open.downloadLocal": "Download to this device",
   "open.preview": "Preview",
   "open.browser": "Open in browser",
   "open.copyLink": "Copy link",

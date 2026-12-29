@@ -82,6 +82,7 @@ Paired remote browsers share the UI over HTTPS with strict host-only guards:
   its own pairing, and remove a manually added project that has no sessions
   (`projects.remove`, which only narrows what remote devices can reach).
 - **Optional HTTPS management pairing**: a separate, explicitly generated code grants directory listing, `projects.add`, and a limited `settings.update` (agent enabled flags, idle timeout and notifications). Adding a project expands what **all paired devices** can reach. Only use this with a device you trust to access the host. The API checks the grant against the stored device on each privileged call. Ordinary codes, existing pairings and LAN devices never receive this grant. Revoke the device to remove it.
+- **Download exception**: `GET /api/workspace/download` allows any authenticated session (including paired remote browsers) to download **any regular file on the host** that the Lunee process can read, in any folder, without project-root or path-type restrictions. Any other RPC or preview endpoint is still bound by the host-only boundary below.
 - **Host-only (blocked remotely)**: reading files outside known projects, changing launch commands or environment variables,
   `agents.authenticate`, `workspace.openExternal`, `voice.install` /
   `voice.uninstall`, `remote.set` / `remote.createPairing`, `app.notify`,

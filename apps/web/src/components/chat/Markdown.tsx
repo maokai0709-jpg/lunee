@@ -1,14 +1,16 @@
-import { CheckIcon, CodeIcon, CopyIcon, ExternalLinkIcon, EyeIcon, FolderOpenIcon, WrapTextIcon } from "lucide-react";
+import { CheckIcon, CodeIcon, CopyIcon, DownloadIcon, ExternalLinkIcon, EyeIcon, FolderOpenIcon, WrapTextIcon } from "lucide-react";
 import { type Token, type Tokens } from "marked";
 import { createContext, Fragment, memo, type MouseEvent, type ReactNode, use, useMemo, useRef, useState } from "react";
-import { client } from "~/api/client";
+import { client, fetchWorkspaceDownload } from "~/api/client";
 import type { ForgePrStatusResult } from "~/api/types";
 import { useT } from "~/i18n";
+import { saveBlob } from "~/lib/download";
+import { basename } from "~/lib/format";
 import { type TableCopyFormat, copyTable } from "~/lib/markdownClipboard";
 import { cn, copyText } from "~/lib/utils";
 import { usePrefs } from "~/state/prefs";
 import { actions, useIsLocalDesktop, useStore } from "~/state/store";
-import { toast } from "~/state/toast";
+import { errorMessage, toast } from "~/state/toast";
 import { ContextMenu, Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, Tip } from "../ui/overlay";
 import { useHighlighter } from "./highlight";
 import { type CitationToken, type FileRefToken, isClosedFence, isMathCodeLang, lexMarkdown, type MathRenderFn, type MathToken, tokensContainMath, useMathRenderer, type VisualizationToken } from "./math";
@@ -267,17 +269,53 @@ function ActiveFileRef({ target, variant, children }: { target: FileTarget; vari
   const className = cn("chat-file-ref", variant === "link" && "chat-file-ref-link");
   const copy = () => void copyText(target.path).then(() => toast.success(t("common.copied")));
   const previewable = !NO_PREVIEW.test(target.path);
+  const download = (cwdArg: string, pathArg: string) => () => {
+    void fetchWorkspaceDownload(cwdArg, pathArg)
+      .then((blob) => saveBlob(basename(pathArg) || "download", blob))
+      .catch((error: unknown) => toast.error(errorMessage(error)));
+  };
+  const pathHeader = (
+    <div title={label} dir="rtl" className="truncate px-2 pt-1 pb-1.5 text-left font-mono text-2xs text-muted-foreground">
+      <bdi>{label}</bdi>
+    </div>
+  );
   if (!local) {
     const preview = !!cwd && previewable && !isAbsolutePath(target.path);
+    const openPreview = preview && cwd ? () => actions.openPreviewDrawer(cwd, target.path, target.line) : null;
+    const downloadItem = download(cwd ?? "", target.path);
     return (
-      <button
-        type="button"
-        title={label}
-        className={className}
-        onClick={preview && cwd ? () => actions.openPreviewDrawer(cwd, target.path, target.line) : copy}
+      <ContextMenu
+        className="max-w-[min(24rem,calc(100vw-2rem))]"
+        content={() => (
+          <>
+            {pathHeader}
+            {openPreview ? (
+              <MenuItem onClick={openPreview}>
+                <EyeIcon />
+                {t("open.preview")}
+              </MenuItem>
+            ) : null}
+            <MenuItem onClick={downloadItem}>
+              <DownloadIcon />
+              {t("open.downloadLocal")}
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem onClick={copy}>
+              <CopyIcon />
+              {t("open.copyFilePath")}
+            </MenuItem>
+          </>
+        )}
       >
-        {children}
-      </button>
+        <button
+          type="button"
+          title={label}
+          className={className}
+          onClick={openPreview ?? copy}
+        >
+          {children}
+        </button>
+      </ContextMenu>
     );
   }
   const path = resolveHome(target.path, home);
@@ -299,9 +337,7 @@ function ActiveFileRef({ target, variant, children }: { target: FileTarget; vari
       className="max-w-[min(24rem,calc(100vw-2rem))]"
       content={() => (
         <>
-          <div title={label} dir="rtl" className="truncate px-2 pt-1 pb-1.5 text-left font-mono text-2xs text-muted-foreground">
-            <bdi>{label}</bdi>
-          </div>
+          {pathHeader}
           {previewable && !directory ? (
             <MenuItem onClick={preview}>
               <EyeIcon />
@@ -318,6 +354,12 @@ function ActiveFileRef({ target, variant, children }: { target: FileTarget; vari
             <FolderOpenIcon />
             {t("open.reveal")}
           </MenuItem>
+          {!directory ? (
+            <MenuItem onClick={download(openCwd, path)}>
+              <DownloadIcon />
+              {t("open.downloadLocal")}
+            </MenuItem>
+          ) : null}
           <MenuSeparator />
           <MenuItem onClick={copy}>
             <CopyIcon />

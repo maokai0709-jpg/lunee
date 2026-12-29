@@ -663,6 +663,7 @@ export const ja: Record<MessageKey, string> = {
   "open.copyPath": "フォルダーパスをコピー",
   "open.reveal": "ファイルマネージャーで表示",
   "open.copyFilePath": "パスをコピー",
+  "open.downloadLocal": "このデバイスにダウンロード",
   "open.preview": "プレビュー",
   "open.browser": "ブラウザで開く",
   "open.copyLink": "リンクをコピー",

@@ -1980,35 +1980,64 @@ fn control_error(response: &Value) -> AgentError {
     AgentError::new(code, text)
 }
 
+fn file_mentioned_in_text(texts: &[&str], path: &str) -> bool {
+    let bare = format!("@{path}");
+    let quoted = format!("@\"{path}\"");
+    texts
+        .iter()
+        .any(|text| text.contains(&bare) || text.contains(&quoted))
+}
+
+fn file_hint(path: &str) -> String {
+    if path.chars().any(char::is_whitespace) {
+        format!("@\"{path}\"")
+    } else {
+        format!("@{path}")
+    }
+}
+
 fn prompt_blocks(content: &[ContentBlock]) -> Result<Vec<Value>> {
     if content.is_empty() {
         return Err(bad_request("Claude prompt has no content"));
     }
-    content
+    let texts: Vec<&str> = content
         .iter()
-        .filter(|block| !matches!(block, ContentBlock::File { .. }))
-        .map(|block| match block {
-            ContentBlock::Text { text } => Ok(json!({"type":"text","text":text})),
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut blocks = Vec::new();
+    for block in content {
+        match block {
+            ContentBlock::Text { text } => blocks.push(json!({"type":"text","text":text})),
             ContentBlock::Image {
                 mime_type,
                 data: Some(data),
                 ..
-            } => Ok(json!({
+            } => blocks.push(json!({
                 "type":"image","source":{"type":"base64","media_type":mime_type,"data":data}
             })),
             ContentBlock::Image { uri: Some(uri), .. }
                 if uri.starts_with("https://") || uri.starts_with("http://") =>
             {
-                Ok(json!({
+                blocks.push(json!({
                     "type":"image","source":{"type":"url","url":uri}
                 }))
             }
-            ContentBlock::Image { .. } => Err(bad_request(
-                "Claude images require base64 data or an HTTP URL",
-            )),
-            ContentBlock::File { .. } => unreachable!(),
-        })
-        .collect()
+            ContentBlock::Image { .. } => {
+                return Err(bad_request(
+                    "Claude images require base64 data or an HTTP URL",
+                ))
+            }
+            ContentBlock::File { path, .. } => {
+                if !file_mentioned_in_text(&texts, path) {
+                    blocks.push(json!({"type":"text","text":file_hint(path)}));
+                }
+            }
+        }
+    }
+    Ok(blocks)
 }
 
 fn slash_commands(value: &Value) -> Vec<SlashCommand> {

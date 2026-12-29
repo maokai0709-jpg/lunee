@@ -688,6 +688,68 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
         403
     );
     fs::remove_file(cwd.join("guide.pdf")).unwrap();
+
+    let zip_bytes = "PK\x03\x04zip-payload\x00\x7f";
+    let zip_name = "打包 (1).zip";
+    fs::write(cwd.join(zip_name), zip_bytes.as_bytes()).unwrap();
+    fs::write(path.join("outside.zip"), b"outside-secret").unwrap();
+    let dl_query = |cwd_str: &str, file_path: &str| {
+        format!(
+            "/api/workspace/download?cwd={}&path={}",
+            encode_q(cwd_str),
+            encode_q(file_path)
+        )
+    };
+    let rel_dl_query = dl_query(&cwd.to_string_lossy(), zip_name);
+    assert_eq!(
+        http(addr, "GET", &rel_dl_query, &[], None).await.status,
+        401
+    );
+    let rel_dl_reply = http(addr, "GET", &rel_dl_query, &remote_pdf_headers, None).await;
+    assert_eq!(rel_dl_reply.status, 200);
+    assert_eq!(rel_dl_reply.raw_body, zip_bytes);
+    let dl_headers = rel_dl_reply.headers.to_ascii_lowercase();
+    assert!(dl_headers.contains("content-disposition: attachment;"));
+    assert!(
+        dl_headers.contains("filename*=utf-8''%e6%89%93%e5%8c%85%20(1).zip")
+            || dl_headers.contains("filename*=utf-8''%e6%89%93%e5%8c%85%20%281%29.zip")
+    );
+    assert!(dl_headers.contains("content-type: application/zip"));
+    assert!(dl_headers.contains("x-content-type-options: nosniff"));
+    assert!(dl_headers.contains("cache-control: private, no-store"));
+    for query in [
+        dl_query(&cwd.to_string_lossy(), "../outside.zip"),
+        dl_query(&cwd.to_string_lossy(), cwd.join(zip_name).to_str().unwrap()),
+        dl_query(&path.to_string_lossy(), "outside.zip"),
+        dl_query("", &path.join("outside.zip").to_string_lossy()),
+    ] {
+        let reply = http(addr, "GET", &query, &remote_pdf_headers, None).await;
+        assert_eq!(reply.status, 200, "query {query}");
+    }
+    let remote_tmp_dl = http(
+        addr,
+        "GET",
+        &dl_query("", &path.join("outside.zip").to_string_lossy()),
+        &remote_pdf_headers,
+        None,
+    )
+    .await;
+    assert_eq!(remote_tmp_dl.raw_body, "outside-secret");
+
+    let local_auth = format!("Bearer {session}");
+    let local_dl_reply = http(
+        addr,
+        "GET",
+        &dl_query("", &path.join("outside.zip").to_string_lossy()),
+        &[("Authorization", local_auth.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(local_dl_reply.status, 200);
+    assert_eq!(local_dl_reply.raw_body, "outside-secret");
+    fs::remove_file(cwd.join(zip_name)).unwrap();
+    fs::remove_file(path.join("outside.zip")).unwrap();
+
     exercise_attachments(addr, cwd, &session, &remote_auth, &mut first).await;
     let spare = path.join("spare-project");
     fs::create_dir(&spare).unwrap();

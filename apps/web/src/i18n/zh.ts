@@ -663,6 +663,7 @@ export const zh: Record<MessageKey, string> = {
   "open.copyPath": "复制文件夹路径",
   "open.reveal": "在文件管理器中显示",
   "open.copyFilePath": "复制路径",
+  "open.downloadLocal": "下载到本地",
   "drawer.children": "关联会话（{n}）",
   "drawer.noChildren": "没有找到关联会话。",
   "side.title": "旁问",

@@ -364,6 +364,23 @@ impl Core {
         .map_err(internal)?
     }
 
+    pub(crate) async fn open_workspace_download(
+        &self,
+        params: WorkspaceFileParams,
+    ) -> Result<(std::fs::File, u64, String)> {
+        tokio::task::spawn_blocking(move || {
+            let raw_cwd = params.cwd.trim();
+            let cwd = if raw_cwd.is_empty() {
+                None
+            } else {
+                Some(files::directory(Path::new(raw_cwd))?)
+            };
+            workspace::open_download(cwd.as_deref(), &params.path)
+        })
+        .await
+        .map_err(internal)?
+    }
+
     pub(crate) async fn rollback_thread(
         self: &Arc<Self>,
         params: ThreadRollbackParams,

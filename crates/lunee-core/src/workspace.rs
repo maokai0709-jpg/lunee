@@ -848,6 +848,43 @@ pub(crate) fn open_pdf(
     Ok((file, size, name))
 }
 
+pub(crate) fn open_download(cwd: Option<&Path>, raw: &str) -> Result<(fs::File, u64, String)> {
+    if raw.trim().is_empty() || raw.contains('\0') {
+        return Err(bad_request("Invalid download path"));
+    }
+    let path = expand_tilde(raw.trim())?;
+    let target = match cwd {
+        Some(cwd) => cwd.join(path),
+        None if path.is_absolute() => path,
+        None => return Err(bad_request("File download requires a workspace directory")),
+    };
+    let canonical = fs::canonicalize(&target)
+        .map(files::display_path)
+        .map_err(|_| bad_request("File does not exist or cannot be opened"))?;
+    if !canonical.is_file() {
+        return Err(bad_request("Expected a regular file"));
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
+    }
+    let file = options.open(&canonical).map_err(internal)?;
+    let metadata = file.metadata().map_err(internal)?;
+    if !metadata.is_file() {
+        return Err(bad_request("Expected a regular file"));
+    }
+    let size = metadata.len();
+    let name = canonical
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("download")
+        .to_owned();
+    Ok((file, size, name))
+}
+
 fn preview_relative(path: &Path) -> String {
     path.iter()
         .map(|part| part.to_string_lossy())
@@ -1632,6 +1669,53 @@ mod tests {
             unsupported("PDF exceeds 16 MB preview limit")
         );
         assert!(open_pdf(Some(&cwd), "doc.pdf", true).is_err());
+    }
+
+    #[test]
+    fn download_allows_any_folder_regular_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = files::normalize(temp.path());
+        let cwd = root.join("project");
+        fs::create_dir_all(cwd.join("dist")).unwrap();
+        fs::create_dir_all(cwd.join(".git")).unwrap();
+        let zip_bytes: &[u8] = &[b'P', b'K', 3, 4, 0, 0xff, 0xfe, 0x80, b'z'];
+        fs::write(cwd.join("dist/pkg.zip"), zip_bytes).unwrap();
+        fs::write(cwd.join(".git/config"), "secret-git").unwrap();
+        let outside = root.join("outside.zip");
+        fs::write(&outside, b"outside-zip").unwrap();
+
+        let (mut file, size, name) = open_download(Some(&cwd), "dist/pkg.zip").unwrap();
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, zip_bytes);
+        assert_eq!(size, zip_bytes.len() as u64);
+        assert_eq!(name, "pkg.zip");
+
+        for path in [
+            "../outside.zip".to_owned(),
+            outside.to_string_lossy().into_owned(),
+        ] {
+            let (mut file, _, _) = open_download(Some(&cwd), &path).unwrap();
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes).unwrap();
+            assert_eq!(bytes, b"outside-zip");
+        }
+        let (mut git_file, _, _) =
+            open_download(None, cwd.join(".git/config").to_str().unwrap()).unwrap();
+        let mut git_bytes = String::new();
+        git_file.read_to_string(&mut git_bytes).unwrap();
+        assert_eq!(git_bytes, "secret-git");
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, cwd.join("link.zip")).unwrap();
+            assert!(open_download(Some(&cwd), "link.zip").is_ok());
+        }
+
+        assert!(open_download(Some(&cwd), "").is_err());
+        assert!(open_download(Some(&cwd), "missing.zip").is_err());
+        assert!(open_download(None, "dist/pkg.zip").is_err());
+        assert!(open_download(None, cwd.join("dist").to_str().unwrap()).is_err());
     }
 
     #[test]

@@ -59,6 +59,8 @@ const WS_NORMAL_EVENT_RESERVE: usize = 64;
 const WS_RESYNC_FRAME: &str = r#"{"event":"app.resync","data":{}}"#;
 const MAX_CONCURRENT_PDF_STREAMS: usize = 4;
 const PDF_STREAM_CHUNK: usize = 64 * 1024;
+const MAX_CONCURRENT_DOWNLOAD_STREAMS: usize = 4;
+const DOWNLOAD_STREAM_CHUNK: usize = 64 * 1024;
 const MAX_WS_MESSAGE: usize = 32 * 1024 * 1024;
 const MAX_CONCURRENT_UPLOADS: usize = 4;
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -79,6 +81,7 @@ struct HttpState {
     starts: rpc::StartReceipts,
     sending: Arc<rpc::Sending>,
     pdf_streams: Arc<Semaphore>,
+    download_streams: Arc<Semaphore>,
     terminals: Arc<crate::terminal::TerminalManager>,
     lsp: Arc<crate::lsp::LspManager>,
     uploads: Semaphore,
@@ -115,6 +118,7 @@ impl Server {
             starts: rpc::StartReceipts::default(),
             sending: Arc::default(),
             pdf_streams: Arc::new(Semaphore::new(MAX_CONCURRENT_PDF_STREAMS)),
+            download_streams: Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOAD_STREAMS)),
             terminals: Arc::new(crate::terminal::TerminalManager::default()),
             lsp: Arc::new(crate::lsp::LspManager::default()),
             uploads: Semaphore::new(MAX_CONCURRENT_UPLOADS),
@@ -155,6 +159,7 @@ impl Server {
             .route("/api/auth/pair", post(auth::pair))
             .route("/api/auth/session", get(auth::session))
             .route("/api/workspace/file", get(workspace_file))
+            .route("/api/workspace/download", get(workspace_download))
             .route("/api/attachments", post(add_attachment))
             .route("/api/attachments/file", post(add_file_attachment))
             .route(
@@ -1048,6 +1053,99 @@ async fn workspace_file(
     }
 }
 
+fn attachment_disposition(name: &str) -> HeaderValue {
+    let mut ascii: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .collect();
+    if ascii.chars().all(|c| c == '.') {
+        ascii = "download".into();
+    } else if ascii.starts_with('.') {
+        ascii = format!("download{ascii}");
+    }
+    let mut utf8 = String::new();
+    for byte in name.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(*byte, b'.' | b'-' | b'_') {
+            utf8.push(*byte as char);
+        } else {
+            utf8.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    let value = format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{utf8}");
+    HeaderValue::from_str(&value).unwrap_or_else(|_| HeaderValue::from_static("attachment"))
+}
+
+async fn workspace_download(
+    State(state): State<Arc<HttpState>>,
+    axum::Extension(host): axum::Extension<RequestHost>,
+    headers: HeaderMap,
+    Query(query): Query<WorkspaceFileQuery>,
+) -> Response {
+    if auth::bearer_client(&state, &host, &headers).is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Ok(permit) = Arc::clone(&state.download_streams).try_acquire_owned() else {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many concurrent downloads",
+        )
+            .into_response();
+    };
+    let params = lunee_proto::rpc::WorkspaceFileParams {
+        cwd: query.cwd,
+        path: query.path,
+        workspace_only: None,
+    };
+    match state.core.open_workspace_download(params).await {
+        Ok((file, size, name)) => {
+            let max_bytes = size;
+            let mime = mime_guess::from_path(&name).first_or_octet_stream();
+            let reader = tokio::fs::File::from_std(file).take(max_bytes);
+            let body_stream = stream::unfold((reader, permit), |(mut reader, permit)| async move {
+                let mut buf = vec![0u8; DOWNLOAD_STREAM_CHUNK];
+                match reader.read(&mut buf).await {
+                    Ok(0) => None,
+                    Ok(n) => {
+                        buf.truncate(n);
+                        Some((Ok::<Vec<u8>, io::Error>(buf), (reader, permit)))
+                    }
+                    Err(error) => Some((Err(error), (reader, permit))),
+                }
+            });
+            let mut response = Response::new(Body::from_stream(body_stream));
+            response.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_str(mime.as_ref())
+                    .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
+            );
+            response.headers_mut().insert(
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            );
+            response.headers_mut().insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, no-store"),
+            );
+            if let Ok(len) = HeaderValue::from_str(&max_bytes.to_string()) {
+                response.headers_mut().insert(header::CONTENT_LENGTH, len);
+            }
+            response
+                .headers_mut()
+                .insert(header::CONTENT_DISPOSITION, attachment_disposition(&name));
+            response
+        }
+        Err(error) => {
+            let status = match error.code {
+                ErrorCode::Unauthorized => StatusCode::FORBIDDEN,
+                ErrorCode::NotFound => StatusCode::NOT_FOUND,
+                ErrorCode::BadRequest => StatusCode::BAD_REQUEST,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            (status, error.message).into_response()
+        }
+    }
+}
+
 async fn static_ui(State(state): State<Arc<HttpState>>, request: Request) -> Response {
     let uri = request.uri();
     if uri.path() == "/api" || uri.path().starts_with("/api/") {
@@ -1163,6 +1261,20 @@ fn embedded(name: &str, accept_gzip: bool) -> Option<(&str, Body, bool)> {
 #[cfg(test)]
 mod port_tests {
     use super::*;
+
+    #[test]
+    fn attachment_disposition_handles_utf8_and_special_chars() {
+        let disposition = attachment_disposition("中文 包.zip");
+        assert_eq!(
+            disposition.to_str().unwrap(),
+            "attachment; filename=\"download.zip\"; filename*=UTF-8''%E4%B8%AD%E6%96%87%20%E5%8C%85.zip"
+        );
+        let dirty = attachment_disposition("pkg (1) \"x\"; \r\n.zip");
+        let value = dirty.to_str().unwrap();
+        assert!(value.starts_with("attachment; filename=\"pkg1x.zip\"; filename*=UTF-8''"));
+        assert!(value.contains("%22"));
+        assert!(!value.contains('\r') && !value.contains('\n'));
+    }
 
     #[tokio::test]
     async fn chooses_a_stable_default_and_skips_bound_ports() {

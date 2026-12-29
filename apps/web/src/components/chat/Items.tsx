@@ -30,7 +30,7 @@ import {
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ConfigOption, Item, ItemOf, ToolKind } from "~/api/types";
 import { htmlLangTag, type Translate, useLang, useT } from "~/i18n";
-import { clockTime, formatCostUsd, formatCountdown, formatCredits, formatDuration, formatTokens, fullDateTime } from "~/lib/format";
+import { basename, clockTime, formatCostUsd, formatCountdown, formatCredits, formatDuration, formatTokens, fullDateTime } from "~/lib/format";
 import { cn, copyText } from "~/lib/utils";
 import { actions, useStore } from "~/state/store";
 import { AgentIcon } from "../AgentIcon";
@@ -188,16 +188,16 @@ export const UserMessage = memo(function UserMessage({
           })}
         </div>
       ) : null}
-      {text ? (
+      {text || files.length > 0 ? (
         <div className="min-w-0 max-w-[80%] rounded-[20px] rounded-br-[6px] border border-white/50 bg-message/92 px-4 py-2.5 text-message-foreground shadow-[inset_0_1px_0_rgb(255_255_255/55%),0_4px_14px_-6px_rgb(24_32_62/14%)] backdrop-blur-sm dark:border-white/[0.1] dark:shadow-[inset_0_1px_0_rgb(255_255_255/10%),0_6px_18px_-6px_rgb(0_0_0/52%)]">
-          <CollapsibleUserText itemId={item.id} text={text} />
+          {text ? <CollapsibleUserText itemId={item.id} text={text} /> : null}
           {files.length > 0 ? (
-            <div className="mt-2 flex flex-wrap gap-1.5">
+            <div className={cn("flex flex-wrap gap-1.5", text && "mt-2")}>
               {files.map((file, index) =>
                 file.type === "file" ? (
-                  <span key={index} className="inline-flex max-w-full items-center gap-1 rounded-md bg-background/60 px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                  <span key={index} title={file.path} className="inline-flex max-w-full items-center gap-1 rounded-md bg-background/60 px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
                     <FileIcon className="size-3 shrink-0" />
-                    <span className="truncate">{file.path}</span>
+                    <span className="truncate">{file.name || basename(file.path) || file.path}</span>
                   </span>
                 ) : null,
               )}

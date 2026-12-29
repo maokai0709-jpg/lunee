@@ -150,39 +150,63 @@ pub(crate) fn millis(value: &Value) -> Option<i64> {
 }
 
 /// Codex has no structured file mention. Its `mention` input selects skills, plugins and apps, and
-/// a path ending in `SKILL.md` selects that skill. As in the Codex TUI, a mentioned file reaches the
-/// agent as the path in the text.
-pub(crate) fn without_file_hints(mut content: Vec<ContentBlock>) -> Vec<ContentBlock> {
-    content.retain(|block| !matches!(block, ContentBlock::File { .. }));
-    content
+/// a path ending in `SKILL.md` selects that skill. Files already referenced as `@path` in text stay
+/// inline; standalone attached files are forwarded as text hints so the agent receives them.
+fn file_mentioned_in_text(texts: &[String], path: &str) -> bool {
+    let bare = format!("@{path}");
+    let quoted = format!("@\"{path}\"");
+    texts
+        .iter()
+        .any(|text| text.contains(&bare) || text.contains(&quoted))
+}
+
+fn file_hint(path: &str) -> String {
+    if path.chars().any(char::is_whitespace) {
+        format!("@\"{path}\"")
+    } else {
+        format!("@{path}")
+    }
 }
 
 pub(crate) fn input(content: Vec<ContentBlock>) -> Result<Value> {
-    let items: Result<Vec<_>> = content
-        .into_iter()
-        .filter_map(|block| {
-            Some(Ok(match block {
-                ContentBlock::Text { text } => {
-                    json!({"type": "text", "text": text, "text_elements": []})
-                }
-                ContentBlock::Image {
-                    data: Some(data),
-                    mime_type,
-                    ..
-                } => {
-                    json!({"type": "image", "url": format!("data:{mime_type};base64,{data}")})
-                }
-                ContentBlock::Image { uri: Some(url), .. } => {
-                    json!({"type": "image", "url": url})
-                }
-                ContentBlock::Image { .. } => {
-                    return Some(Err(bad_request("Codex image requires data or a URI")))
-                }
-                ContentBlock::File { .. } => return None,
-            }))
+    let texts: Vec<String> = content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.clone()),
+            _ => None,
         })
         .collect();
-    Ok(json!(items?))
+    let mut items = Vec::new();
+    for block in content {
+        match block {
+            ContentBlock::Text { text } => {
+                items.push(json!({"type": "text", "text": text, "text_elements": []}));
+            }
+            ContentBlock::Image {
+                data: Some(data),
+                mime_type,
+                ..
+            } => {
+                items.push(
+                    json!({"type": "image", "url": format!("data:{mime_type};base64,{data}")}),
+                );
+            }
+            ContentBlock::Image { uri: Some(url), .. } => {
+                items.push(json!({"type": "image", "url": url}));
+            }
+            ContentBlock::Image { .. } => {
+                return Err(bad_request("Codex image requires data or a URI"));
+            }
+            ContentBlock::File { path, .. } => {
+                if !file_mentioned_in_text(&texts, &path) {
+                    items.push(
+                        json!({"type": "text", "text": file_hint(&path), "text_elements": []}),
+                    );
+                }
+            }
+        }
+    }
+    Ok(json!(items))
 }
 
 fn user_content(input: &Value) -> Option<ContentBlock> {
