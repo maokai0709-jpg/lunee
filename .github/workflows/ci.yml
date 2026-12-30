@@ -67,6 +67,9 @@ jobs:
       - name: Typecheck web
         run: pnpm --dir apps/web typecheck
 
+      - name: Lint web
+        run: pnpm --dir apps/web lint
+
       - name: Check web i18n
         run: pnpm --dir apps/web check:i18n
 

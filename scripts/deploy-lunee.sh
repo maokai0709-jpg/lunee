@@ -122,6 +122,9 @@ if [ -n "$PROXY_SERVICE" ] && systemctl --user list-unit-files "$PROXY_SERVICE" 
   systemctl --user start "$PROXY_SERVICE"
 fi
 
+find "$BIN_DIR" -maxdepth 1 -type f -name 'lunee.bak-*' -print0 \
+  | sort -zr | tail -z -n +4 | xargs -0 -r rm -f --
+
 echo "Deployed $BIN_DIR/lunee"
 echo "Service $SERVICE is active; health check passed: $HEALTH_URL"
 echo "Backup: ${BACKUP:-none}"
