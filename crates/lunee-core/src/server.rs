@@ -159,6 +159,7 @@ impl Server {
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> io::Result<()> {
         let core = self.state.core.clone();
+        core.enable_teams();
         let state = self.state.clone();
         let app = Router::new()
             .route("/api/health", get(health))
@@ -379,6 +380,7 @@ fn is_recoverable_by_resync(event: &lunee_proto::rpc::ServerEvent) -> bool {
         ServerEvent::AppResync {}
             | ServerEvent::Thread { .. }
             | ServerEvent::ThreadCompleted { .. }
+            | ServerEvent::TeamUpdated { .. }
             | ServerEvent::ThreadsUpserted { .. }
             | ServerEvent::ThreadsRemoved { .. }
             | ServerEvent::AgentsUpdated { .. }

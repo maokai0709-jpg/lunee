@@ -43,13 +43,13 @@ impl Core {
         }
     }
 
-    pub(crate) fn set_parent(&self, id: &str, parent: &str) {
+    pub(crate) fn set_parent(&self, id: &str, parent: &str, report: bool) {
         let linked = self
             .home
             .change_state(|state| {
                 let overlay = state.threads.entry(id.to_owned()).or_default();
                 overlay.parent = Some(parent.to_owned());
-                overlay.report = true;
+                overlay.report = report;
             })
             .and_then(|()| self.store.set_parent(id, parent));
         match linked {

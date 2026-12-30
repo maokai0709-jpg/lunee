@@ -1,5 +1,5 @@
 // Official agent brand SVGs fetched from @lobehub/icons-static-svg (MIT) and simple-icons (CC0).
-import { BotIcon } from "lucide-react";
+import { BotIcon, UsersIcon } from "lucide-react";
 import { useId, type ReactElement } from "react";
 import ampSvg from "~/assets/agents/amp.svg";
 import antigravitySvg from "~/assets/agents/antigravity.svg";
@@ -21,6 +21,8 @@ import qwenCodeSvg from "~/assets/agents/qwen-code.svg";
 import rovoSvg from "~/assets/agents/rovo.svg";
 import traeSvg from "~/assets/agents/trae.svg";
 import vibeSvg from "~/assets/agents/vibe.svg";
+import { useT } from "~/i18n";
+import { TEAM_AGENT_ID } from "~/lib/team";
 import { cn } from "~/lib/utils";
 import { useStore } from "~/state/store";
 
@@ -200,11 +202,19 @@ const marks: Record<string, (props: { className?: string }) => ReactElement> = {
   ),
 };
 
+/** The name of an agent, or of a multi-agent session. */
+export function useAgentName(agentId: string) {
+  const t = useT();
+  const name = useStore((s) => s.agents.find((agent) => agent.id === agentId)?.name);
+  return agentId === TEAM_AGENT_ID ? t("team.name") : (name ?? agentId);
+}
+
 export function AgentIcon({ agentId, className }: { agentId: string; className?: string }) {
   const Mark = marks[agentId];
   const customIcon = useStore((s) =>
     Mark ? null : (s.settings?.customAcpAgents.find((agent) => agent.id === agentId)?.icon ?? null),
   );
+  if (agentId === TEAM_AGENT_ID) return <UsersIcon aria-hidden className={cn("size-4 shrink-0 text-foreground/65", className)} />;
   if (Mark) return <Mark className={className} />;
   if (customIcon && customIcon.startsWith("data:image/")) {
     return <ColorMark src={customIcon} rounded className={className} />;

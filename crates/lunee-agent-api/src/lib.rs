@@ -598,6 +598,8 @@ impl From<AgentError> for RpcError {
 pub enum SessionEvent {
     /// Upsert by id. The core assigns ordinals.
     Item(ItemDraft),
+    /// The end of a turn that another turn of the same session follows at once.
+    HandedOver(ItemDraft),
     /// The native runtime confirmed the end item for a live turn.
     TurnConfirmed {
         end_item_id: String,

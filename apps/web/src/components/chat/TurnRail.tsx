@@ -20,7 +20,7 @@ export const TURN_RAIL_GUTTER = STRIP_LEFT + STRIP_WIDTH + 4;
 export const TURN_TARGET_OFFSET = 24;
 
 function preview(text: string) {
-  const flat = text.split(/\s+/).filter(Boolean).join(" ");
+  const flat = text.split("[Lunee team context]")[0]!.split(/\s+/).filter(Boolean).join(" ");
   return [...flat].length > PREVIEW ? `${[...flat].slice(0, PREVIEW).join("")}…` : flat;
 }
 

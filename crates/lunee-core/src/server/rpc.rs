@@ -1,5 +1,6 @@
 use std::{
     collections::{HashMap, VecDeque},
+    future::Future,
     path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -240,7 +241,7 @@ async fn start(
     }
     let (mut summary, thread) = result?;
     if let Some(delegation) = delegation {
-        core.set_parent(&summary.id, &delegation.parent);
+        core.set_parent(&summary.id, &delegation.parent, true);
         // A quick agent can be done before the link it reports through exists.
         if thread.finished() {
             core.report_to_parent(thread.clone());
@@ -248,6 +249,49 @@ async fn start(
         summary = core.overlay(thread.summary());
     }
     Ok((summary, thread))
+}
+
+/// Runs `start` to its end even when the client that asked for it goes away, and once per key.
+async fn started<F>(
+    state: &HttpState,
+    key: Option<MessageKey>,
+    recover_only: bool,
+    start: impl FnOnce(Arc<Core>, SendingMessage) -> F,
+) -> Result<String>
+where
+    F: Future<Output = Result<String>> + Send + 'static,
+{
+    let Some(key) = key else {
+        return start(state.core.clone(), state.sending.begin(None)).await;
+    };
+    let (mut receipt, sender) = state.starts.reserve(key.clone(), recover_only)?;
+    let mut gate = SendGate::default();
+    if let Some(sender) = sender {
+        let sending = state.sending.begin(Some(key));
+        gate = sending.gate.clone();
+        let mut stopping = state.stopping.clone();
+        let started = start(state.core.clone(), sending);
+        tokio::spawn(async move {
+            let result = tokio::select! {
+                biased;
+                _ = stopping.wait_for(|stopping| *stopping) => {
+                    Err(AgentError::new(ErrorCode::Busy, "Lunee is shutting down"))
+                }
+                result = started => result,
+            };
+            sender.send_replace(Some(result));
+        });
+    }
+    let outcome = gate
+        .unless_cancelled(async {
+            receipt
+                .wait_for(Option::is_some)
+                .await
+                .map(|outcome| outcome.clone())
+                .map_err(|_| delivery_unknown())
+        })
+        .await?;
+    outcome.ok_or_else(delivery_unknown)?
 }
 
 fn delegated(
@@ -439,50 +483,53 @@ async fn call(
             if !recover_only {
                 params.content = with_attachments(core, client, params.content).await?;
             }
-            let (summary, thread) = if let Some(key) = key {
-                let (mut receipt, sender) = state.starts.reserve(key.clone(), recover_only)?;
-                let mut gate = SendGate::default();
-                if let Some(sender) = sender {
-                    let sending = state.sending.begin(Some(key));
-                    gate = sending.gate.clone();
-                    let core = core.clone();
-                    let mut stopping = state.stopping.clone();
-                    tokio::spawn(async move {
-                        let result = tokio::select! {
-                            biased;
-                            _ = stopping.wait_for(|stopping| *stopping) => {
-                                Err(AgentError::new(ErrorCode::Busy, "Lunee is shutting down"))
-                            }
-                            result = start(&core, params, delegation.as_ref(), &sending) => {
-                                result.map(|(summary, _)| summary.id)
-                            }
-                        };
-                        sender.send_replace(Some(result));
-                    });
-                }
-                let outcome = gate
-                    .unless_cancelled(async {
-                        receipt
-                            .wait_for(Option::is_some)
-                            .await
-                            .map(|outcome| outcome.clone())
-                            .map_err(|_| delivery_unknown())
-                    })
-                    .await?;
-                let id = outcome.ok_or_else(delivery_unknown)??;
-                let thread = core.thread(&id).await?;
-                (thread.snapshot(Some(1), false).thread, thread)
-            } else {
-                start(
-                    core,
-                    params,
-                    delegation.as_ref(),
-                    &state.sending.begin(None),
-                )
-                .await?
-            };
+            let id = started(state, key, recover_only, |core, sending| async move {
+                let started = start(&core, params, delegation.as_ref(), &sending).await;
+                started.map(|(summary, _)| summary.id)
+            })
+            .await?;
+            let thread = core.thread(&id).await?;
+            let summary = thread.snapshot(Some(1), false).thread;
             connection.subscribe(summary.id.clone(), thread, 0);
             output(ThreadResult { thread: summary })
+        }
+        "teams.list" => output(core.teams()),
+        "teams.start" => {
+            let mut params: TeamStartParams = parse(params)?;
+            let recover_only = params.recover_only.unwrap_or_default();
+            let key = client_message_key(client, params.client_message_id.take(), recover_only)?;
+            if !recover_only {
+                params.content = with_attachments(core, client, params.content).await?;
+            }
+            let id = started(state, key, recover_only, |core, sending| async move {
+                let TeamStartParams {
+                    team, cwd, content, ..
+                } = params;
+                let result = core
+                    .start_team(team, cwd, content, sending.gate.clone())
+                    .await;
+                sending.log(&core, crate::team::AGENT_ID, &result);
+                result
+            })
+            .await?;
+            let thread = core.thread(&id).await?;
+            let summary = thread.snapshot(Some(1), false).thread;
+            connection.subscribe(id, thread, 0);
+            output(ThreadResult { thread: summary })
+        }
+        "teams.create" => {
+            let params: TeamSetupParams = parse(params)?;
+            output(ThreadResult {
+                thread: core.create_team(&params.thread_id, params.team)?,
+            })
+        }
+        "teams.update" => {
+            let params: TeamSetupParams = parse(params)?;
+            output(core.update_team(&params.thread_id, params.team).await?)
+        }
+        "teams.handoff" => {
+            core.decide_handoff(parse(params)?).await?;
+            empty()
         }
         "threads.handoff" => {
             let mut params: ThreadHandoffParams = parse(params)?;

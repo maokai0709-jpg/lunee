@@ -29,6 +29,8 @@ import type {
   UpdateCheckResult,
   VoiceStatus,
   WorktreesResult,
+  Team,
+  TeamSetup,
 } from "~/api/types";
 import { translate } from "~/i18n";
 import { getDesktopChrome, isLocalDesktopShell, subscribeDesktopChrome } from "~/lib/desktopChrome";
@@ -38,6 +40,7 @@ import { syncPush } from "~/lib/push";
 import { insertBlock } from "~/lib/quote";
 import { emitLspExit, emitLspMessage } from "./lspBus";
 import { emitTerminalExit, emitTerminalOutput } from "./terminalBus";
+import { isTeamThread, TEAM_AGENT_ID } from "~/lib/team";
 import { randomId } from "~/lib/utils";
 import {
   type NotificationKind,
@@ -201,6 +204,8 @@ interface State {
   projects: Project[];
   settings: Settings | null;
   threads: Record<string, ThreadSummary>;
+  /** Members and handoffs of multi-agent sessions, by thread ID. */
+  teams: Record<string, Team>;
   threadsLoaded: boolean;
   /** Threads whose session is being resumed on request. */
   attaching: Record<string, true>;
@@ -453,6 +458,7 @@ export const useStore = create<State>(() => ({
   mobileSidebarOpen: new URLSearchParams(location.search).get("sidebar") === "1",
   drafts: {},
   outgoing: {},
+  teams: {},
   unconfirmedDrafts: {},
   draftNotices: {},
   sideQuestions: {},
@@ -654,6 +660,7 @@ function noticeTransitions(threads: ThreadSummary[]) {
   const notif = resolvedNotificationSettings(get().settings);
   for (const thread of threads) {
     const before = get().threads[thread.id] ?? get().open[thread.id]?.summary;
+    if (thread.parent && isTeamThread(thread.parent.threadId)) continue;
     if (!before || before.status === thread.status || (thread.parent && thread.status !== "awaiting_input")) continue;
     const visible = isThreadVisible(thread.id);
     const shouldAlert = !notif.backgroundOnly || !visible;
@@ -780,12 +787,16 @@ function handleEvent(event: ServerEvent) {
     case "threads.upserted":
       mergeSummaries(event.data.threads);
       break;
+    case "team.updated":
+      set({ teams: { ...get().teams, [event.data.team.threadId]: event.data.team } });
+      break;
     case "thread.completed":
       noticeCompletion(event.data.thread);
       break;
     case "threads.removed": {
       const version = ++summaryVersion;
       const threads = { ...get().threads };
+      const teams = { ...get().teams };
       const unreadCompleted = { ...get().unreadCompleted };
       const sideDrafts = { ...get().sideDrafts };
       const sideQuestions = { ...get().sideQuestions };
@@ -797,6 +808,7 @@ function handleEvent(event: ServerEvent) {
       let unreadChanged = false;
       for (const id of event.data.threadIds) {
         delete threads[id];
+        delete teams[id];
         delete sideDrafts[id];
         delete sideQuestions[id];
         delete open[id];
@@ -812,7 +824,7 @@ function handleEvent(event: ServerEvent) {
           unreadChanged = true;
         }
       }
-      set({ threads, sideDrafts, sideQuestions, drafts, outgoing, draftNotices, unconfirmedDrafts, open, ...(unreadChanged ? { unreadCompleted } : {}) });
+      set({ threads, teams, sideDrafts, sideQuestions, drafts, outgoing, draftNotices, unconfirmedDrafts, open, ...(unreadChanged ? { unreadCompleted } : {}) });
       const removed = new Set(event.data.threadIds);
       const key = event.data.threadIds[0];
       if (key) persistDrafts(key, undefined, removed);
@@ -1006,6 +1018,17 @@ function fetchAgents(refresh: boolean): Promise<AgentInfo[]> {
   return promise;
 }
 
+async function loadTeams() {
+  const { teams } = await client()
+    .request("teams.list", {})
+    .catch((error: unknown) => {
+      // Older hosts have no multi-agent sessions.
+      if (error instanceof RpcFailure && error.code === "not_found") return { teams: [] };
+      throw error;
+    });
+  set({ teams: Object.fromEntries(teams.map((team) => [team.threadId, team])) });
+}
+
 async function loadLists(reloadPrefs = false) {
   const api = client();
   void fetchAgents(false).catch((error) => toast.error(errorMessage(error)));
@@ -1025,7 +1048,7 @@ async function loadLists(reloadPrefs = false) {
     await prefsLoading;
   }
   if (get().connection !== "open") return false;
-  await Promise.all([meta, loadThreads()]);
+  await Promise.all([meta, loadThreads(), loadTeams()]);
   return true;
 }
 
@@ -1406,7 +1429,7 @@ function sidebarOrder() {
   const prefs = usePrefs.getState();
   const hidden = hiddenProjectKeys(projects);
   const disabled = (agentId: string) =>
-    prefs.hideDisabledAgentHistory && settings?.agents[agentId]?.enabled !== true && !filters.agentIds.includes(agentId);
+    prefs.hideDisabledAgentHistory && agentId !== TEAM_AGENT_ID && settings?.agents[agentId]?.enabled !== true && !filters.agentIds.includes(agentId);
   const listed = Object.values(threads)
     .filter(
       (thread) =>
@@ -1741,6 +1764,40 @@ async function submitDraft<T>(
     }
   }
 }
+
+/** Shows a thread that was started from the new-thread page with the draft `key`. */
+function showStarted(thread: ThreadSummary, key: string, tabRoot: string | null | undefined, navigateOnStart: boolean) {
+  if (tabRoot && navigateOnStart) {
+    set({ splitLayouts: renameSplitTab(DRAFT_TAB, `thread:${thread.id}`, findGroupRoot(getTabGroups(), tabRoot)) });
+    addTabToGroup(tabRoot, thread.id);
+  }
+  mergeSummaries([thread]);
+  const sent = get().outgoing[key];
+  if (sent) {
+    set({ outgoing: { ...get().outgoing, [thread.id]: { ...sent, stage: "delivered", after: -1 } } });
+    setTimeout(() => patchOutgoing(thread.id, sent.id, null), DELIVERED_MS);
+  }
+  const route = get().route;
+  if (navigateOnStart && route.view === "new" && newDraftKey(route.projectPath) === key && (route.tabRoot ?? null) === (tabRoot ?? null)) {
+    actions.navigate({ view: "thread", threadId: thread.id });
+  } else if (navigateOnStart && !refs.has(thread.id) && !opening.has(thread.id) && !get().open[thread.id]) {
+    void client().request("threads.close", { threadId: thread.id }).catch(() => undefined);
+  }
+}
+
+/** Puts `thread` where the thread it continues was. */
+function showInPlaceOf(fromThreadId: string, thread: ThreadSummary) {
+  set({ splitLayouts: renameSplitTab(`thread:${fromThreadId}`, `thread:${thread.id}`) });
+  replaceTabInGroups(fromThreadId, thread.id);
+  mergeSummaries([thread]);
+  const route = get().route;
+  if (route.view === "thread" && route.threadId === fromThreadId) {
+    actions.navigate({ view: "thread", threadId: thread.id }, true);
+  } else if (!refs.has(thread.id) && !opening.has(thread.id) && !get().open[thread.id]) {
+    void client().request("threads.close", { threadId: thread.id }).catch(() => undefined);
+  }
+}
+
 /** Each threads.open gets a generation; a late answer to an older request is dropped. */
 const generations = new Map<string, number>();
 /** Views left while the thread was still loading; close its subscription once the open lands. */
@@ -2607,23 +2664,48 @@ export const actions = {
     const { thread } = await submitDraft(key, target, (receipt) =>
       client().request("threads.start", { agentId, cwd, content, options, ...receipt }),
     );
-    if (tabRoot && navigateOnStart) {
-      set({ splitLayouts: renameSplitTab(DRAFT_TAB, `thread:${thread.id}`, findGroupRoot(getTabGroups(), tabRoot)) });
-      addTabToGroup(tabRoot, thread.id);
-    }
-    mergeSummaries([thread]);
-    const sent = get().outgoing[key];
-    if (sent) {
-      set({ outgoing: { ...get().outgoing, [thread.id]: { ...sent, stage: "delivered", after: -1 } } });
-      setTimeout(() => patchOutgoing(thread.id, sent.id, null), DELIVERED_MS);
-    }
-    const route = get().route;
-    if (navigateOnStart && route.view === "new" && newDraftKey(route.projectPath) === key && (route.tabRoot ?? null) === (tabRoot ?? null)) {
-      actions.navigate({ view: "thread", threadId: thread.id });
-    } else if (navigateOnStart && !refs.has(thread.id) && !opening.has(thread.id) && !get().open[thread.id]) {
-      void client().request("threads.close", { threadId: thread.id }).catch(() => undefined);
-    }
+    showStarted(thread, key, tabRoot, navigateOnStart);
     return thread;
+  },
+
+  async startTeam(team: TeamSetup, cwd: string, content: ContentBlock[], tabRoot?: string | null, navigateOnStart = true) {
+    const key = newDraftKey(cwd);
+    const { thread } = await submitDraft(key, JSON.stringify(["team", cwd, team]), (receipt) =>
+      client().request("teams.start", { team, cwd, content, ...receipt }),
+    );
+    showStarted(thread, key, tabRoot, navigateOnStart);
+    return thread;
+  },
+
+  /** Continues a thread as the first member of a multi-agent session, which takes its place. */
+  async createTeam(threadId: string, team: TeamSetup) {
+    const { thread } = await client().request("teams.create", { threadId, team });
+    const { [threadId]: draft, ...drafts } = get().drafts;
+    if (draft) {
+      set({ drafts: { ...drafts, [thread.id]: draft } });
+      persistDrafts(thread.id, threadId);
+    }
+    showInPlaceOf(threadId, thread);
+    return thread;
+  },
+
+  async updateTeam(threadId: string, team: TeamSetup) {
+    const updated = await client().request("teams.update", { threadId, team });
+    set({ teams: { ...get().teams, [threadId]: updated } });
+  },
+
+  async decideHandoff(threadId: string, decision: { to?: string; dismiss?: boolean }) {
+    try {
+      await client().request("teams.handoff", { threadId, dismiss: false, ...decision });
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  },
+
+  /** Sends a visible message of Lunee's own wording, leaving the draft alone. */
+  async sendText(threadId: string, text: string) {
+    if (isSending(get(), threadId) || sendAttempts.has(threadId)) return;
+    await actions.send(threadId, [{ type: "text", text }]).catch((error: unknown) => toast.error(errorMessage(error)));
   },
 
   async handoff(fromThreadId: string, agentId: string, content: ContentBlock[], options: Record<string, string>) {
@@ -2631,15 +2713,7 @@ export const actions = {
     const { thread } = await submitDraft(fromThreadId, target, (receipt) =>
       client().request("threads.handoff", { fromThreadId, agentId, content, options, ...receipt }),
     );
-    set({ splitLayouts: renameSplitTab(`thread:${fromThreadId}`, `thread:${thread.id}`) });
-    replaceTabInGroups(fromThreadId, thread.id);
-    mergeSummaries([thread]);
-    const route = get().route;
-    if (route.view === "thread" && route.threadId === fromThreadId) {
-      actions.navigate({ view: "thread", threadId: thread.id }, true);
-    } else if (!refs.has(thread.id) && !opening.has(thread.id) && !get().open[thread.id]) {
-      void client().request("threads.close", { threadId: thread.id }).catch(() => undefined);
-    }
+    showInPlaceOf(fromThreadId, thread);
     return thread;
   },
 

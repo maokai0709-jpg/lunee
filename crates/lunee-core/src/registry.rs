@@ -5,7 +5,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
     time::{Duration, Instant},
 };
@@ -29,6 +29,8 @@ mod detection;
 pub struct Registry {
     agents: BTreeMap<String, Arc<Entry>>,
     pub(crate) history_paths: BTreeMap<String, Vec<PathBuf>>,
+    /// Runs multi-agent sessions. Left out of `all`, since it is no agent the user chooses.
+    team: OnceLock<Arc<Entry>>,
 }
 
 struct Entry {
@@ -50,25 +52,16 @@ impl Registry {
         let mut registry = Self::default();
         for agent in agents {
             let id = agent.id().to_owned();
-            if id.is_empty() || id.contains(':') || registry.agents.contains_key(&id) {
+            if id.is_empty()
+                || id == crate::team::AGENT_ID
+                || id.contains(':')
+                || registry.agents.contains_key(&id)
+            {
                 return Err(crate::bad_request(format!(
                     "Invalid or duplicate agent id: {id}"
                 )));
             }
-            registry.agents.insert(
-                id,
-                Arc::new(Entry {
-                    agent,
-                    access: Arc::new(RwLock::new(())),
-                    activity: Mutex::new(Activity {
-                        warm_since: Instant::now(),
-                        last_release: None,
-                        in_use: false,
-                        release_requested: false,
-                    }),
-                    retired: AtomicBool::new(false),
-                }),
-            );
+            registry.agents.insert(id, Arc::new(Entry::new(agent)));
         }
         Ok(registry)
     }
@@ -112,6 +105,7 @@ impl Registry {
         current: &Settings,
     ) -> Result<(Self, Self)> {
         let mut next = Self::from_settings(current)?;
+        next.team.clone_from(&self.team);
         let mut retired = Self::default();
         for (id, entry) in &self.agents {
             let old_custom = previous
@@ -156,6 +150,7 @@ impl Registry {
         let fresh = Self::from_settings(settings)?;
         let mut next = Self::default();
         next.history_paths.clone_from(&self.history_paths);
+        next.team.clone_from(&self.team);
         let mut retired = Self::default();
         let mut replaced = false;
         for (id, entry) in &self.agents {
@@ -184,9 +179,19 @@ impl Registry {
         Ok(Some((next, retired)))
     }
 
+    pub(crate) fn set_team(&self, agent: Arc<dyn Agent>) {
+        self.team.get_or_init(|| Arc::new(Entry::new(agent)));
+    }
+
+    fn entry(&self, id: &str) -> Option<&Arc<Entry>> {
+        if id == crate::team::AGENT_ID {
+            return self.team.get();
+        }
+        self.agents.get(id)
+    }
+
     pub fn get(&self, id: &str) -> Result<Arc<dyn Agent>> {
-        self.agents
-            .get(id)
+        self.entry(id)
             .map(|entry| entry.agent.clone())
             .ok_or_else(|| {
                 AgentError::new(
@@ -221,7 +226,7 @@ impl Registry {
                 format!("Agent configuration changed: {id}"),
             )
         };
-        let entry = self.agents.get(id).ok_or_else(unavailable)?;
+        let entry = self.entry(id).ok_or_else(unavailable)?;
         let guard = entry.access.clone().read_owned().await;
         if entry.retired.load(Ordering::Acquire) {
             return Err(unavailable());
@@ -310,6 +315,20 @@ impl Registry {
 }
 
 impl Entry {
+    fn new(agent: Arc<dyn Agent>) -> Self {
+        Self {
+            agent,
+            access: Arc::new(RwLock::new(())),
+            activity: Mutex::new(Activity {
+                warm_since: Instant::now(),
+                last_release: None,
+                in_use: false,
+                release_requested: false,
+            }),
+            retired: AtomicBool::new(false),
+        }
+    }
+
     async fn release(&self) {
         if tokio::time::timeout(Duration::from_secs(5), self.agent.shutdown())
             .await

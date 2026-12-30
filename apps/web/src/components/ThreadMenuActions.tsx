@@ -3,6 +3,7 @@ import type { ThreadSummary } from "~/api/types";
 import { useT } from "~/i18n";
 import { copyThreadAsMarkdown } from "~/lib/exportThread";
 import { managementOf, resumeCommand } from "~/lib/sessionManagement";
+import { useAgentName } from "./AgentIcon";
 import { copyText } from "~/lib/utils";
 import { usePrefs } from "~/state/prefs";
 import { actions, useCanManageHost, useIsLocalDesktop, useStore } from "~/state/store";
@@ -21,7 +22,7 @@ export function copyThreadMarkdown(thread: ThreadSummary, agentName: string, t: 
 
 export function ThreadCopyMarkdownMenuItem({ thread }: { thread: ThreadSummary }) {
   const t = useT();
-  const agentName = useStore((s) => s.agents.find((agent) => agent.id === thread.agentId)?.name) ?? thread.agentId;
+  const agentName = useAgentName(thread.agentId);
   return (
     <MenuItem onClick={() => copyThreadMarkdown(thread, agentName, t)}>
       <CopyIcon />

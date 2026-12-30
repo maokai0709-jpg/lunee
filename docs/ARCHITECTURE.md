@@ -30,7 +30,7 @@ Lunee writes under `~/.lunee` (`LUNEE_HOME` overrides), and in the quick chat an
 
 - `core.lock`: an operating system lock held for the lifetime of the core. Each data directory has one owner. To run a desktop or CLI build alongside another core, give each a different `LUNEE_HOME`.
 - `config.json`: `Settings` from `lunee-proto`.
-- `state.json`: local bootstrap token, session token hashes, paired devices and their push subscriptions, the push signing key, per-device preferences, thread and project overlays, cached agent options, official rate-limit snapshots, the folders chosen in Settings → Storage (`locations`), and the desktop window's last position, size and maximized state (`window`).
+- `state.json`: local bootstrap token, session token hashes, paired devices and their push subscriptions, the push signing key, per-device preferences, thread and project overlays, multi-agent sessions, cached agent options, official rate-limit snapshots, the folders chosen in Settings → Storage (`locations`), and the desktop window's last position, size and maximized state (`window`).
 - `index.db`: thread index and full-text search. Disposable; rebuilt from the agents' stores. Hourly upkeep rebuilds the file when at least 64 MiB and a quarter of it are free pages. When it cannot open, the core runs on an in-memory index and reports why in `AppInfo.indexError`.
 - `raw/<sha256(thread-id)>.jsonl`: wire log of each session attached in Lunee (4 MiB per-session ring cap preserving the launch/handshake prefix; `spawn` env values and Codex `config/read` replies redacted). Hourly upkeep keeps the files changed in the last 7 days within 32 MiB, newest first; `storage.clearDiagnostics` removes them all. A session's log, title, archive and pin overlays go when an authoritative listing of its agent no longer has it.
 - `attachments/<sha256(device)>/<id>`: images attached to drafts. A message refers to them by id and the core puts the image in before the agent sees it, so WebSocket messages stay small and drafts keep their images across restarts. The client drops an image once it is sent or removed from its draft. Hourly upkeep removes the rest after 14 days and those of unpaired devices, and the folder is held to 256 MiB, oldest out first.
@@ -188,6 +188,14 @@ A link sets `ThreadSummary.parent` on the child and adds the child to `ToolCall.
 Matching prefers exact evidence, then prompts, then matching directories and execution windows. Known timestamps rule out a child that started before the parent call. Ambiguous matches at the strongest tier stay unlinked unless the native store identifies a parent. Native sub-agent sessions appear under their parents when that relationship is available. Inline sidechains remain timeline items.
 
 `lunee threads` lists indexed roots, including archived roots. `lunee threads --children-of <id>` lists children. `lunee threads --search <phrase>` searches titles and messages. Both leave out automated and internal sessions unless `--include-internal` is given. `lunee links` lists the tier and both thread IDs and titles.
+
+## Multi-agent sessions
+
+A multi-agent session is a thread of the built-in agent `team` (`team.rs`). It has no process and no messages of its own: each member is an ordinary thread, linked to it as a child, and its events reach the team through a tap on that thread. IDs of items, turns and requests are the member's thread ID, `#`, and the ID there. Queue, interrupt, requests, archive and paging are those of any thread. `state.json` keeps the members, the rules, the waiting handoff and the order of the last 500 messages, and drops them with the session.
+
+- A message goes to the one member it names with `@role`, else to the member that worked last. Its session starts with the first message to it. Lunee appends the text after `[Lunee team context]`: the member's role and duty, the other members, and what was said since its last turn (user messages and final answers, at most 40,000 characters, with a note when something was left out). Rules go along at first and after they changed. A slash command goes out alone.
+- A reply hands work on when a line outside code blocks starts with another member's `@role`. The next member gets the text from there on as `Handoff from <role>:`. It waits for the user before the first handoff to a member that may change files, with `askEach`, after six handoffs since the user's last message, and when the name is unknown or several are named. After an interrupt, an error or with a queued user message nothing is handed on. A restart never hands work on.
+- "Does not change files" is an instruction. The page also selects the agent's own read-only mode when it has one.
 
 ## Server and remote access
 

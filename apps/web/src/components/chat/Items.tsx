@@ -32,6 +32,7 @@ import { flushSync } from "react-dom";
 import type { ConfigOption, Item, ItemOf, ToolKind } from "~/api/types";
 import { htmlLangTag, type Translate, useLang, useT } from "~/i18n";
 import { basename, clockTime, formatCostUsd, formatCountdown, formatCredits, formatDuration, formatTokens, fullDateTime } from "~/lib/format";
+import { splitTeamText } from "~/lib/team";
 import { cn, copyText } from "~/lib/utils";
 import { actions, useStore } from "~/state/store";
 import { AgentIcon } from "../AgentIcon";
@@ -138,8 +139,11 @@ export const UserMessage = memo(function UserMessage({
   onEdit,
   editLabel,
   onRewindFiles,
+  recipient,
 }: {
   item: ItemOf<"user_message">;
+  /** The member of a multi-agent session the message went to. */
+  recipient?: string;
   onEdit?: () => void;
   editLabel?: string;
   onRewindFiles?: () => void;
@@ -149,8 +153,10 @@ export const UserMessage = memo(function UserMessage({
   const editText = editLabel ?? t("history.rollback");
   const rawText = item.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
   const handoff = parseHandoffBlock(rawText);
-  const text = handoff ? handoff.rest : rawText;
+  const said = splitTeamText(handoff ? handoff.rest : rawText);
+  const { text } = said;
   const [showHandoffContext, setShowHandoffContext] = useState(false);
+  const [showTeamContext, setShowTeamContext] = useState(false);
   const images = item.content.filter((block) => block.type === "image");
   const files = item.content.filter((block) => block.type === "file");
   return (
@@ -177,6 +183,11 @@ export const UserMessage = memo(function UserMessage({
             </pre>
           ) : null}
         </div>
+      ) : null}
+      {recipient ? (
+        <p className="pe-1 text-xs text-muted-foreground">
+          {said.from ? t("team.handedOver", { from: said.from, to: recipient }) : t("team.sendTo", { role: recipient })}
+        </p>
       ) : null}
       {images.length > 0 ? (
         <div className="flex max-w-[80%] flex-wrap justify-end gap-1.5">
@@ -215,6 +226,21 @@ export const UserMessage = memo(function UserMessage({
             </div>
           ) : null}
         </div>
+      ) : null}
+      {said.context && showTeamContext ? (
+        <pre className="max-h-64 w-full overflow-auto rounded-lg border border-border/60 bg-muted/40 p-2.5 text-[11px] whitespace-pre-wrap text-muted-foreground">
+          {said.context}
+        </pre>
+      ) : null}
+      {said.context ? (
+        <button
+          type="button"
+          aria-expanded={showTeamContext}
+          onClick={() => setShowTeamContext((v) => !v)}
+          className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          {t("team.rulesTitle")}
+        </button>
       ) : null}
       <div className="flex items-center gap-1.5 pe-1 text-xs tabular-nums text-muted-foreground opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
         <span>{clockTime(item.ts)}</span>

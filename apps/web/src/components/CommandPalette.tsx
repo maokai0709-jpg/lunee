@@ -32,6 +32,7 @@ import { exportThreadAsMarkdown } from "~/lib/exportThread";
 import { canAttach, copyThreadMarkdown } from "./ThreadMenuActions";
 import { relativeTime, samePath } from "~/lib/format";
 import { binding, formatShortcut } from "~/lib/keyboard";
+import { isTeamThread } from "~/lib/team";
 import { cn } from "~/lib/utils";
 import { setTheme, setThemeId, usePrefs } from "~/state/prefs";
 import { BUILT_IN_THEMES, type BuiltInTheme, type CustomTheme, resolveTheme } from "~/styles/themes";
@@ -187,7 +188,7 @@ export function CommandPalette() {
 
   const sections = useMemo(() => {
     const where = (thread: ThreadSummary) => {
-      const agent = agents.find((a) => a.id === thread.agentId)?.name ?? thread.agentId;
+      const agent = isTeamThread(thread.id) ? t("team.name") : (agents.find((a) => a.id === thread.agentId)?.name ?? thread.agentId);
       const matched = thread.cwd ? projects.find((p) => samePath(p.path, thread.cwd)) : undefined;
       const place =
         isQuickChatFolder(thread.cwd, projects, app)

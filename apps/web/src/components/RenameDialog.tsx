@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useT } from "~/i18n";
 import { managementOf } from "~/lib/sessionManagement";
 import { actions, useStore } from "~/state/store";
+import { useAgentName } from "./AgentIcon";
 import { Button } from "./ui/button";
 import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "./ui/overlay";
 import { Input } from "./ui/primitives";
@@ -21,7 +22,7 @@ export function RenameDialog({
 }) {
   const t = useT();
   const agents = useStore((s) => s.agents);
-  const agent = agents.find((candidate) => candidate.id === agentId)?.name ?? agentId;
+  const agent = useAgentName(agentId);
   const native = managementOf(agents, agentId).rename;
   const [value, setValue] = useState(title);
   useEffect(() => {

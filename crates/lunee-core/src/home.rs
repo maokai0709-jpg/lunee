@@ -50,6 +50,9 @@ pub(crate) struct State {
     pub command: Option<CommandEndpoint>,
     pub devices: BTreeMap<String, Device>,
     pub threads: BTreeMap<String, ThreadOverlay>,
+    /// Multi-agent sessions by thread id. Each goes away when its thread is deleted.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub teams: BTreeMap<String, crate::team::Record>,
     pub projects: BTreeMap<String, ProjectOverlay>,
     pub options: BTreeMap<String, AgentOptionsResult>,
     pub prefs: BTreeMap<String, serde_json::Value>,

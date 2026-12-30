@@ -5,6 +5,7 @@ import type { ThreadTurn } from "~/api/bindings/ThreadTurn";
 import type { ConfigOption, ContentBlock, Item, ItemOf, RewindFilesResult } from "~/api/types";
 import { type MessageKey, type Translate, useT } from "~/i18n";
 import { formatDuration, samePath } from "~/lib/format";
+import { speakerOf } from "~/lib/team";
 import { cn } from "~/lib/utils";
 import { actions, isCatalogStub, newDraftKey, shownOutgoing, timelineThread, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
@@ -16,6 +17,7 @@ import { DotLoader, Spinner } from "../ui/primitives";
 import { focusComposer } from "./Composer";
 import { isNativeForkTurnId, resolveMessageEditActions } from "./historyEdit";
 import { ThreadCwdContext, UnobservedCallsContext } from "./threadContext";
+import { AgentIcon } from "../AgentIcon";
 import { AnswerFooter, AgentMessage, NoticeRow, PlanCard, Reasoning, RequestItem, ToolCallRow, TurnEnd, UserMessage } from "./Items";
 import { OutgoingMessage } from "./OutgoingMessage";
 import { SelectionActions } from "./SelectionActions";
@@ -321,6 +323,7 @@ function ItemView({
   onEdit,
   editLabel,
   onRewindFiles,
+  recipient,
 }: {
   item: Item;
   threadId: string;
@@ -333,10 +336,11 @@ function ItemView({
   onEdit?: () => void;
   editLabel?: string;
   onRewindFiles?: () => void;
+  recipient?: string;
 }) {
   switch (item.type) {
     case "user_message":
-      return <UserMessage item={item} onEdit={onEdit} editLabel={editLabel} onRewindFiles={onRewindFiles} />;
+      return <UserMessage item={item} onEdit={onEdit} editLabel={editLabel} onRewindFiles={onRewindFiles} recipient={recipient} />;
     case "agent_message":
       return <AgentMessage item={item} />;
     case "reasoning":
@@ -596,12 +600,31 @@ const TimelineRows = memo(function TimelineRows({ rows, model, items, threadId, 
   }, [items]);
 
   const outgoing = useStore((s) => isPrimary && !!shownOutgoing(s, threadId));
+  const team = useStore((s) => s.teams[threadId]);
+  /** Who speaks from this row on, where that changes. */
+  const speakerAt = (index: number) => {
+    const row = segments[index]!;
+    const id = row.kind === "item" ? row.item.id : row.items[0]!.id;
+    if (!team || (row.kind === "item" && (row.item.type === "user_message" || row.item.type === "turn_end"))) return null;
+    const speaker = speakerOf(team, id);
+    const previous = segments[index - 1];
+    if (!speaker || !previous) return speaker;
+    const before = previous.kind === "item" ? previous.item : previous.items[0]!;
+    return before.type !== "user_message" && speakerOf(team, before.id)?.role === speaker.role ? null : speaker;
+  };
   const showWorkingRow = working && !outgoing && rows.at(-1) === model.segments.at(-1);
 
   return (
     <ThreadCwdContext value={cwd}>
       <UnobservedCallsContext value={unobservedBefore}>
         {segments.map((current, index) => {
+          const speaker = speakerAt(index);
+          const label = speaker ? (
+            <div data-speaker className="mb-1 flex items-center gap-1.5 px-0.5 text-xs font-medium text-muted-foreground">
+              <AgentIcon agentId={speaker.agentId} className="size-3.5" />
+              {speaker.role}
+            </div>
+          ) : null;
           if (current.kind !== "item") {
             return (
               <div
@@ -610,6 +633,7 @@ const TimelineRows = memo(function TimelineRows({ rows, model, items, threadId, 
                 data-group-items={current.items.map((entry) => entry.id).join("\n")}
                 className={spacing(segments[index - 1], current)}
               >
+                {label}
                 <WorkGroup items={current.items} live={current.live} threadId={threadId} />
               </div>
             );
@@ -641,8 +665,10 @@ const TimelineRows = memo(function TimelineRows({ rows, model, items, threadId, 
               : undefined;
           return (
             <div key={item.id} data-item-id={item.id} data-row-id={item.id} className={spacing(segments[index - 1], current)}>
+              {label}
               <ItemView
                 item={item}
+                recipient={isUser ? speakerOf(team, item.id)?.role : undefined}
                 threadId={threadId}
                 answerText={item.type === "turn_end" ? answers.ends.get(item.id) : undefined}
                 turn={turns.get(item.id)}
@@ -956,6 +982,8 @@ function ScrollingTimeline({
   const outgoing = useStore((s) => (isPrimary ? shownOutgoing(s, threadId) : null));
   const agentName = useStore((s) => {
     const agentId = (s.threads[threadId] ?? s.open[threadId]?.summary)?.agentId;
+    const team = s.teams[threadId];
+    if (team) return team.members.find((member) => member.id === team.current)?.role ?? "";
     return s.agents.find((agent) => agent.id === agentId)?.name ?? agentId ?? "";
   });
   const scrollerRef = useRef<HTMLDivElement>(null);

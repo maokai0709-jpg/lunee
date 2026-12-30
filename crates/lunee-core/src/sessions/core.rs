@@ -285,6 +285,16 @@ impl Core {
         params: ThreadStartParams,
         gate: SendGate,
     ) -> Result<(ThreadSummary, Arc<Thread>)> {
+        self.start_with(params, gate, true).await
+    }
+
+    /// `title_wanted` is false when nobody needs a title written for the new thread.
+    pub(crate) async fn start_with(
+        self: &Arc<Self>,
+        params: ThreadStartParams,
+        gate: SendGate,
+        title_wanted: bool,
+    ) -> Result<(ThreadSummary, Arc<Thread>)> {
         self.check_agent_enabled(&params.agent_id)?;
         let registry = self.registry();
         let agent = registry.get(&params.agent_id)?;
@@ -388,7 +398,8 @@ impl Core {
         let mut state = Timeline::new(summary.clone());
         state.initial_options = initial_options;
         state.options_before = options_before;
-        let auto_title = self.home.settings().auto_title
+        let auto_title = title_wanted
+            && self.home.settings().auto_title
             && agent
                 .snapshot()
                 .is_some_and(|info| info.capabilities.session_management.auto_title);

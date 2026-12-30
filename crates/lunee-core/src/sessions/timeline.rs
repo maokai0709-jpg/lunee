@@ -86,6 +86,7 @@ impl Timeline {
             history_reload_needed: false,
             side_question_pending: false,
             side_answers: Vec::new(),
+            tap: None,
             session_items: false,
             tool_updates: HashMap::new(),
         }
@@ -978,6 +979,9 @@ impl Timeline {
             self.events.pop_front();
         }
         self.events.push_back(event.clone());
+        if let Some(tap) = &self.tap {
+            let _ = tap.send(event.clone());
+        }
         core.broadcast(event);
     }
 

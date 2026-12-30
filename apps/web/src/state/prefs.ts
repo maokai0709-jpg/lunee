@@ -1,8 +1,9 @@
 import { create } from "zustand";
 import { addTabToGroupMap, closeTabInGroupsMap, removeThreadFromGroupsMap, replaceTabInGroupsMap, sanitizeTabGroups, setGroupActiveTab, type TabGroupsMap } from "./tabGroups";
-import type { ThreadSource } from "~/api/types";
+import type { TeamMember, ThreadSource } from "~/api/types";
 import { setDesktopZoom } from "~/lib/desktopChrome";
 import { cssFontFamilies, DEFAULT_MONO_FONT_STACK, DEFAULT_SANS_FONT_STACK } from "~/lib/fonts";
+import { MAX_MEMBERS, MIN_MEMBERS } from "~/lib/team";
 import {
   type CustomTheme,
   type ThemeMode,
@@ -104,6 +105,14 @@ export interface SessionPreset {
   options?: Record<string, string>;
 }
 
+/** Members of a multi-agent session the user saved under a name. */
+export interface TeamPreset {
+  id: string;
+  name: string;
+  members: Pick<TeamMember, "role" | "duty" | "agentId" | "options" | "readOnly">[];
+  askEach: boolean;
+}
+
 export interface AgentOptionMemory {
   model?: string;
   options?: Record<string, string>;
@@ -175,6 +184,7 @@ export interface PrefsData {
   hostNames?: Record<string, string>;
   /** Lightweight session launch presets (no system prompts, MCP, or tool lists). */
   sessionPresets?: SessionPreset[];
+  teamPresets?: TeamPreset[];
   /** Per-sidebar-item tab groups (root thread ID -> ordered tabs & active tab). */
   tabGroups?: TabGroupsMap;
 }
@@ -416,6 +426,30 @@ function sanitizeSessionPresets(value: unknown): SessionPreset[] {
   return out;
 }
 
+function sanitizeTeamPresets(value: unknown): TeamPreset[] {
+  if (!Array.isArray(value)) return [];
+  const out: TeamPreset[] = [];
+  for (const raw of value) {
+    const item = raw as Partial<TeamPreset> | null;
+    if (typeof item?.id !== "string" || typeof item.name !== "string" || !Array.isArray(item.members)) continue;
+    const name = item.name.trim().slice(0, 48);
+    const members = item.members
+      .filter((member) => typeof member?.role === "string" && typeof member.agentId === "string")
+      .slice(0, MAX_MEMBERS)
+      .map((member) => ({
+        role: member.role,
+        duty: typeof member.duty === "string" ? member.duty : "",
+        agentId: member.agentId,
+        options: Object.fromEntries(Object.entries(member.options ?? {}).filter((entry) => typeof entry[1] === "string")),
+        readOnly: member.readOnly === true,
+      }));
+    if (!name || members.length < MIN_MEMBERS || out.some((preset) => preset.id === item.id)) continue;
+    out.push({ id: item.id, name, members, askEach: item.askEach === true });
+    if (out.length >= MAX_SESSION_PRESETS) break;
+  }
+  return out;
+}
+
 function sanitizeRecentHosts(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
@@ -496,6 +530,7 @@ interface UiPrefs {
   recentHosts: string[];
   hostNames: Record<string, string>;
   sessionPresets: SessionPreset[];
+  teamPresets: TeamPreset[];
   tabGroups: TabGroupsMap;
   systemDark: boolean;
 }
@@ -547,6 +582,7 @@ function derived(prefs: PrefsData): UiPrefs {
     recentHosts: sanitizeRecentHosts(prefs.recentHosts),
     hostNames: sanitizeHostNames(prefs.hostNames),
     sessionPresets: sanitizeSessionPresets(prefs.sessionPresets),
+    teamPresets: sanitizeTeamPresets(prefs.teamPresets),
     tabGroups: sanitizeTabGroups(prefs.tabGroups),
     systemDark: media.matches,
   };
@@ -899,6 +935,18 @@ export function removeSessionPreset(id: string) {
   const next = usePrefs.getState().sessionPresets.filter((p) => p.id !== id);
   savePrefs({ sessionPresets: next }, true);
   usePrefs.setState({ sessionPresets: next });
+}
+
+export function saveTeamPreset(preset: TeamPreset) {
+  const next = sanitizeTeamPresets([preset, ...usePrefs.getState().teamPresets.filter((p) => p.name !== preset.name)]);
+  savePrefs({ teamPresets: next }, true);
+  usePrefs.setState({ teamPresets: next });
+}
+
+export function removeTeamPreset(id: string) {
+  const next = usePrefs.getState().teamPresets.filter((p) => p.id !== id);
+  savePrefs({ teamPresets: next }, true);
+  usePrefs.setState({ teamPresets: next });
 }
 
 function normCwd(cwd: string | null | undefined) {

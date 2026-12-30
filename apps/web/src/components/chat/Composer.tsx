@@ -1,8 +1,8 @@
 import { ContextRingButton, ContextWindowPicker } from "./ContextControls";
-import { AlertTriangleIcon, AppWindowIcon, InfoIcon, FileIcon, ImagePlusIcon, PlusIcon, PuzzleIcon, SlashIcon, SlidersHorizontalIcon, SparklesIcon, UsersIcon, XIcon } from "lucide-react";
+import { AlertTriangleIcon, AppWindowIcon, InfoIcon, FileIcon, ImagePlusIcon, PlusIcon, PuzzleIcon, SlashIcon, SlidersHorizontalIcon, SparklesIcon, UserPlusIcon, UsersIcon, XIcon } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { client } from "~/api/client";
-import type { AgentInfo, ConfigOption, ContentBlock, MentionKind, MentionTarget, QueuedMessage, SlashCommand, ThreadUsage } from "~/api/types";
+import type { AgentInfo, ConfigOption, ContentBlock, MentionKind, MentionTarget, QueuedMessage, SlashCommand, TeamMember, ThreadUsage } from "~/api/types";
 import { useT } from "~/i18n";
 import { extractContextTerms } from "~/lib/audioRecorder";
 import { basename, contextLevel } from "~/lib/format";
@@ -15,6 +15,7 @@ import type { DraftAttachment } from "~/state/draftStorage";
 import { actions, emptyDraft, isSending, nextAttachmentId, shownOutgoing, useStore } from "~/state/store";
 import { addAttachment, AttachmentError, IMAGE_TYPES, MAX_FILE_BYTES, MAX_IMAGE_BYTES, MAX_MESSAGE_IMAGE_BYTES, removeAttachment, uploadFile } from "~/api/attachments";
 import { errorMessage, toast } from "~/state/toast";
+import { AgentIcon } from "../AgentIcon";
 import { usePaneFocused } from "../splitPaneContext";
 import { Menu, MenuItem, MenuItemHint, MenuPopup, MenuTrigger, Popover, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
@@ -35,11 +36,12 @@ function sideQuestionOf(text: string) {
 /** `@` offers files and the agent's own mention targets, such as Codex skills. */
 type Trigger = { kind: "mention" | "command"; query: string; start: number; end: number };
 
-function findTrigger(text: string, caret: number): Trigger | null {
+function findTrigger(text: string, caret: number, members: boolean): Trigger | null {
   const before = text.slice(0, caret);
   const command = /^\/(\S*)$/.exec(before);
   if (command) return { kind: "command", query: command[1]!, start: 0, end: caret };
-  const mention = /(^|\s)@([^\s@]*)$/.exec(before);
+  // Members can be named right after a word of a language written without spaces.
+  const mention = (members ? /(^|[^A-Za-z0-9_./-])@([^\s@]*)$/ : /(^|\s)@([^\s@]*)$/).exec(before);
   if (mention) return { kind: "mention", query: mention[2]!, start: caret - mention[2]!.length - 1, end: caret };
   return null;
 }
@@ -56,7 +58,7 @@ function stillMatches(path: string, query: string) {
   return true;
 }
 
-type Suggestion = { key: string; kind: "command" | "file" | MentionKind; label: string; detail: string; insert: string; path?: string };
+type Suggestion = { key: string; kind: "command" | "file" | "member" | MentionKind; label: string; detail: string; insert: string; path?: string; agentId?: string };
 
 const targetCache = new Map<string, { at: number; targets: Promise<MentionTarget[]> }>();
 
@@ -201,6 +203,9 @@ export interface ComposerProps {
   onSideQuestion?: (question: string) => boolean;
   /** Turns the message box into a task for another agent. */
   onDelegate?: () => void;
+  /** Members `@` offers before files. */
+  members?: TeamMember[];
+  onAddMember?: () => void;
   onStop?: () => void;
   queue?: QueuedMessage[];
   onCancelQueued?: (queueId: string) => void;
@@ -421,6 +426,9 @@ export function Composer(props: ComposerProps) {
         }));
     }
     const query = trigger.query.toLowerCase();
+    const members = (props.members ?? [])
+      .filter((member) => member.role.toLowerCase().includes(query))
+      .map((member): Suggestion => ({ key: `member:${member.id}`, kind: "member", label: member.role, detail: member.duty, insert: `@${member.role} `, agentId: member.agentId }));
     const available = targets.key === targetKey ? targets.list : [];
     const skills = rankTargets(available, query, query ? 30 : 6).map(
       (target): Suggestion => ({
@@ -433,12 +441,13 @@ export function Composer(props: ComposerProps) {
     );
     const mentionOrder: Record<MentionKind, number> = { skill: 0, plugin: 1, app: 2 };
     return [
+      ...members,
       ...skills.sort((a, b) => mentionOrder[a.kind as MentionKind] - mentionOrder[b.kind as MentionKind]),
       ...(files.cwd === props.cwd ? files.paths.filter((path) => stillMatches(path, trigger.query)) : []).map(
         (path): Suggestion => ({ key: `file:${path}`, kind: "file", label: basename(path), detail: path, insert: `@${path} `, path }),
       ),
     ];
-  }, [trigger, props.commands, files, props.cwd, targets, targetKey]);
+  }, [trigger, props.commands, props.members, files, props.cwd, targets, targetKey]);
   const highlight = Math.max(0, suggestions.findIndex((suggestion) => suggestion.key === highlightKey));
 
   const listRef = useRef<HTMLDivElement>(null);
@@ -448,7 +457,7 @@ export function Composer(props: ComposerProps) {
   }, [highlight, suggestions]);
 
   const updateTrigger = (text: string, caret: number) => {
-    const next = findTrigger(text, caret);
+    const next = findTrigger(text, caret, !!props.members);
     setTrigger(next);
     if (next?.kind !== trigger?.kind || next?.query !== trigger?.query) setHighlightKey(null);
   };
@@ -473,7 +482,7 @@ export function Composer(props: ComposerProps) {
 
   const openTrigger = (next: string, caret: number) => {
     setDraft(next);
-    setTrigger(findTrigger(next, caret));
+    setTrigger(findTrigger(next, caret, !!props.members));
     setHighlightKey(null);
     requestAnimationFrame(() => {
       textareaRef.current?.focus();
@@ -854,7 +863,7 @@ export function Composer(props: ComposerProps) {
                   <Fragment key={suggestion.key}>
                     {index === 0 || suggestions[index - 1]!.kind !== suggestion.kind ? (
                       <div role="presentation" className={cn("px-2 pb-1 text-xs font-medium text-muted-foreground", index === 0 ? "pt-1" : "pt-2")}>
-                        {suggestion.kind === "command" ? t("composer.commands") : suggestion.kind === "skill" ? t("composer.skills") : suggestion.kind === "plugin" ? t("composer.plugins") : suggestion.kind === "app" ? t("composer.apps") : t("composer.files")}
+                        {suggestion.kind === "command" ? t("composer.commands") : suggestion.kind === "member" ? t("team.members") : suggestion.kind === "skill" ? t("composer.skills") : suggestion.kind === "plugin" ? t("composer.plugins") : suggestion.kind === "app" ? t("composer.apps") : t("composer.files")}
                       </div>
                     ) : null}
                     <button
@@ -869,6 +878,8 @@ export function Composer(props: ComposerProps) {
                     >
                       {suggestion.kind === "command" ? (
                         <SlashIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                      ) : suggestion.kind === "member" ? (
+                        <AgentIcon agentId={suggestion.agentId!} className="size-3.5" />
                       ) : suggestion.kind === "skill" ? (
                         <SparklesIcon className="size-3.5 shrink-0 text-muted-foreground" />
                       ) : suggestion.kind === "plugin" ? (
@@ -1058,6 +1069,12 @@ export function Composer(props: ComposerProps) {
                   <MenuItem disabled={props.readOnly} onClick={props.onDelegate}>
                     <UsersIcon />
                     <span className="min-w-0 flex-1 truncate">{t("delegate.menu")}</span>
+                  </MenuItem>
+                ) : null}
+                {props.onAddMember ? (
+                  <MenuItem onClick={props.onAddMember}>
+                    <UserPlusIcon />
+                    <span className="min-w-0 flex-1 truncate">{t("team.addMember")}</span>
                   </MenuItem>
                 ) : null}
               </MenuPopup>

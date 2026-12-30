@@ -2,6 +2,7 @@ import { ArchiveIcon } from "lucide-react";
 import { useEffect, useMemo } from "react";
 import type { ThreadSummary } from "~/api/types";
 import { useT } from "~/i18n";
+import { isTeamThread } from "~/lib/team";
 import { actions, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { AgentIcon } from "../AgentIcon";
@@ -26,7 +27,7 @@ export function DelegatedTrack({ summary }: { summary: ThreadSummary }) {
     if (hasChildren) void actions.fetchChildren(summary.id).catch((error: unknown) => toast.error(errorMessage(error)));
   }, [summary.id, hasChildren]);
 
-  if (children.length === 0) return null;
+  if (children.length === 0 || isTeamThread(summary.id)) return null;
   return (
     <ul
       aria-label={t("delegate.track")}

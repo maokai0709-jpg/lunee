@@ -90,6 +90,9 @@ pub enum ServerEvent {
     ThreadsUpserted { threads: Vec<ThreadSummary> },
     #[serde(rename = "threads.removed")]
     ThreadsRemoved { thread_ids: Vec<String> },
+    /// Full replacement of one team.
+    #[serde(rename = "team.updated")]
+    TeamUpdated { team: Team },
     #[serde(rename = "agents.updated")]
     AgentsUpdated { agents: Vec<AgentInfo> },
     #[serde(rename = "agents.changed")]
@@ -580,6 +583,141 @@ pub struct ThreadDelegateParams {
     pub client_message_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recover_only: Option<bool>,
+}
+
+/// One member of a multi-agent session. Each has its own native session, started when it is first
+/// addressed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, optional_fields)]
+pub struct TeamMember {
+    /// Assigned by the core. An unknown or missing id in `teams.update` adds a member.
+    #[serde(default)]
+    pub id: String,
+    /// The name `@` uses, unique in the team.
+    pub role: String,
+    #[serde(default)]
+    pub duty: String,
+    pub agent_id: String,
+    #[serde(default)]
+    pub options: BTreeMap<String, String>,
+    /// The member is told not to change files. Only an instruction to the agent.
+    #[serde(default)]
+    pub read_only: bool,
+    /// Its native session, once started. Set by the core, except in `teams.create`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum TeamWait {
+    /// The first handoff to a member that may change files.
+    Confirm,
+    /// `askEach` is on.
+    Ask,
+    /// Too many handoffs in a row.
+    Limit,
+    /// The reply names nobody in the team, or several members.
+    Unclear,
+    /// The member could not take the work.
+    Failed,
+}
+
+/// Work a member wants to hand over that waits for the user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TeamHandoff {
+    /// Member ids.
+    pub from: String,
+    pub to: Option<String>,
+    pub task: String,
+    pub reason: TeamWait,
+}
+
+/// A session of a member that was removed or got another agent. Its messages stay visible.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TeamFormerSession {
+    pub thread_id: String,
+    pub role: String,
+    pub agent_id: String,
+}
+
+/// A multi-agent session: one thread whose messages come from the threads of its members. An item
+/// id is the member's thread id, `#`, and the item's id there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Team {
+    pub thread_id: String,
+    pub members: Vec<TeamMember>,
+    /// How members hand work over, told to each of them together with the roles.
+    pub rules: String,
+    pub ask_each: bool,
+    /// The member that gets messages naming nobody.
+    pub current: String,
+    /// The members that worked since the user's last message, oldest first.
+    pub trail: Vec<String>,
+    pub waiting: Option<TeamHandoff>,
+    pub former: Vec<TeamFormerSession>,
+}
+
+/// What the user chooses about a team.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TeamSetup {
+    pub members: Vec<TeamMember>,
+    pub rules: String,
+    #[serde(default)]
+    pub ask_each: bool,
+}
+
+/// Start a multi-agent session. `content` goes to the member it names with `@role`, else the first.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, optional_fields)]
+pub struct TeamStartParams {
+    pub team: TeamSetup,
+    pub cwd: String,
+    pub content: Vec<ContentBlock>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_message_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recover_only: Option<bool>,
+}
+
+/// `teams.create` turns `thread_id` into the session of the first member of a new team.
+/// `teams.update` changes the team `thread_id`.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TeamSetupParams {
+    pub thread_id: String,
+    pub team: TeamSetup,
+}
+
+/// Decide the waiting handoff: send it on, to `to` when given, or drop it.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, optional_fields)]
+pub struct TeamHandoffParams {
+    pub thread_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    #[serde(default)]
+    pub dismiss: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TeamsResult {
+    pub teams: Vec<Team>,
 }
 
 /// Start a new native session on another agent carrying conversation context from from_thread_id.

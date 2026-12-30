@@ -141,6 +141,9 @@ impl Core {
     }
 
     pub(crate) fn check_agent_enabled(&self, id: &str) -> Result<()> {
+        if id == crate::team::AGENT_ID {
+            return Ok(());
+        }
         if !self
             .home
             .settings()
@@ -496,6 +499,9 @@ impl Core {
     }
 
     pub(crate) async fn agent_info(self: &Arc<Self>, id: &str) -> Result<AgentInfo> {
+        if id == crate::team::AGENT_ID {
+            return Ok(crate::team::info());
+        }
         if let Some(info) = self
             .detection
             .read()

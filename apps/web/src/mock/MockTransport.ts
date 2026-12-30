@@ -541,6 +541,10 @@ export class MockTransport implements Transport {
     });
   }
 
+  private noTeams(): never {
+    throw new RpcFailure("internal", "The mock has no multi-agent sessions");
+  }
+
   private startThread(params: Params<"threads.start">): Result<"threads.start"> {
     const trimmed = params.cwd.trim();
     if (remoteClient && trimmed && !this.projects.some((p) => p.path === trimmed))
@@ -864,6 +868,11 @@ export class MockTransport implements Transport {
       await this.starting(params.clientMessageId);
       return this.startThread({ ...params, content });
     },
+    "teams.list": () => ({ teams: [] }),
+    "teams.start": () => this.noTeams(),
+    "teams.create": () => this.noTeams(),
+    "teams.update": () => this.noTeams(),
+    "teams.handoff": () => this.noTeams(),
     "threads.delegate": async (params) => {
       const parent = this.thread(params.parentId);
       const content = await resolve(params.content);

@@ -25,6 +25,7 @@ pub mod service;
 mod sessions;
 pub mod storage;
 mod system_metrics;
+mod team;
 mod terminal;
 pub mod updater;
 mod voice;

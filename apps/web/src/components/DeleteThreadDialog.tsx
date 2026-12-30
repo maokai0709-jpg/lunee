@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { client } from "~/api/client";
 import type { ThreadSummary } from "~/api/types";
 import { useT } from "~/i18n";
+import { isTeamThread } from "~/lib/team";
 import { getTabGroups } from "~/state/prefs";
 import { actions, useStore } from "~/state/store";
 import { tabsLostWith } from "~/state/tabGroups";
@@ -15,6 +16,7 @@ export function DeleteThreadDialog({ thread, onOpenChange }: { thread: ThreadSum
   const agentInfo = useStore((s) => s.agents.find((candidate) => candidate.id === thread.agentId));
   const agent = agentInfo?.name ?? thread.agentId;
   const nativeDelete = !!agentInfo?.capabilities.sessionManagement.delete;
+  const team = isTeamThread(thread.id);
   const terminalTabs = useStore((s) => s.terminalTabs);
   const [deleting, setDeleting] = useState(false);
   const [children, setChildren] = useState<string[] | null>(null);
@@ -48,8 +50,8 @@ export function DeleteThreadDialog({ thread, onOpenChange }: { thread: ThreadSum
           <div className="flex flex-col gap-1.5 pe-8">
             <DialogTitle>{t("thread.deleteTitle")}</DialogTitle>
             <DialogDescription className="[overflow-wrap:anywhere]">“{thread.title}”</DialogDescription>
-            <DialogDescription>{t(nativeDelete ? "thread.deleteBody" : "thread.deleteBodyLocal", { agent })}</DialogDescription>
-            {children?.length ? <DialogDescription>{t("thread.deleteChildren", { count: children.length })}</DialogDescription> : null}
+            <DialogDescription>{team ? t("team.deleteBody") : t(nativeDelete ? "thread.deleteBody" : "thread.deleteBodyLocal", { agent })}</DialogDescription>
+            {children?.length && !team ? <DialogDescription>{t("thread.deleteChildren", { count: children.length })}</DialogDescription> : null}
             {terminals ? <DialogDescription>{t("thread.deleteTerminals", { count: terminals })}</DialogDescription> : null}
             {error ? <DialogDescription role="alert">{error}</DialogDescription> : null}
           </div>

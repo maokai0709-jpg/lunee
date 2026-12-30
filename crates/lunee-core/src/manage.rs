@@ -218,6 +218,9 @@ impl Core {
 
     pub(crate) fn delete_children(&self, thread_id: &str) -> Result<Vec<String>> {
         let summary = self.known_summary(thread_id)?;
+        if let Some(team) = self.team(thread_id) {
+            return self.team_threads(&team);
+        }
         let mut children = Vec::new();
         for (child, link) in self.store.children(thread_id)? {
             if link.confidence != lunee_proto::LinkConfidence::Exact {
@@ -245,7 +248,7 @@ impl Core {
         let summary = self.known_summary(thread_id)?;
         self.check_agent_enabled(&summary.agent_id)?;
         let registry = self.registry();
-        let agent = registry.get(&summary.agent_id)?;
+        registry.get(&summary.agent_id)?;
         let children = self.delete_children(thread_id)?;
         let mut confirmed = confirmed.to_vec();
         confirmed.sort();
@@ -259,7 +262,6 @@ impl Core {
         for child in &children {
             self.release_for_change(child).await?;
         }
-        let native_delete = agent.info().await.capabilities.session_management.delete;
         // Keep the parent available for retry if a child refuses deletion.
         for id in children
             .iter()
@@ -267,8 +269,11 @@ impl Core {
             .chain(std::iter::once(thread_id))
         {
             let native = self.known_summary(id)?;
+            self.check_agent_enabled(&native.agent_id)?;
+            let agent = registry.get(&native.agent_id)?;
+            let native_delete = agent.info().await.capabilities.session_management.delete;
             if native_delete {
-                self.user_agent_call_on(&registry, &summary.agent_id, || {
+                self.user_agent_call_on(&registry, &native.agent_id, || {
                     agent.delete(&native.native_id, native.cwd.as_deref().map(Path::new))
                 })
                 .await?;

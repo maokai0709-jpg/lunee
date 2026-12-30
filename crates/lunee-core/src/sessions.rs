@@ -158,7 +158,11 @@ struct Timeline {
     session_items: bool,
     /// Running tool calls that were sent as updates, by item ID.
     tool_updates: HashMap<String, ToolUpdates>,
+    /// The multi-agent session that shows what happens here.
+    tap: Option<Tap>,
 }
+
+pub(crate) type Tap = mpsc::UnboundedSender<Arc<ServerEvent>>;
 
 struct ToolUpdates {
     next: tokio::time::Instant,
@@ -409,7 +413,10 @@ impl Thread {
     /// cover only part of the thread.
     pub(crate) fn take_projection(&self) -> Option<(ThreadSummary, Projection, Option<String>)> {
         let mut state = self.state.lock().unwrap();
-        if !std::mem::take(&mut state.index_dirty) {
+        // The threads of the members of a team are indexed themselves.
+        if !std::mem::take(&mut state.index_dirty)
+            || state.summary.agent_id == crate::team::AGENT_ID
+        {
             return None;
         }
         let projection = Projection::from_items(
@@ -795,9 +802,13 @@ impl Thread {
                     return true;
                 }
                 let refresh_quota = traits(&state.summary.agent_id).quota_endpoint;
-                core.publish(ServerEvent::ThreadCompleted {
+                let completed = Arc::new(ServerEvent::ThreadCompleted {
                     thread: core.overlay(state.summary.clone()),
                 });
+                if let Some(tap) = &state.tap {
+                    let _ = tap.send(completed.clone());
+                }
+                core.broadcast(completed);
                 core.push_thread(&state.summary, crate::push::PushKind::Finished);
                 let initial = state.vouch_confirmed(generation);
                 drop(state);
@@ -853,6 +864,11 @@ impl Thread {
                     });
                 }
                 Some(state.item(draft))
+            }
+            SessionEvent::HandedOver(draft) => {
+                let event = state.item(draft);
+                state.status = ThreadStatus::Running;
+                Some(event)
             }
             SessionEvent::TextDelta { item_id, delta } => {
                 state.index_dirty = true;
@@ -1309,6 +1325,63 @@ impl Thread {
                     Some(text.trim().to_owned())
                 }
                 _ => None,
+            })
+    }
+
+    /// Sends everything that happens here from now on to `tap` too. With `replay`, what the thread
+    /// already holds goes first.
+    pub(crate) fn set_tap(&self, tap: Tap, replay: bool) {
+        let core = self.core();
+        let mut state = self.state.lock().unwrap();
+        if replay {
+            let thread_id = state.summary.id.clone();
+            let mut events: Vec<_> = state
+                .items
+                .iter()
+                .cloned()
+                .map(|item| ServerEvent::Thread {
+                    thread_id: thread_id.clone(),
+                    seq: state.seq,
+                    event: ThreadEvent::ItemAdded { item },
+                })
+                .collect();
+            if !state.confirmed_turn_ends.is_empty() {
+                events.push(ServerEvent::ThreadCompleted {
+                    thread: core.overlay(state.summary.clone()),
+                });
+            }
+            events.push(ServerEvent::Thread {
+                thread_id,
+                seq: state.seq,
+                event: ThreadEvent::Summary {
+                    thread: state.summary.clone(),
+                },
+            });
+            for event in events {
+                let _ = tap.send(Arc::new(event));
+            }
+        }
+        state.tap = Some(tap);
+    }
+
+    pub(crate) fn clear_tap(&self) {
+        self.state.lock().unwrap().tap = None;
+    }
+
+    pub(crate) fn with_items<T>(&self, read: impl FnOnce(&[Item]) -> T) -> T {
+        read(&self.state.lock().unwrap().items)
+    }
+
+    pub(crate) fn has_queued(&self) -> bool {
+        !self.state.lock().unwrap().queue.is_empty()
+    }
+
+    /// Whether a message sent now joins the running turn.
+    pub(crate) fn takes_during_turn(&self, content: &[ContentBlock]) -> bool {
+        let state = self.state.lock().unwrap();
+        state.queue.is_empty()
+            && state.session.as_ref().is_some_and(|session| {
+                session.can_send_during_turn(content, !state.pending.is_empty())
             })
     }
 
@@ -2339,7 +2412,7 @@ fn rollback_reload_error(error: AgentError) -> AgentError {
     )
 }
 
-fn new_summary(
+pub(crate) fn new_summary(
     agent_id: &str,
     native_id: &str,
     title: String,

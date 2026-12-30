@@ -385,6 +385,8 @@ impl Core {
                 NotificationMode::Notifications | NotificationMode::NotificationsAndSound
             )
             || (thread.parent.is_some() && kind != PushKind::NeedsInput)
+            // The multi-agent session asks the same thing.
+            || self.team_of(&thread.id).is_some()
             || thread.archived
         {
             return;

@@ -48,6 +48,7 @@ import { type SidebarScope, getPrefs, getTabGroups, savePrefs, setSidebarGroupOp
 import { findGroupRoot, getChildTabIds, getGroupActiveTab, getGroupTabs, getGroupUnreadTabs, getPendingArchiveVersion, isPendingArchive, subscribePendingArchive } from "~/state/tabGroups";
 import { actions, hasUnseenFailure, hiddenProjectKeys, isCatalogStub, needsThreadAttention, threadAttention, useCanManageHost, useIsLocalDesktop, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
+import { isTeamThread, TEAM_AGENT_ID } from "~/lib/team";
 import { AgentIcon } from "../AgentIcon";
 import { UsageOverviewButton } from "../chat/RateLimits";
 import { DeleteThreadDialog } from "../DeleteThreadDialog";
@@ -312,7 +313,7 @@ const ThreadRow = memo(function ThreadRow({
             !active && !busy && !unread && "opacity-60 group-focus-within/sidebar-row:opacity-100 group-hover/sidebar-row:opacity-100",
           )}
         >
-          <AgentIcon agentId={thread.agentId} className="size-4" />
+          <ThreadIcon thread={thread} />
         </span>
         <span
           className={cn(
@@ -325,7 +326,7 @@ const ThreadRow = memo(function ThreadRow({
         </span>
         {context ? <span className="max-w-[35%] shrink truncate text-xs text-sidebar-muted-foreground">{context}</span> : null}
         {thread.pinned ? <PinIcon className="size-3 shrink-0 text-sidebar-muted-foreground/80" aria-label={t("thread.pinned")} /> : null}
-        {thread.childCount > 0 && onToggleChildren ? (
+        {isTeamThread(thread.id) ? null : thread.childCount > 0 && onToggleChildren ? (
           <span
             role="button"
             tabIndex={0}
@@ -395,6 +396,19 @@ const ThreadRow = memo(function ThreadRow({
     </ContextMenu>
   );
 });
+
+function ThreadIcon({ thread }: { thread: ThreadSummary }) {
+  const team = useStore((s) => s.teams[thread.id]);
+  if (!team) return <AgentIcon agentId={thread.agentId} className="size-4" />;
+  const agentIds = [...new Set(team.members.map((member) => member.agentId))];
+  return (
+    <span className="flex items-center" title={team.members.map((member) => member.role).join(" · ")}>
+      {(agentIds.length > 1 ? agentIds.slice(0, 3) : [thread.agentId]).map((agentId, index) => (
+        <AgentIcon key={agentId} agentId={agentId} className={cn(index > 0 && "-ms-1", agentIds.length > 1 ? "size-3.5" : "size-4")} />
+      ))}
+    </span>
+  );
+}
 
 /** Saved manual order of project folders plus any listed folder not saved yet, in display order. */
 function currentProjectOrder(): { order: string[]; listed: string[] } {
@@ -1326,7 +1340,7 @@ export function SidebarContent() {
       .filter((thread) => !thread.parent && !childTabIds.has(thread.id) && !isPendingArchive(thread.id))
       .sort((a, b) => b.updatedAt - a.updatedAt);
     const disabled = (agentId: string) =>
-      hideDisabled && settings?.agents[agentId]?.enabled !== true && !filters.agentIds.includes(agentId);
+      hideDisabled && agentId !== TEAM_AGENT_ID && settings?.agents[agentId]?.enabled !== true && !filters.agentIds.includes(agentId);
     const baseMatches = (thread: ThreadSummary) =>
       (scope === "all" || thread.source === "lunee") &&
       (filters.agentIds.length === 0 || filters.agentIds.includes(thread.agentId)) &&

@@ -1,9 +1,10 @@
-import { ArrowUpIcon, BookmarkIcon, CheckIcon, ChevronDownIcon, FolderGit2Icon, FolderIcon, FolderXIcon, GitBranchIcon, GitBranchPlusIcon, MessageSquareIcon, RefreshCwIcon, SearchIcon, SlidersHorizontalIcon, SquareTerminalIcon, Trash2Icon } from "lucide-react";
+import { ArrowUpIcon, BookmarkIcon, CheckIcon, ChevronDownIcon, FolderGit2Icon, FolderIcon, FolderXIcon, GitBranchIcon, GitBranchPlusIcon, MessageSquareIcon, RefreshCwIcon, SearchIcon, SlidersHorizontalIcon, SquareTerminalIcon, Trash2Icon, UsersIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { client } from "~/api/client";
-import type { AgentInfo, ConfigOption, SlashCommand, WorktreeInfo, WorktreesResult } from "~/api/types";
+import type { AgentInfo, ConfigOption, SlashCommand, TeamSetup, WorktreeInfo, WorktreesResult } from "~/api/types";
 import { useT } from "~/i18n";
 import { basename, samePath, tildePath } from "~/lib/format";
+import { memberFor, mentionedMembers, withRecipient } from "~/lib/team";
 import { cn } from "~/lib/utils";
 import { getPrefs, rememberAgentOption, removeSessionPreset, resolveSavedAgentOptions, savePrefs, saveSessionPreset, type SessionPreset, usePrefs } from "~/state/prefs";
 import { actions, newDraftKey, useStore, shownOutgoing } from "~/state/store";
@@ -16,7 +17,7 @@ import { FolderBrowser } from "../FolderBrowser";
 import { MobileSidebarButton } from "../Shell";
 import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
 import { Menu, MenuGroupLabel, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger, Popover, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
-import { Spinner } from "../ui/primitives";
+import { Spinner, Switch } from "../ui/primitives";
 import { useHeaderChromeClass, useWindowDragProps } from "../WindowChrome";
 import { usePaneFocused } from "../splitPaneContext";
 import { ThreadTabs } from "../ThreadTabs";
@@ -25,7 +26,11 @@ import { Composer } from "./Composer";
 import { OutgoingMessage } from "./OutgoingMessage";
 import { ProjectPicker, projectActivityAt } from "./ProjectPicker";
 import { composerControlClass } from "./OptionPicker";
+import { finishSetup, RecipientPicker, TeamEditor, useSetupProblem, useTeamAgents } from "./TeamEditor";
 
+
+const NO_OPTIONS: ConfigOption[] = [];
+const NO_COMMANDS: SlashCommand[] = [];
 
 function usable(agent: AgentInfo) {
   return agent.installed && !agent.error;
@@ -107,6 +112,9 @@ export function NewThread({
   const sessionPresets = usePrefs((s) => s.sessionPresets);
   const [presetOpen, setPresetOpen] = useState(false);
   const [presetName, setPresetName] = useState("");
+  const [team, setTeam] = useState<TeamSetup | null>(null);
+  const [teamOn, setTeamOn] = useState(false);
+  const teamAgents = useTeamAgents();
   const reqSeqRef = useRef(0);
   const pendingModelRef = useRef<{
     agentId: string;
@@ -442,15 +450,44 @@ export function NewThread({
     }
   };
 
+  const setup = teamOn ? team : null;
+  const teamProblem = useSetupProblem(setup);
+  const draftText = useStore((s) => s.drafts[draftKey]?.text ?? "");
+  const named = setup ? mentionedMembers(draftText, setup.members) : [];
+  const recipient = setup?.members[named[0] ?? 0];
+  const recipientAgent = recipient ? agents.find((entry) => entry.id === recipient.agentId) : undefined;
+  const signInAgent = setup
+    ? setup.members.map((member) => agents.find((entry) => entry.id === member.agentId)).find((entry) => entry?.auth.state === "required")
+    : agent?.auth.state === "required" ? agent : undefined;
+  const changedOptions = () => {
+    const changed: Record<string, string> = {};
+    for (const [id, value] of Object.entries(overrides)) {
+      const option = options.find((o) => o.id === id);
+      if (option?.currentValue === value && value !== defaults[id]) changed[id] = value;
+    }
+    return changed;
+  };
+  const toggleTeam = (on: boolean) => {
+    setTeamOn(on);
+    if (!on || !agent) return;
+    const other = teamAgents.find((entry) => entry.id !== agent.id && entry.auth.state !== "required") ?? agent;
+    setTeam((current) => current ?? {
+      members: [{ ...memberFor("design", agent.id, t), options: changedOptions() }, memberFor("develop", other.id, t)],
+      rules: t("team.rules"),
+      askEach: false,
+    });
+  };
   const needsSignIn = agent?.auth.state === "required";
   const remoteClient = useStore((s) => s.app?.remoteClient ?? false);
   const unknownFolder = remoteClient && !!effectiveCwd && !selectedProject;
-  const sendBlocked = needsSignIn ? t("composer.needsSignIn")
+  const sendBlocked = setup
+    ? teamProblem ?? (named.length > 1 ? t("team.oneAtATime") : unknownFolder ? t("remote.knownProject") : missingFolder ? t("sidebar.missing") : null)
+    : needsSignIn ? t("composer.needsSignIn")
     : unknownFolder ? t("remote.knownProject")
       : missingFolder ? t("sidebar.missing")
         : loadingOptions || optionsReadyFor !== optionContext ? t("common.loading")
           : missingModel ? missingModelMessage : null;
-  const agentName = agent?.name ?? "";
+  const agentName = (setup ? recipientAgent : agent)?.name ?? "";
   const outgoing = useStore((s) => shownOutgoing(s, draftKey));
   const drag = useWindowDragProps();
   const chromeClass = useHeaderChromeClass("main-full");
@@ -467,7 +504,7 @@ export function NewThread({
           {tabRoot ? <ThreadTabs activeId={null} tabRoot={tabRoot} projectPath={effectiveCwd ?? null} quickChat={!realProjectCwd} /> : null}
         </header>
       )}
-      <div className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto pb-[calc(0.75rem+env(safe-area-inset-bottom))]", embedded ? "justify-between px-2.5 pt-4" : "justify-center px-(--workspace-gutter) pb-[calc(1rem+env(safe-area-inset-bottom))] max-sm:justify-end", outgoing && "justify-end")}>
+      <div className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto pb-[calc(0.75rem+env(safe-area-inset-bottom))]", embedded ? "justify-between px-2.5 pt-4" : "justify-center px-(--workspace-gutter) pb-[calc(1rem+env(safe-area-inset-bottom))] max-sm:justify-end", setup && "justify-start max-sm:justify-start", outgoing && "justify-end")}>
         {outgoing ? (
           <div className="mx-auto min-h-0 w-full max-w-(--chat-content-max-width) flex-1 overflow-y-auto px-(--workspace-gutter) pt-4 pb-8">
             <OutgoingMessage key={outgoing.id} message={outgoing} agentName={agentName} />
@@ -495,7 +532,7 @@ export function NewThread({
             <h1 className="text-2xl font-semibold tracking-tight text-foreground max-sm:text-xl">{t("new.title")}</h1>
           )}
         </div>
-        {needsSignIn && agent ? <SignInCard key={agent.id} agent={agent} /> : null}
+        {signInAgent ? <SignInCard key={signInAgent.id} agent={signInAgent} /> : null}
         {embedded ? null : (
         <div className="mx-auto mb-2 flex w-full max-w-(--chat-content-max-width) flex-wrap items-center gap-1">
           <ProjectPicker
@@ -673,23 +710,26 @@ export function NewThread({
             </div>
           </div>
         ) : (
+        <>
+        {setup ? (
+          <div className="mx-auto mb-2 w-full max-w-(--chat-content-max-width)">
+            <TeamEditor setup={setup} onChange={setTeam} cwd={effectiveCwd} />
+          </div>
+        ) : null}
         <Composer
           key={draftKey}
           draftKey={draftKey}
           agentName={agentName}
           cwd={effectiveCwd}
-          options={options}
+          options={setup ? NO_OPTIONS : options}
           defaultOptions={defaults}
-          commands={commands}
+          commands={setup ? NO_COMMANDS : commands}
+          members={setup?.members}
+          below={setup && sendBlocked ? <span className="text-xs text-warning-foreground">{sendBlocked}</span> : undefined}
           onOptionChange={changeOption}
           onSubmit={async (content) => {
             if (!agent) return;
-            const changed: Record<string, string> = {};
-            for (const [id, value] of Object.entries(overrides)) {
-              const option = options.find((o) => o.id === id);
-              if (option?.currentValue === value && value !== defaults[id]) changed[id] = value;
-            }
-            savePrefs({ lastAgent: agent.id, ...(realProjectCwd ? { lastProject: realProjectCwd } : {}) });
+            savePrefs({ ...(setup ? {} : { lastAgent: agent.id }), ...(realProjectCwd ? { lastProject: realProjectCwd } : {}) });
             let targetCwd = effectiveCwd ?? "";
             let createdWorktree = false;
             if (worktrees?.isRepo && pendingWorktree) {
@@ -703,7 +743,9 @@ export function NewThread({
               targetCwd = created.worktree.path;
               createdWorktree = true;
             }
-            const created = await actions.start(agent.id, targetCwd, content, changed, tabRoot, !embedded);
+            const created = setup
+              ? await actions.startTeam(finishSetup(setup, effectiveCwd), targetCwd, content, tabRoot, !embedded)
+              : await actions.start(agent.id, targetCwd, content, changedOptions(), tabRoot, !embedded);
             if (created && createdWorktree && selectedProject) {
               for (const script of selectedProject.scripts.filter((entry) => entry.autoRun)) {
                 void actions.runProjectScript(selectedProject.path, script, created.id, targetCwd, false);
@@ -711,15 +753,22 @@ export function NewThread({
             }
             if (embedded && created) onStarted?.(created.id);
           }}
-          imageInput={agent?.capabilities.imageInput ?? false}
-          agent={agent}
+          imageInput={(setup ? recipientAgent : agent)?.capabilities.imageInput ?? false}
+          agent={setup ? recipientAgent : agent}
           readOnly={!agent}
           sendBlocked={sendBlocked}
-          placeholder={t("composer.placeholderNew", { agent: agentName || t("composer.agent") })}
+          placeholder={t("composer.placeholderNew", { agent: recipient?.role || agentName || t("composer.agent") })}
           autoFocus={paneFocused}
           hideModelOption
           leading={
             <>
+              {setup ? (
+                <RecipientPicker
+                  members={setup.members}
+                  recipient={recipient}
+                  onPick={(member) => actions.updateDraft(draftKey, (now) => ({ ...now, text: withRecipient(now.text, setup.members, member) }))}
+                />
+              ) : (
               <AgentModelPicker
                 agents={pickerAgents}
                 activeAgentId={agent?.id ?? null}
@@ -757,6 +806,15 @@ export function NewThread({
                   setAgentId(selection.agentId);
                 }}
               />
+              )}
+              <Tip label={t("team.switchHint")}>
+                <label className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 px-1.5 text-xs text-muted-foreground">
+                  <UsersIcon className="size-3.5" />
+                  <span className="@max-sm:hidden">{t("team.name")}</span>
+                  <Switch aria-label={t("team.name")} checked={teamOn} disabled={!agent} onCheckedChange={toggleTeam} />
+                </label>
+              </Tip>
+              {setup ? null : <>
               {loadingOptions ? <Spinner className="mx-1.5 size-3.5 text-muted-foreground" /> : null}
               {optionsError && !loadingOptions && agent ? (
                 <button
@@ -789,9 +847,11 @@ export function NewThread({
                   {t("composer.useDefaultModel")}
                 </button>
               ) : null}
+              </>}
             </>
           }
         />
+        </>
         )}
       </div>
       <FolderBrowser open={browsing} onOpenChange={setBrowsing} onChoose={(path) => void chooseProject(path)} />

@@ -20,22 +20,23 @@ import {
   SquareTerminalIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ThreadSummary } from "~/api/types";
-import { useT } from "~/i18n";
+import type { AgentInfo, Team, ThreadSummary } from "~/api/types";
+import { type Translate, useT } from "~/i18n";
 import { tildePath } from "~/lib/format";
 import { exportThreadAsMarkdown } from "~/lib/exportThread";
 import { formatShortcut, useBinding } from "~/lib/keyboard";
+import { isTeamThread, memberFor, mentionedMembers, withRecipient } from "~/lib/team";
 import { cn, copyText } from "~/lib/utils";
 import { type OpenThread, actions, canAskSide, useIsLocalDesktop, useStore } from "~/state/store";
 import { rememberAgentOption, usePrefs } from "~/state/prefs";
 import { errorMessage, toast } from "~/state/toast";
-import { AgentIcon } from "../AgentIcon";
+import { AgentIcon, useAgentName } from "../AgentIcon";
 import { DeleteThreadDialog } from "../DeleteThreadDialog";
 import { MobileSidebarButton } from "../Shell";
 import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
 import { ThreadAutoDenyMenuItem, ThreadConnectionMenuItem, ThreadCopyMarkdownMenuItem, ThreadDeleteMenuItem, ThreadResumeMenuItem, ThreadUnreadMenuItem, toggleThreadArchive } from "../ThreadMenuActions";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, Tip } from "../ui/overlay";
+import { Menu, MenuItem, MenuItemHint, MenuPopup, MenuSeparator, MenuTrigger, Tip } from "../ui/overlay";
 import { Badge, Spinner, Switch } from "../ui/primitives";
 import { useHeaderChromeClass, useWindowDragProps } from "../WindowChrome";
 import { RpcFailure } from "~/api/protocol";
@@ -47,6 +48,9 @@ import { DelegatedTrack } from "./DelegatedTrack";
 import { agentOptionsCacheKey, loadAgentOptions, useAllCachedAgentOptions } from "~/state/agentOptionsCache";
 import { RequestItem } from "./Items";
 import { SignInCard } from "./NewThread";
+import { TeamBar } from "./TeamBar";
+import { TeamDialog } from "./TeamDialog";
+import { RecipientPicker, useTeamAgents } from "./TeamEditor";
 import { sourceLabel } from "./sourceLabel";
 import { Timeline, isPendingRequest } from "./Timeline";
 
@@ -98,6 +102,13 @@ export function ThreadView({ threadId, embedded = false }: { threadId: string; e
   useEffect(() => {
     if (retryExhausted) actions.clearResumedThread(threadId);
   }, [retryExhausted, threadId]);
+
+  // A member works in its multi-agent session; what it is told would be missing here.
+  const teamId = summary?.parent && isTeamThread(summary.parent.threadId) ? summary.parent.threadId : null;
+  useEffect(() => {
+    if (teamId && !embedded) actions.navigate({ view: "thread", threadId: teamId }, true);
+  }, [teamId, embedded]);
+  const team = useStore((s) => s.teams[threadId]);
 
   const firstChild = useStore((s) => {
     if (!expandChildrenOnLoad) return undefined;
@@ -170,7 +181,14 @@ export function ThreadView({ threadId, embedded = false }: { threadId: string; e
                 <>
                   <DockedRequests thread={thread} />
                   <DelegatedTrack summary={summary ?? thread.summary} />
-                  <ThreadComposer thread={thread} />
+                  {team ? (
+                    <>
+                      <TeamBar team={team} summary={summary ?? thread.summary} />
+                      <TeamComposer thread={thread} team={team} />
+                    </>
+                  ) : isTeamThread(threadId) ? null : (
+                    <ThreadComposer thread={thread} />
+                  )}
                 </>
               ) : null}
             </div>
@@ -268,7 +286,7 @@ function SubSessionsPill({ summary }: { summary: ThreadSummary }) {
   const children = useChildren(summary.id);
   const drawer = useStore((s) => s.rightDrawer);
   const count = Math.max(summary.childCount, children.length);
-  if (count === 0) return null;
+  if (count === 0 || isTeamThread(summary.id)) return null;
   const active =
     (drawer?.kind === "children" && drawer.parentId === summary.id) ||
     (drawer?.kind === "child" && children.some((child) => child.id === drawer.threadId));
@@ -347,6 +365,7 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
   const rawLogShortcut = formatShortcut(useBinding("rawLog"));
   const summary = useStore((s) => s.threads[threadId] ?? s.open[threadId]?.summary)!;
   const agent = useStore((s) => s.agents.find((a) => a.id === summary.agentId));
+  const agentName = useAgentName(summary.agentId);
   const home = useStore((s) => s.app?.homeDir);
   const app = useStore((s) => s.app);
   const projects = useStore((s) => s.projects);
@@ -431,6 +450,15 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
                 {t("thread.fork")}
               </MenuItem>
             ) : null}
+            {isTeamThread(threadId) ? (
+              <MenuItem disabled>
+                <GitForkIcon />
+                <span className="flex min-w-0 flex-col">
+                  {t("thread.fork")}
+                  <MenuItemHint>{t("team.noFork")}</MenuItemHint>
+                </span>
+              </MenuItem>
+            ) : null}
             <MenuItem onClick={actions.openRawDrawer}>
               <ScrollTextIcon />
               {t("thread.rawLog")}
@@ -448,7 +476,7 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
                 <ThreadCopyMarkdownMenuItem thread={summary} />
                 <MenuItem
                   onClick={() => {
-                    void exportThreadAsMarkdown(summary, agent?.name ?? summary.agentId).catch((error) => toast.error(errorMessage(error)));
+                    void exportThreadAsMarkdown(summary, agentName).catch((error) => toast.error(errorMessage(error)));
                   }}
                 >
                   <DownloadIcon />
@@ -501,6 +529,8 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
   const cache = useAllCachedAgentOptions();
   const running = summary.status === "running" || summary.status === "awaiting_input";
   const [signIn, setSignIn] = useState(false);
+  const [addingMember, setAddingMember] = useState(false);
+  const teamAgents = useTeamAgents();
   const [pendingSwitch, setPendingSwitch] = useState<{
     agentId: string;
     modelOptionId?: string;
@@ -723,6 +753,7 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
         if (summary.cwd) void actions.refreshWorktrees(summary.cwd);
         void loadAgentOptions(target.id, summary.cwd, { revision: optionsRevision[target.id] ?? 0 });
       }}
+      onAddMember={pendingSwitch || running || summary.parent || !summary.resumable || teamAgents.length === 0 ? undefined : () => setAddingMember(true)}
       onStop={() => void actions.interrupt(summary.id)}
       running={running && !delegating}
       midTurnInput={activeAgent?.capabilities.midTurnInput}
@@ -733,6 +764,89 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
       agent={activeAgent}
       autoFocus={paneFocused}
     />
+    {addingMember ? (
+      <TeamDialog
+        threadId={summary.id}
+        cwd={summary.cwd}
+        create
+        initial={{ members: firstMembers(summary.agentId, teamAgents, t), rules: t("team.rules"), askEach: false }}
+        onClose={() => setAddingMember(false)}
+      />
+    ) : null}
+    </>
+  );
+}
+
+/** The agent of the thread builds; the member that joins reviews. */
+function firstMembers(agentId: string, agents: AgentInfo[], t: Translate) {
+  const other = agents.find((entry) => entry.id !== agentId && entry.auth.state !== "required") ?? agents[0]!;
+  return [memberFor("develop", agentId, t), memberFor("review", other.id, t)];
+}
+
+function TeamComposer({ thread, team }: { thread: OpenThread; team: Team }) {
+  const t = useT();
+  const paneFocused = usePaneFocused();
+  const threadId = thread.summary.id;
+  const summary = useStore((s) => s.threads[threadId] ?? thread.summary);
+  const draft = useStore((s) => s.drafts[threadId]?.text ?? "");
+  const agents = useStore((s) => s.agents);
+  const [signIn, setSignIn] = useState(false);
+  const running = summary.status === "running" || summary.status === "awaiting_input";
+  const named = mentionedMembers(draft, team.members);
+  const current = team.members.find((member) => member.id === team.current) ?? team.members[0]!;
+  const recipient = named.length > 0 ? team.members[named[0]!]! : current;
+  const agent = agents.find((entry) => entry.id === recipient.agentId);
+  const agentName = agent?.name ?? recipient.agentId;
+  const others = team.members.filter((member) => member.id !== current.id);
+  const canHandOn = !running && !team.waiting && !draft.trim() && thread.items.at(-1)?.type === "turn_end";
+  return (
+    <>
+      {agent && (signIn || agent.auth.state === "required") ? <SignInCard key={agent.id} agent={agent} onDone={() => setSignIn(false)} /> : null}
+      {canHandOn ? (
+        <div data-team-hand-on className="mx-auto mb-1.5 flex w-full max-w-(--chat-content-max-width) flex-wrap items-center gap-1 px-1">
+          {others.map((member) => (
+            <Button key={member.id} size="xs" variant="outline" onClick={() => void actions.sendText(threadId, t("team.continueText", { role: member.role }))}>
+              <AgentIcon agentId={member.agentId} className="size-3" />
+              {t("team.giveTo", { role: member.role })}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+      <Composer
+        draftKey={threadId}
+        threadId={threadId}
+        agentName={agentName}
+        cwd={summary.cwd}
+        options={[]}
+        commands={thread.commands}
+        queue={thread.queue}
+        members={team.members}
+        sendBlocked={named.length > 1 ? t("team.oneAtATime") : null}
+        leading={
+          <RecipientPicker
+            members={team.members}
+            recipient={recipient}
+            onPick={(member) => actions.updateDraft(threadId, (now) => ({ ...now, text: withRecipient(now.text, team.members, member) }))}
+          />
+        }
+        below={named.length > 1 ? <span className="text-xs text-warning-foreground">{t("team.oneAtATime")}</span> : undefined}
+        onCancelQueued={(queueId) => void actions.cancelQueued(threadId, queueId)}
+        onOptionChange={() => undefined}
+        onSubmit={async (content) => {
+          await actions.send(threadId, content).catch((error: unknown) => {
+            if (needsAuth(error)) setSignIn(true);
+            throw error;
+          });
+        }}
+        onStop={() => void actions.interrupt(threadId)}
+        running={running}
+        midTurnInput={recipient.id === current.id && agent?.capabilities.midTurnInput}
+        imageInput={agent?.capabilities.imageInput ?? false}
+        readOnly={!summary.resumable}
+        placeholder={t("composer.placeholder", { agent: recipient.role })}
+        agent={agent}
+        autoFocus={paneFocused}
+      />
     </>
   );
 }

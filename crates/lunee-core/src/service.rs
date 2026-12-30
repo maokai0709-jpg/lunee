@@ -596,6 +596,10 @@ impl Core {
 
     pub(crate) fn record_usage(&self, summary: &ThreadSummary, usage: &ThreadUsage, force: bool) {
         const USAGE_FLUSH_INTERVAL: Duration = Duration::from_secs(5);
+        // The threads of the members already count it.
+        if summary.agent_id == crate::team::AGENT_ID {
+            return;
+        }
         let Some(effective) = usage.total.clone().or_else(|| usage.last_turn.clone()) else {
             return;
         };
