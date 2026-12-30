@@ -60,6 +60,25 @@ export function getCachedAgentOptions(
 export function useAllCachedAgentOptions(): Record<string, CachedAgentOptions> {
   return useSyncExternalStore(subscribe, () => snapshotMap, () => snapshotMap);
 }
+export type SelectedModelOptions = {
+  options: ConfigOption[] | undefined;
+  loading: boolean;
+  error: string | null;
+};
+
+export function selectedModelOptions(
+  selected: AgentOptionSelection | null | undefined,
+  entry: CachedAgentOptions | undefined,
+): SelectedModelOptions {
+  if (!selected) return { options: undefined, loading: false, error: null };
+  const options = entry?.loaded && !entry.error && entry.options.length > 0 ? entry.options : undefined;
+  return {
+    options,
+    loading: !options && (!entry || entry.loading),
+    error: entry?.error ?? null,
+  };
+}
+
 
 export function setCachedAgentOptions(
   agentId: string,

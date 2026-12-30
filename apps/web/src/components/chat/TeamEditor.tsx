@@ -4,7 +4,7 @@ import type { AgentInfo, TeamMember, TeamSetup } from "~/api/types";
 import { useT } from "~/i18n";
 import { BUILT_IN_TEAMS, freeRoleName, MAX_MEMBERS, memberFor, MIN_MEMBERS, mergeMemberOptions, nextMember, readOnlyChoice, ROLES, setupProblem, withReadOnly, withRole } from "~/lib/team";
 import { cn, randomId } from "~/lib/utils";
-import { agentOptionsCacheKey, getCachedAgentOptions, loadAgentOptions, useAllCachedAgentOptions } from "~/state/agentOptionsCache";
+import { agentOptionsCacheKey, getCachedAgentOptions, loadAgentOptions, selectedModelOptions, useAllCachedAgentOptions } from "~/state/agentOptionsCache";
 import { removeTeamPreset, saveTeamPreset, usePrefs } from "~/state/prefs";
 import { useStore } from "~/state/store";
 import { toast } from "~/state/toast";
@@ -151,13 +151,15 @@ function MemberRow({
 }) {
   const t = useT();
   const cache = useAllCachedAgentOptions();
+  const revisions = useStore((s) => s.optionsRevision);
   const known = cache[agentOptionsCacheKey(member.agentId, cwd)]?.options;
   const baseModel = known?.find((option) => option.category === "model");
   const selectedModel = baseModel ? member.options[baseModel.id] : undefined;
   const selected = baseModel && selectedModel && selectedModel !== baseModel.currentValue ? { optionId: baseModel.id, value: selectedModel } : null;
   const selectedEntry = selected ? cache[agentOptionsCacheKey(member.agentId, cwd, selected)] : undefined;
-  const modelOptions = selectedEntry?.loaded && !selectedEntry.error ? selectedEntry.options : undefined;
-  const modelLoading = !!selected && !selectedEntry?.loaded;
+  const modelState = selectedModelOptions(selected, selectedEntry);
+  const modelOptions = modelState.options;
+  const modelLoading = modelState.loading;
   const effective = useMemo(() => withReadOnly(member, known ?? []), [member, known]);
   const options = useMemo(() => {
     const shown = modelOptions ?? known ?? [];
@@ -168,6 +170,16 @@ function MemberRow({
   }, [modelOptions, known, effective]);
   const model = options.find((option) => option.category === "model");
   const agent = agents.find((entry) => entry.id === member.agentId);
+  const retryModelOptions = () => {
+    if (!selected) return;
+    void loadAgentOptions(member.agentId, cwd, {
+      selected,
+      revision: revisions[member.agentId] ?? 0,
+      agentName: agent?.name,
+    }).then((loaded) => {
+      if (loaded.error) toast.error(loaded.error);
+    });
+  };
   const signIn = agent?.auth.state === "required";
   const enforced = readOnlyChoice(options);
   return (
@@ -208,6 +220,8 @@ function MemberRow({
             activeAgentId={member.agentId}
             activeOptions={options}
             activeOptionsLoading={modelLoading}
+            activeOptionsError={modelState.error}
+            onRetryActiveOptions={retryModelOptions}
             activeModelOption={model}
             activeModelValue={effective.options[model?.id ?? ""] ?? undefined}
             cwd={cwd}

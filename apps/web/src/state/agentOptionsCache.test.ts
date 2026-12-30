@@ -1,4 +1,5 @@
 import type { ConfigOption } from "~/api/types";
+import type { CachedAgentOptions } from "./agentOptionsCache";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const request = vi.fn();
@@ -81,5 +82,76 @@ describe("agent option cache with a chosen model", () => {
     });
     expect(request).toHaveBeenCalledTimes(1);
     expect(loaded.error).toBe("composer.modelWithdrawn:Codex");
+  });
+});
+describe("selected model option state", () => {
+  const selected = { optionId: "model", value: "pro" };
+  const entry = (
+    options: ConfigOption[],
+    state: { loaded?: boolean; loading?: boolean; error?: string | null } = {},
+  ): CachedAgentOptions => ({
+    options,
+    commands: [],
+    needsSession: false,
+    loading: state.loading ?? false,
+    loaded: state.loaded ?? true,
+    error: state.error ?? null,
+    revision: 0,
+  });
+
+  it("loads on the first read", async () => {
+    const { selectedModelOptions } = await import("./agentOptionsCache");
+    expect(selectedModelOptions(selected, undefined)).toEqual({ options: undefined, loading: true, error: null });
+  });
+
+  it("uses the options of a successful load", async () => {
+    const { selectedModelOptions } = await import("./agentOptionsCache");
+    const options = [model("pro"), effort("high")];
+    expect(selectedModelOptions(selected, entry(options))).toEqual({ options, loading: false, error: null });
+  });
+
+  it("reports a failure without options", async () => {
+    const { selectedModelOptions } = await import("./agentOptionsCache");
+    expect(selectedModelOptions(selected, entry([], { error: "boom" }))).toEqual({ options: undefined, loading: false, error: "boom" });
+  });
+
+  it("shows loading while retrying a failed load", async () => {
+    const { selectedModelOptions } = await import("./agentOptionsCache");
+    expect(selectedModelOptions(selected, entry([], { loading: true }))).toEqual({ options: undefined, loading: true, error: null });
+  });
+
+  it("keeps usable options during a background refresh", async () => {
+    const { selectedModelOptions } = await import("./agentOptionsCache");
+    const options = [model("pro"), effort("high")];
+    expect(selectedModelOptions(selected, entry(options, { loading: true }))).toEqual({ options, loading: false, error: null });
+  });
+});
+
+describe("reloading after a failed model load", () => {
+  it("requests again and clears the error on success", async () => {
+    const { getCachedAgentOptions, loadAgentOptions } = await import("./agentOptionsCache");
+    const selected = { optionId: "model", value: "pro" };
+    request.mockRejectedValueOnce(new Error("boom"));
+    const failed = await loadAgentOptions("codex", "/work", { selected, revision: 1 });
+    expect(failed.error).toBe("boom");
+
+    let finish!: () => void;
+    request.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () => resolve(result([model("pro"), effort("high")]));
+      }),
+    );
+    const retrying = loadAgentOptions("codex", "/work", { selected, revision: 1 });
+    const during = getCachedAgentOptions("codex", "/work", selected);
+    expect(during.loading).toBe(true);
+    expect(during.loaded).toBe(true);
+    expect(during.error).toBeNull();
+
+    finish();
+    const loaded = await retrying;
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(loaded.error).toBeNull();
+    expect(loaded.options.map((entry) => entry.currentValue)).toEqual(["pro", "high"]);
+    expect(getCachedAgentOptions("codex", "/work", selected).error).toBeNull();
   });
 });

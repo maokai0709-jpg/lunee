@@ -222,6 +222,8 @@ export function AgentModelPicker({
   activeAgentId,
   activeOptions,
   activeOptionsLoading,
+  activeOptionsError,
+  onRetryActiveOptions,
   activeModelOption,
   activeModelValue,
   activeModelLabel,
@@ -234,6 +236,8 @@ export function AgentModelPicker({
   activeAgentId: string | null;
   activeOptions?: ConfigOption[];
   activeOptionsLoading?: boolean;
+  activeOptionsError?: string | null;
+  onRetryActiveOptions?: () => void;
   activeModelOption?: ConfigOption;
   activeModelValue?: string;
   activeModelLabel?: string;
@@ -440,6 +444,8 @@ export function AgentModelPicker({
   const otherOptions = targetOptions.filter((o) => o.category === "other" && o.choices.length > 0);
   const isTargetCurrentAgent = targetAgentId === activeAgentId;
   const showsActiveOptionsLoading = isTargetCurrentAgent && !!activeOptionsLoading;
+  const activeOptionsErrorText = isTargetCurrentAgent ? activeOptionsError : null;
+  const showsActiveOptionsError = !showsActiveOptionsLoading && !!activeOptionsErrorText;
   const isTargetCurrentModel =
     !!targetRow &&
     isTargetCurrentAgent &&
@@ -792,10 +798,24 @@ export function AgentModelPicker({
               ) : null}
             </div>
             <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-1.5">
-              {showsActiveOptionsLoading || (!thoughtOption && targetCache?.loading) ? (
+              {showsActiveOptionsLoading || (!thoughtOption && !showsActiveOptionsError && targetCache?.loading) ? (
                 <div className="flex min-h-9 items-center gap-2 px-2.5 text-xs text-muted-foreground">
                   <Spinner className="size-3.5" />
                   <span>{t("common.loading")}</span>
+                </div>
+              ) : showsActiveOptionsError ? (
+                <div className="flex min-h-9 flex-col items-start gap-1.5 px-2.5 py-1.5 text-xs text-muted-foreground">
+                  <span className="break-words">{activeOptionsErrorText}</span>
+                  {onRetryActiveOptions ? (
+                    <button
+                      type="button"
+                      onClick={onRetryActiveOptions}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border/70 px-2.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                    >
+                      <RefreshCwIcon className="size-3" />
+                      {t("composer.loadOptions")}
+                    </button>
+                  ) : null}
                 </div>
               ) : thoughtOption ? (
                 thoughtOption.choices.map((choice) => {
