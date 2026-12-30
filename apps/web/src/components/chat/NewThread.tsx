@@ -474,7 +474,7 @@ export function NewThread({
     setTeam((current) => current ?? {
       members: [{ ...memberFor("design", agent.id, t), options: changedOptions() }, memberFor("develop", other.id, t)],
       rules: t("team.rules"),
-      askEach: false,
+      askEach: true,
     });
   };
   const needsSignIn = agent?.auth.state === "required";

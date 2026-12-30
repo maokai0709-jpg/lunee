@@ -1181,7 +1181,7 @@ export const es: Record<MessageKey, string> = {
   "team.presets": "Combinaciones",
   "team.rulesTitle": "Qué se les dice a los miembros",
   "team.rulesHint": "Se envía a cada miembro con su rol, su función y los demás miembros. Puedes verlo en cada mensaje.",
-  "team.askEach": "Preguntarme antes de cada traspaso",
+  "team.autoHandoff": "Traspaso automático",
   "team.rules": "Cuando tu parte esté hecha y otra persona deba continuar, pasa el trabajo directamente en lugar de detenerte a esperar que el usuario haga clic: termina tu respuesta con un párrafo aparte que empiece por @rol y diga qué debe hacer. Nombra a un miembro cada vez. Si el usuario debe decidir o el trabajo está terminado, no uses @.",
   "team.role.design": "Diseño",
   "team.role.develop": "Desarrollo",

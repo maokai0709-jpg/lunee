@@ -6,10 +6,11 @@ import type { MessageKey } from "~/i18n/en";
 import { handoffCount, MAX_HANDOFFS, setupOf } from "~/lib/team";
 import { cn } from "~/lib/utils";
 import { actions } from "~/state/store";
+import { errorMessage, toast } from "~/state/toast";
 import { AgentIcon } from "../AgentIcon";
 import { Button } from "../ui/button";
 import { Tip } from "../ui/overlay";
-import { Spinner } from "../ui/primitives";
+import { Spinner, Switch } from "../ui/primitives";
 import { TeamDialog } from "./TeamDialog";
 
 const REASONS: Record<TeamWait, MessageKey> = {
@@ -25,6 +26,13 @@ export function TeamBar({ team, summary }: { team: Team; summary: ThreadSummary 
   const [editing, setEditing] = useState(false);
   const working = summary.status === "running" || summary.status === "awaiting_input";
   const handoffs = handoffCount(team);
+  const setAutoHandoff = async (auto: boolean) => {
+    try {
+      await actions.updateTeam(summary.id, { ...setupOf(team), askEach: !auto });
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  };
   return (
     <div className="mx-auto mb-1.5 w-full max-w-(--chat-content-max-width)">
       {team.waiting ? <WaitingHandoff team={team} threadId={summary.id} /> : null}
@@ -57,8 +65,12 @@ export function TeamBar({ team, summary }: { team: Team; summary: ThreadSummary 
           })}
         </ul>
         {handoffs > 0 ? <span className="shrink-0 tabular-nums">{t("team.handoffs", { n: handoffs, max: MAX_HANDOFFS })}</span> : null}
+        <label className="ms-auto flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+          {t("team.autoHandoff")}
+          <Switch checked={!team.askEach} onCheckedChange={(auto) => void setAutoHandoff(auto)} />
+        </label>
         <Tip label={t("team.manage")}>
-          <Button size="icon-xs" variant="ghost-muted" className="ms-auto" aria-label={t("team.manage")} onClick={() => setEditing(true)}>
+          <Button size="icon-xs" variant="ghost-muted" aria-label={t("team.manage")} onClick={() => setEditing(true)}>
             <SettingsIcon />
           </Button>
         </Tip>

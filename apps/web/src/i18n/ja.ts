@@ -1181,7 +1181,7 @@ export const ja: Record<MessageKey, string> = {
   "team.presets": "組み合わせ",
   "team.rulesTitle": "メンバーへの説明",
   "team.rulesHint": "役割、担当、他のメンバーとともに各メンバーへ送られます。どのメッセージでも確認できます。",
-  "team.askEach": "引き継ぎのたびに確認する",
+  "team.autoHandoff": "自動引き継ぎ",
   "team.rules": "自分の担当が終わり、次は他の人の仕事になったら、ユーザーがクリックするのを待たずにそのまま引き継いでください。返信の最後に段落を分けて @役割名 と依頼内容を書いてください。一度に指名するのは 1 人だけにしてください。ユーザーの判断が必要なとき、またはすべて終わったときは @ を使わないでください。",
   "team.role.design": "設計",
   "team.role.develop": "開発",

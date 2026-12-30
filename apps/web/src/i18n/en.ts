@@ -1179,7 +1179,7 @@ export const en = {
   "team.presets": "Combinations",
   "team.rulesTitle": "What members are told",
   "team.rulesHint": "Goes to each member with its role, duty and the other members. You can see it in every message.",
-  "team.askEach": "Ask me before each handoff",
+  "team.autoHandoff": "Auto handoff",
   "team.rules": "When your part is done and someone else should take over, hand it on directly instead of stopping for the user to click: end your reply with a separate paragraph that starts with @role and says what they should do. Name one member at a time. If the user has to decide, or the work is all done, do not use @.",
   "team.role.design": "Design",
   "team.role.develop": "Build",

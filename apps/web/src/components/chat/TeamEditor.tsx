@@ -93,8 +93,8 @@ export function TeamEditor({ setup, onChange, cwd, lockedAgent }: { setup: TeamS
           {t("team.rulesTitle")}
         </Button>
         <label className="ms-auto flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
-          {t("team.askEach")}
-          <Switch checked={setup.askEach} onCheckedChange={(askEach) => onChange({ ...setup, askEach })} />
+          {t("team.autoHandoff")}
+          <Switch checked={!setup.askEach} onCheckedChange={(auto) => onChange({ ...setup, askEach: !auto })} />
         </label>
       </div>
       {showRules ? (
@@ -258,7 +258,7 @@ function PresetMenu({ setup, onChange, lockedAgent }: { setup: TeamSetup; onChan
       </PopoverTrigger>
       <PopoverPopup align="start" className="w-72 flex-col p-2">
         {BUILT_IN_TEAMS.map((roles) => (
-          <button key={roles.join()} type="button" className={row} onClick={() => apply(roles.map((role, index) => memberFor(role, agentAt(index), t)), false)}>
+          <button key={roles.join()} type="button" className={row} onClick={() => apply(roles.map((role, index) => memberFor(role, agentAt(index), t)), setup.askEach)}>
             <UsersIcon className="size-3.5 shrink-0 text-muted-foreground" />
             {roles.map((role) => t(`team.role.${role}`)).join(" + ")}
           </button>

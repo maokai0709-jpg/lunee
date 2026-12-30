@@ -1181,7 +1181,7 @@ export const ko: Record<MessageKey, string> = {
   "team.presets": "조합",
   "team.rulesTitle": "구성원에게 보내는 안내",
   "team.rulesHint": "역할, 담당 업무, 다른 구성원과 함께 각 구성원에게 전송됩니다. 모든 메시지에서 볼 수 있습니다.",
-  "team.askEach": "넘길 때마다 먼저 묻기",
+  "team.autoHandoff": "자동 넘김",
   "team.rules": "자신의 부분이 끝나고 다음에 다른 사람이 해야 하면, 사용자가 클릭할 때까지 멈추지 말고 바로 넘기세요. 답변 끝에 새 문단으로 @역할이름 과 할 일을 적으세요. 한 번에 한 명만 지정하세요. 사용자가 결정해야 하거나 작업이 모두 끝났다면 @를 쓰지 마세요.",
   "team.role.design": "설계",
   "team.role.develop": "개발",

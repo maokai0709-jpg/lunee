@@ -1181,7 +1181,7 @@ export const de: Record<MessageKey, string> = {
   "team.presets": "Kombinationen",
   "team.rulesTitle": "Was Mitgliedern gesagt wird",
   "team.rulesHint": "Geht mit Rolle, Aufgabe und den anderen Mitgliedern an jedes Mitglied. In jeder Nachricht sichtbar.",
-  "team.askEach": "Vor jeder Übergabe fragen",
+  "team.autoHandoff": "Automatisch übergeben",
   "team.rules": "Wenn dein Teil fertig ist und jemand anderes übernehmen soll, gib die Arbeit direkt weiter, statt auf einen Klick des Nutzers zu warten: Beende deine Antwort mit einem eigenen Absatz, der mit @Rolle beginnt und sagt, was zu tun ist. Nenne immer nur ein Mitglied. Wenn der Nutzer entscheiden muss oder die Arbeit fertig ist, nutze kein @.",
   "team.role.design": "Entwurf",
   "team.role.develop": "Umsetzung",

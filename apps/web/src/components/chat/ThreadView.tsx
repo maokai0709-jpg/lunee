@@ -769,7 +769,7 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
         threadId={summary.id}
         cwd={summary.cwd}
         create
-        initial={{ members: firstMembers(summary.agentId, teamAgents, t), rules: t("team.rules"), askEach: false }}
+        initial={{ members: firstMembers(summary.agentId, teamAgents, t), rules: t("team.rules"), askEach: true }}
         onClose={() => setAddingMember(false)}
       />
     ) : null}

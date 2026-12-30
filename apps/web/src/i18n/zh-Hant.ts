@@ -1181,7 +1181,7 @@ export const zhHant: Record<MessageKey, string> = {
   "team.presets": "組合",
   "team.rulesTitle": "傳給成員的說明",
   "team.rulesHint": "會和角色、職責、其他成員一起傳給每個成員，在訊息裡都能看到。",
-  "team.askEach": "每次交接先問我",
+  "team.autoHandoff": "自動交接",
   "team.rules": "你的部分做完、接下來該別人做時，直接交接，不要停下來等使用者點：在回覆最後另起一段，寫 @角色名稱 和要他做的事。一次只 @ 一個人。需要使用者決定，或者全部做完，就不要 @。",
   "team.role.design": "設計",
   "team.role.develop": "開發",
