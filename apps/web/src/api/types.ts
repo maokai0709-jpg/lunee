@@ -106,6 +106,7 @@ export type { SlashCommand } from "./bindings/SlashCommand";
 export type { MentionKind } from "./bindings/MentionKind";
 export type { MentionTarget } from "./bindings/MentionTarget";
 export type { Team } from "./bindings/Team";
+export type { TeamDissolveParams } from "./bindings/TeamDissolveParams";
 export type { TeamFormerSession } from "./bindings/TeamFormerSession";
 export type { TeamHandoff } from "./bindings/TeamHandoff";
 export type { TeamMember } from "./bindings/TeamMember";

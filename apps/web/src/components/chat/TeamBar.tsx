@@ -63,7 +63,7 @@ export function TeamBar({ team, summary }: { team: Team; summary: ThreadSummary 
           </Button>
         </Tip>
       </div>
-      {editing ? <TeamDialog threadId={summary.id} cwd={summary.cwd} initial={setupOf(team)} create={false} onClose={() => setEditing(false)} /> : null}
+      {editing ? <TeamDialog threadId={summary.id} cwd={summary.cwd} initial={setupOf(team)} create={false} team={team} onClose={() => setEditing(false)} /> : null}
     </div>
   );
 }

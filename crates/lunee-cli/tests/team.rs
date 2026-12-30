@@ -19,6 +19,9 @@ use tokio::{
     process::{Child, Command},
 };
 
+/// Tests in this file set `LUNEE_HOME` for `LocalClient::connect()`, so they run one at a time.
+static HOME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn serve(home: &Path) -> Child {
     let mut server = Command::new(env!("CARGO_BIN_EXE_lunee"))
         .env("LUNEE_HOME", home)
@@ -153,6 +156,7 @@ fn nested(handoffs: u32) -> String {
 
 #[tokio::test]
 async fn members_of_a_team_hand_work_to_each_other_in_one_thread() {
+    let _home = HOME.lock().await;
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     let agent = |id: &str| {
@@ -417,5 +421,251 @@ async fn client_stop_and_restart(
         .threads
         .iter()
         .all(|it| it.id != thread.id && !members.contains(&it.id)));
+    stop(server).await;
+}
+/// Waits for a normal thread to be idle with at least `count` messages.
+async fn settled(client: &mut LocalClient, id: &str, count: usize) -> Vec<String> {
+    for _ in 0..200 {
+        let ThreadOpenResult { thread, .. } = client
+            .call("threads.open", json!({"threadId": id}))
+            .await
+            .unwrap();
+        let shown = lines(client, id).await;
+        if shown.len() >= count && thread.status == ThreadStatus::Idle {
+            return shown;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the thread did not settle: {id}");
+}
+
+#[tokio::test]
+async fn dissolving_a_team_keeps_the_chosen_member() {
+    let _home = HOME.lock().await;
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let agent = |id: &str| {
+        json!({
+            "id": id, "name": id, "command": "python3",
+            "args": [concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_acp.py")],
+            "env": {"FAKE_ACP_STORE": home.join("store")},
+        })
+    };
+    let settings = json!({
+        "customAcpAgents": [agent("one"), agent("two")],
+        "agents": {"one": {"enabled": true}, "two": {"enabled": true}},
+    });
+    std::fs::create_dir(home.join("store")).unwrap();
+    std::fs::write(home.join("config.json"), settings.to_string()).unwrap();
+    let server = serve(home).await;
+    std::env::set_var("LUNEE_HOME", home);
+    let mut client = LocalClient::connect().await.unwrap();
+    let client = &mut client;
+
+    // Both members work, so both have sessions.
+    let params = json!({
+        "team": {"members": [member("设计", "one"), member("开发", "two")], "rules": "RULES"},
+        "cwd": home, "content": says(r"say: plan\n\n@开发 say: built"),
+    });
+    let ThreadResult { thread } = client.call("teams.start", &params).await.unwrap();
+    let id = thread.id;
+    let title = thread.title.clone();
+    let shown = rest(client, &id, 4).await;
+    assert_eq!(shown.len(), 4, "{shown:?}");
+    let before = team(client, &id).await;
+    let first = before.members[0].thread_id.clone().unwrap();
+    let second = before.members[1].thread_id.clone().unwrap();
+    assert_ne!(first, second);
+
+    // Pin the team, then replace the first member's agent so its session becomes a former one.
+    let _: Value = client
+        .call("threads.update", json!({"threadId": id, "pinned": true}))
+        .await
+        .unwrap();
+    let mut setup = before.clone();
+    setup.members[0].agent_id = "two".into();
+    let changed: Team = client
+        .call(
+            "teams.update",
+            json!({"threadId": id, "team": {
+                "members": setup.members, "rules": setup.rules, "askEach": setup.ask_each,
+            }}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(changed.former[0].thread_id, first);
+    let keep = changed.members[1].id.clone();
+    let keep_thread = changed.members[1].thread_id.clone().unwrap();
+    assert_eq!(keep_thread, second);
+
+    // Dissolve, keeping the second member.
+    let ThreadResult { thread: kept } = client
+        .call("teams.dissolve", json!({"threadId": id, "memberId": keep}))
+        .await
+        .unwrap();
+    assert_eq!(kept.id, keep_thread);
+    assert_eq!(kept.title, title);
+    assert!(kept.pinned);
+    assert_eq!(kept.parent, None);
+
+    // The other sessions are still there, under the kept one.
+    let page: ThreadsListResult = client
+        .call(
+            "threads.list",
+            json!({"includeChildren": true, "includeArchived": true}),
+        )
+        .await
+        .unwrap();
+    let former = page.threads.iter().find(|it| it.id == first).unwrap();
+    assert_eq!(
+        former
+            .parent
+            .as_ref()
+            .map(|parent| parent.thread_id.as_str()),
+        Some(keep_thread.as_str())
+    );
+    let TeamsResult { teams } = client.call("teams.list", json!({})).await.unwrap();
+    assert!(teams.is_empty());
+
+    // The kept member still answers.
+    let before_send = lines(client, &keep_thread).await.len();
+    send(client, &keep_thread, "say: again").await;
+    let shown = settled(client, &keep_thread, before_send + 1).await;
+    assert_eq!(shown.last().unwrap(), "again");
+
+    // A restart keeps the result.
+    stop(server).await;
+    let server = serve(home).await;
+    let mut client = LocalClient::connect().await.unwrap();
+    let client = &mut client;
+    let page: ThreadsListResult = client
+        .call(
+            "threads.list",
+            json!({"includeChildren": true, "includeArchived": true}),
+        )
+        .await
+        .unwrap();
+    let kept = page.threads.iter().find(|it| it.id == keep_thread).unwrap();
+    assert_eq!(kept.title, title);
+    assert!(kept.pinned);
+    assert_eq!(kept.parent, None);
+    let former = page.threads.iter().find(|it| it.id == first).unwrap();
+    assert_eq!(
+        former
+            .parent
+            .as_ref()
+            .map(|parent| parent.thread_id.as_str()),
+        Some(keep_thread.as_str())
+    );
+    let TeamsResult { teams } = client.call("teams.list", json!({})).await.unwrap();
+    assert!(teams.is_empty());
+    stop(server).await;
+}
+
+#[tokio::test]
+async fn dissolving_a_team_refuses_while_it_cannot() {
+    let _home = HOME.lock().await;
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let agent = |id: &str| {
+        json!({
+            "id": id, "name": id, "command": "python3",
+            "args": [concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_acp.py")],
+            "env": {"FAKE_ACP_STORE": home.join("store")},
+        })
+    };
+    let settings = json!({
+        "customAcpAgents": [agent("one"), agent("two")],
+        "agents": {"one": {"enabled": true}, "two": {"enabled": true}},
+    });
+    std::fs::create_dir(home.join("store")).unwrap();
+    std::fs::write(home.join("config.json"), settings.to_string()).unwrap();
+    let server = serve(home).await;
+    std::env::set_var("LUNEE_HOME", home);
+    let mut client = LocalClient::connect().await.unwrap();
+    let client = &mut client;
+
+    // Only the first member has worked.
+    let params = json!({
+        "team": {"members": [member("设计", "one"), member("开发", "two")], "rules": "RULES"},
+        "cwd": home, "content": says("say: alone"),
+    });
+    let ThreadResult { thread } = client.call("teams.start", &params).await.unwrap();
+    let id = thread.id;
+    rest(client, &id, 2).await;
+    let before = team(client, &id).await;
+    let started = before.members[0].id.clone();
+    let unstarted = before.members[1].id.clone();
+
+    // A member that never started is refused.
+    let refused = client
+        .call::<Value>(
+            "teams.dissolve",
+            json!({"threadId": id, "memberId": unstarted}),
+        )
+        .await;
+    assert_eq!(refused.unwrap_err().code, ErrorCode::BadRequest);
+    // An unknown member is refused.
+    let refused = client
+        .call::<Value>(
+            "teams.dissolve",
+            json!({"threadId": id, "memberId": "nope"}),
+        )
+        .await;
+    assert_eq!(refused.unwrap_err().code, ErrorCode::BadRequest);
+    // An unknown team is refused.
+    let refused = client
+        .call::<Value>(
+            "teams.dissolve",
+            json!({"threadId": "team:nope", "memberId": started}),
+        )
+        .await;
+    assert_eq!(refused.unwrap_err().code, ErrorCode::NotFound);
+
+    // Busy: a running turn is refused and changes nothing.
+    send(client, &id, "@设计 slow: later").await;
+    let during = team(client, &id).await;
+    let busy = client
+        .call::<Value>(
+            "teams.dissolve",
+            json!({"threadId": id, "memberId": started}),
+        )
+        .await;
+    assert_eq!(busy.unwrap_err().code, ErrorCode::Busy);
+    assert_eq!(team(client, &id).await, during);
+    rest(client, &id, 4).await;
+
+    // A waiting handoff is refused.
+    let mut setup = team(client, &id).await;
+    setup.ask_each = true;
+    let _: Team = client
+        .call(
+            "teams.update",
+            json!({"threadId": id, "team": {
+                "members": setup.members, "rules": setup.rules, "askEach": setup.ask_each,
+            }}),
+        )
+        .await
+        .unwrap();
+    send(client, &id, r"@设计 say: \a开发 go").await;
+    rest(client, &id, 6).await;
+    let waiting = team(client, &id).await;
+    assert_eq!(
+        waiting.waiting.as_ref().map(|it| it.reason),
+        Some(TeamWait::Ask)
+    );
+    let refused = client
+        .call::<Value>(
+            "teams.dissolve",
+            json!({"threadId": id, "memberId": started}),
+        )
+        .await;
+    assert_eq!(refused.unwrap_err().code, ErrorCode::Busy);
+    assert_eq!(team(client, &id).await, waiting);
+    // Dismiss the handoff so the server can stop.
+    let _: Value = client
+        .call("teams.handoff", json!({"threadId": id, "dismiss": true}))
+        .await
+        .unwrap();
     stop(server).await;
 }

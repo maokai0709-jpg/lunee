@@ -101,6 +101,7 @@ import type { StorageSetParams } from "./bindings/StorageSetParams";
 import type { StorageStatus } from "./bindings/StorageStatus";
 import type { SystemMetrics } from "./bindings/SystemMetrics";
 import type { Team } from "./bindings/Team";
+import type { TeamDissolveParams } from "./bindings/TeamDissolveParams";
 import type { TeamHandoffParams } from "./bindings/TeamHandoffParams";
 import type { TeamSetupParams } from "./bindings/TeamSetupParams";
 import type { TeamStartParams } from "./bindings/TeamStartParams";
@@ -197,6 +198,7 @@ export interface Methods {
   "teams.create": [TeamSetupParams, ThreadResult];
   "teams.update": [TeamSetupParams, Team];
   "teams.handoff": [TeamHandoffParams, Empty];
+  "teams.dissolve": [TeamDissolveParams, ThreadResult];
   "threads.delegate": [ThreadDelegateParams, ThreadResult];
   "threads.handoff": [ThreadHandoffParams, ThreadResult];
   "threads.send": [ThreadSendParams, Empty];

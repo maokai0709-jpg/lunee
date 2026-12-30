@@ -713,6 +713,15 @@ pub struct TeamHandoffParams {
     pub dismiss: bool,
 }
 
+/// Dissolve the team `thread_id`, keeping `member_id`'s session as the single agent's.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TeamDissolveParams {
+    pub thread_id: String,
+    pub member_id: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]

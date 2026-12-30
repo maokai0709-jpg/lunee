@@ -43,21 +43,26 @@ impl Core {
         }
     }
 
-    pub(crate) fn set_parent(&self, id: &str, parent: &str, report: bool) {
-        let linked = self
+    pub(crate) fn set_parent(&self, id: &str, parent: Option<&str>, report: bool) {
+        if let Err(error) = self.link_parent(id, parent, report) {
+            self.home.log(&format!(
+                "Could not link {id} to {}: {error}",
+                parent.unwrap_or("none")
+            ));
+        }
+    }
+
+    pub(crate) fn link_parent(&self, id: &str, parent: Option<&str>, report: bool) -> Result<()> {
+        let changes = self
             .home
             .change_state(|state| {
                 let overlay = state.threads.entry(id.to_owned()).or_default();
-                overlay.parent = Some(parent.to_owned());
+                overlay.parent = parent.map(|parent| parent.to_owned());
                 overlay.report = report;
             })
-            .and_then(|()| self.store.set_parent(id, parent));
-        match linked {
-            Ok(changes) => self.publish_history(changes),
-            Err(error) => self
-                .home
-                .log(&format!("Could not link {id} to {parent}: {error}")),
-        }
+            .and_then(|()| self.store.set_parent(id, parent))?;
+        self.publish_history(changes);
+        Ok(())
     }
 
     /// Sends the answer of a delegated thread to the thread it works for, once, as a message the

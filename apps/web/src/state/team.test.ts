@@ -1,7 +1,21 @@
+import type { ServerEvent } from "~/api/types";
 import { beforeEach, expect, it, vi } from "vitest";
 
 const request = vi.fn();
-vi.mock("~/api/client", () => ({ client: () => ({ request }), connection: () => ({}), isMock: false }));
+const eventListeners: ((event: ServerEvent) => void)[] = [];
+vi.mock("~/api/client", () => ({
+  client: () => ({
+    request,
+    start: () => undefined,
+    onEvent: (listener: (event: ServerEvent) => void) => {
+      eventListeners.push(listener);
+      return () => undefined;
+    },
+    onStatus: () => () => undefined,
+  }),
+  connection: () => ({}),
+  isMock: false,
+}));
 
 vi.hoisted(() => {
   const storage = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined };
@@ -19,8 +33,11 @@ vi.hoisted(() => {
   });
 });
 
-const { actions, emptyDraft, newDraftKey, useStore } = await import("./store");
+const { actions, emptyDraft, newDraftKey, startSync, useStore } = await import("./store");
 const { removeTeamPreset, saveTeamPreset, usePrefs } = await import("./prefs");
+
+startSync();
+const emit = (event: ServerEvent) => eventListeners.forEach((listener) => listener(event));
 
 const single = { id: "claude:one", agentId: "claude", cwd: "/work", title: "one", status: "idle", live: true };
 const team = { ...single, id: "team:t", agentId: "team" };
@@ -69,4 +86,40 @@ it("keeps saved combinations by name", () => {
   expect(usePrefs.getState().teamPresets).toEqual([{ id: "p2", name: "Mine", members, askEach: true }]);
   removeTeamPreset("p2");
   expect(usePrefs.getState().teamPresets).toEqual([]);
+});
+
+it("moves the draft and the page to the kept member when the removal arrives first", async () => {
+  const kept = { ...single, id: "claude:kept", title: "kept" };
+  request.mockImplementation((method: string) => {
+    if (method !== "teams.dissolve") return Promise.resolve({});
+    return new Promise((resolve) => {
+      queueMicrotask(() => {
+        emit({ event: "threads.removed", data: { threadIds: [team.id] } });
+        resolve({ thread: kept });
+      });
+    });
+  });
+  useStore.setState({
+    route: { view: "thread", threadId: team.id },
+    threads: { [team.id]: team as never },
+    drafts: { [team.id]: { ...emptyDraft, text: "next" } },
+  });
+  await actions.dissolveTeam(team.id, "A");
+  const state = useStore.getState();
+  expect(state.route).toEqual({ view: "thread", threadId: kept.id });
+  expect(state.drafts[team.id]).toBeUndefined();
+  expect(state.drafts[kept.id]!.text).toBe("next");
+});
+
+it("leaves the draft and the page alone when the request fails", async () => {
+  request.mockRejectedValue(new Error("refused"));
+  useStore.setState({
+    route: { view: "thread", threadId: team.id },
+    threads: { [team.id]: team as never },
+    drafts: { [team.id]: { ...emptyDraft, text: "next" } },
+  });
+  await expect(actions.dissolveTeam(team.id, "A")).rejects.toThrow("refused");
+  const state = useStore.getState();
+  expect(state.route).toEqual({ view: "thread", threadId: team.id });
+  expect(state.drafts[team.id]!.text).toBe("next");
 });

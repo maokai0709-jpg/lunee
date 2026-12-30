@@ -873,6 +873,7 @@ export class MockTransport implements Transport {
     "teams.create": () => this.noTeams(),
     "teams.update": () => this.noTeams(),
     "teams.handoff": () => this.noTeams(),
+    "teams.dissolve": () => this.noTeams(),
     "threads.delegate": async (params) => {
       const parent = this.thread(params.parentId);
       const content = await resolve(params.content);

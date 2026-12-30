@@ -2694,6 +2694,23 @@ export const actions = {
     set({ teams: { ...get().teams, [threadId]: updated } });
   },
 
+  /** Dissolves a team, keeping one member's session as the single agent's. */
+  async dissolveTeam(threadId: string, memberId: string) {
+    const draft = get().drafts[threadId];
+    const route = get().route;
+    const { thread } = await client().request("teams.dissolve", { threadId, memberId });
+    if (draft) {
+      set({ drafts: { ...get().drafts, [thread.id]: draft } });
+      persistDrafts(thread.id, threadId);
+    }
+    showInPlaceOf(threadId, thread);
+    const now = get().route;
+    if (now.view === "empty" && route.view === "thread" && route.threadId === threadId) {
+      actions.navigate({ view: "thread", threadId: thread.id }, true);
+    }
+    return thread;
+  },
+
   async decideHandoff(threadId: string, decision: { to?: string; dismiss?: boolean }) {
     try {
       await client().request("teams.handoff", { threadId, dismiss: false, ...decision });

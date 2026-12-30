@@ -241,7 +241,7 @@ async fn start(
     }
     let (mut summary, thread) = result?;
     if let Some(delegation) = delegation {
-        core.set_parent(&summary.id, &delegation.parent, true);
+        core.set_parent(&summary.id, Some(&delegation.parent), true);
         // A quick agent can be done before the link it reports through exists.
         if thread.finished() {
             core.report_to_parent(thread.clone());
@@ -530,6 +530,13 @@ async fn call(
         "teams.handoff" => {
             core.decide_handoff(parse(params)?).await?;
             empty()
+        }
+        "teams.dissolve" => {
+            let params: TeamDissolveParams = parse(params)?;
+            let thread = core
+                .dissolve_team(&params.thread_id, &params.member_id)
+                .await?;
+            output(ThreadResult { thread })
         }
         "threads.handoff" => {
             let mut params: ThreadHandoffParams = parse(params)?;

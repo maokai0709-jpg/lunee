@@ -225,25 +225,9 @@ impl Core {
 
     /// Takes back a team that could not start.
     fn drop_team(&self, id: &str) {
-        self.sessions.remove(id);
-        let forgotten = self
-            .home
-            .change_state(|state| {
-                state.teams.remove(id);
-                state.threads.remove(id);
-            })
-            .and_then(|()| {
-                if let Some(mut summary) = self.store.get(id)? {
-                    summary.live = false;
-                    self.store.attached(&summary, &summary.title)?;
-                }
-                self.store.remove(vec![id.to_owned()])
-            });
-        match forgotten {
-            Ok(changes) => self.publish_history(changes),
-            Err(error) => self
-                .home
-                .log(&format!("Could not remove an unused session: {error}")),
+        if let Err(error) = self.forget_team(id) {
+            self.home
+                .log(&format!("Could not remove an unused session: {error}"));
         }
     }
 
@@ -340,7 +324,7 @@ impl Core {
             overlay.pinned = source.pinned.then_some(true);
             state.threads.entry(source.id.clone()).or_default().pinned = None;
         })?;
-        self.set_parent(&source.id, &id, false);
+        self.set_parent(&source.id, Some(&id), false);
         let listed = self
             .store
             .get(&id)?
@@ -508,6 +492,123 @@ impl Core {
             return Err(error);
         }
         self.wake_archived_thread(id);
+        Ok(())
+    }
+
+    /// Dissolves a team, keeping one member's session as the single agent's.
+    pub(crate) async fn dissolve_team(
+        self: &Arc<Self>,
+        thread_id: &str,
+        member_id: &str,
+    ) -> Result<ThreadSummary> {
+        let team = self
+            .team(thread_id)
+            .ok_or_else(|| not_found("Unknown multi-agent session"))?;
+        let member = team
+            .members
+            .iter()
+            .find(|member| member.id == member_id)
+            .ok_or_else(|| bad_request("Unknown member"))?;
+        let Some(member_thread) = member.thread_id.clone() else {
+            return Err(bad_request("The member has no session yet"));
+        };
+        if self.indexed_thread(&member_thread)?.is_none() {
+            return Err(not_found("The member's session no longer exists"));
+        }
+        let busy = |core: &Core| {
+            core.team(thread_id)
+                .is_some_and(|team| team.waiting.is_some())
+                || core.sessions.get(thread_id).is_some_and(|session| {
+                    !matches!(
+                        session.summary().status,
+                        ThreadStatus::Idle | ThreadStatus::Error
+                    ) || session.has_queued()
+                })
+        };
+        if busy(self.as_ref()) {
+            return Err(AgentError::new(
+                ErrorCode::Busy,
+                "Wait for the current turn to finish",
+            ));
+        }
+        if let Some(session) = self.sessions.get(thread_id) {
+            session.detach(false).await?;
+            if busy(self.as_ref()) {
+                return Err(AgentError::new(
+                    ErrorCode::Busy,
+                    "Wait for the current turn to finish",
+                ));
+            }
+        }
+        let team_summary = self
+            .indexed_thread(thread_id)?
+            .ok_or_else(|| not_found("Unknown multi-agent session"))?;
+        let member_title = self.store.get(&member_thread)?.map(|thread| thread.title);
+        let children = self.team_children(thread_id, &member_thread)?;
+        self.home.change_state(|state| {
+            let overlay = state.threads.entry(member_thread.clone()).or_default();
+            overlay.parent = None;
+            overlay.report = false;
+            overlay.title = Some(team_summary.title.clone());
+            overlay.title_base = member_title;
+            overlay.pinned = team_summary.pinned.then_some(true);
+        })?;
+        self.link_parent(&member_thread, None, false)?;
+        for child in children {
+            let report = self.home.read_state(|state| {
+                state
+                    .threads
+                    .get(&child)
+                    .is_some_and(|overlay| overlay.report)
+            });
+            self.link_parent(&child, Some(&member_thread), report)?;
+        }
+        self.forget_team(thread_id)?;
+        self.indexed_thread(&member_thread)?
+            .ok_or_else(|| not_found("The member's session no longer exists"))
+    }
+
+    /// The sessions that were part of a team, except the one that stays.
+    fn team_children(&self, thread_id: &str, keep: &str) -> Result<Vec<String>> {
+        let mut ids: Vec<String> = self
+            .store
+            .children(thread_id)?
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|id| id.as_str() != keep)
+            .collect();
+        ids.extend(self.home.read_state(|state| {
+            state
+                .threads
+                .iter()
+                .filter(|(id, overlay)| {
+                    id.as_str() != keep && overlay.parent.as_deref() == Some(thread_id)
+                })
+                .map(|(id, _)| id.clone())
+                .collect::<Vec<_>>()
+        }));
+        ids.sort();
+        ids.dedup();
+        Ok(ids)
+    }
+
+    /// Forgets a team that could not start or that was dissolved.
+    fn forget_team(&self, id: &str) -> Result<()> {
+        self.sessions.remove(id);
+        let forgotten = self
+            .home
+            .change_state(|state| {
+                state.teams.remove(id);
+                state.threads.remove(id);
+            })
+            .and_then(|()| {
+                if let Some(mut summary) = self.store.get(id)? {
+                    summary.live = false;
+                    self.store.attached(&summary, &summary.title)?;
+                }
+                self.store.remove(vec![id.to_owned()])
+            })?;
+        self.publish_history(forgotten);
         Ok(())
     }
 }
@@ -907,7 +1008,7 @@ impl TeamSession {
                 known.thread_id = Some(summary.id.clone());
             }
         })?;
-        core.set_parent(&summary.id, &self.id, false);
+        core.set_parent(&summary.id, Some(&self.id), false);
         if names_session {
             self.run.lock().unwrap().naming = Some((summary.id.clone(), summary.title.clone()));
         }

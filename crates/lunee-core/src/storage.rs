@@ -449,7 +449,7 @@ impl Index {
     }
 
     /// Links a thread the user started for another one. No tool call has to back it.
-    pub fn set_parent(&self, id: &str, parent: &str) -> Result<Changes> {
+    pub fn set_parent(&self, id: &str, parent: Option<&str>) -> Result<Changes> {
         let mut conn = self.0.lock().unwrap();
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -2004,7 +2004,9 @@ mod tests {
         let (parent, child) = (make("parent", 10), make("child", 20));
         index.attached(&parent, "parent").unwrap();
         index.attached(&child, "child").unwrap();
-        let changes = index.set_parent("codex:child", "codex:parent").unwrap();
+        let changes = index
+            .set_parent("codex:child", Some("codex:parent"))
+            .unwrap();
         assert_eq!(changes.upserted.len(), 2);
         let build: Call = serde_json::from_value(serde_json::json!({
             "id": "build", "targets": [], "ids": [], "command": "cargo test",
