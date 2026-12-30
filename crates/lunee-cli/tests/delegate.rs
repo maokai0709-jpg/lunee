@@ -1,0 +1,134 @@
+#![cfg(all(unix, feature = "acp"))]
+
+use std::{path::Path, process::Output, process::Stdio, time::Duration};
+
+use lunee_core::server::LocalClient;
+use lunee_proto::{rpc::ThreadsListResult, LinkConfidence};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    process::{Child, Command},
+};
+
+fn lunee(home: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_lunee"));
+    command
+        .env("LUNEE_HOME", home)
+        .env("HOME", home)
+        .env_remove("LUNEE_WEB_DIR")
+        .current_dir(home)
+        .kill_on_drop(true);
+    command
+}
+
+async fn call(home: &Path, args: &[&str]) -> Output {
+    tokio::time::timeout(Duration::from_secs(30), lunee(home).args(args).output())
+        .await
+        .expect("the command did not finish")
+        .unwrap()
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+async fn serve(home: &Path) -> Child {
+    let mut server = lunee(home)
+        .args(["serve", "--port", "0"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut url = String::new();
+    BufReader::new(server.stdout.take().unwrap())
+        .read_line(&mut url)
+        .await
+        .unwrap();
+    assert!(url.starts_with("http://127.0.0.1:"));
+    server
+}
+
+#[tokio::test]
+async fn agents_hand_work_to_each_other_through_the_running_core() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let agent = |id: &str| {
+        serde_json::json!({
+            "id": id, "name": id, "command": "python3",
+            "args": [concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_acp.py")],
+            "env": {"LUNEE_BIN": env!("CARGO_BIN_EXE_lunee"), "LUNEE_HOME": home},
+        })
+    };
+    let settings = serde_json::json!({
+        "customAcpAgents": [agent("lead"), agent("helper")],
+        "agents": {"lead": {"enabled": true}, "helper": {"enabled": true}},
+    });
+    std::fs::write(home.join("config.json"), settings.to_string()).unwrap();
+
+    let stopped = call(home, &["run", "helper", "hello"]).await;
+    assert!(!stopped.status.success());
+    assert!(text(&stopped.stderr).contains("Lunee is not running"));
+
+    let mut server = serve(home).await;
+
+    let run = call(home, &["run", "helper", "hello"]).await;
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    assert_eq!(text(&run.stdout), "echo hello\n");
+
+    let refused = call(home, &["run", "helper", "refuse"]).await;
+    assert!(!refused.status.success());
+    let unknown = call(home, &["run", "nobody", "hello"]).await;
+    assert!(!unknown.status.success());
+
+    let started = call(home, &["run", "helper", "first", "--no-wait"]).await;
+    assert!(started.status.success(), "{}", text(&started.stderr));
+    let thread = text(&started.stdout).trim().to_owned();
+    assert!(thread.starts_with("helper:"));
+    let attached = call(home, &["attach", &thread]).await;
+    assert_eq!(text(&attached.stdout), "echo first\n");
+    let sent = call(home, &["send", &thread, "second"]).await;
+    assert!(sent.status.success(), "{}", text(&sent.stderr));
+    assert_eq!(text(&sent.stdout), "echo second\n");
+
+    let delegated = call(home, &["run", "lead", "delegate: count files"]).await;
+    assert!(delegated.status.success(), "{}", text(&delegated.stderr));
+    assert_eq!(text(&delegated.stdout), "Helper said: echo count files\n");
+
+    std::env::set_var("LUNEE_HOME", home);
+    let mut client = LocalClient::connect().await.unwrap();
+    let children = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let page: ThreadsListResult = client
+                .call("threads.list", serde_json::json!({"includeChildren": true}))
+                .await
+                .unwrap();
+            let children: Vec<_> = page
+                .threads
+                .into_iter()
+                .filter_map(|thread| Some((thread.agent_id, thread.parent?)))
+                .collect();
+            if !children.is_empty() {
+                return children;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the delegated thread was not linked");
+    assert_eq!(children.len(), 1, "{children:?}");
+    assert_eq!(children[0].0, "helper");
+    assert!(children[0].1.thread_id.starts_with("lead:"));
+    assert_eq!(children[0].1.confidence, LinkConfidence::Exact);
+    client.close().await;
+
+    let id = server.id().unwrap().to_string();
+    assert!(Command::new("kill")
+        .arg(id)
+        .status()
+        .await
+        .unwrap()
+        .success());
+    server.wait().await.unwrap();
+
+    let gone = call(home, &["attach", &thread]).await;
+    assert!(!gone.status.success());
+    assert!(text(&gone.stderr).contains("Could not reach Lunee"));
+}

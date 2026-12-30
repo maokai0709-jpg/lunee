@@ -654,7 +654,7 @@ function noticeTransitions(threads: ThreadSummary[]) {
   const notif = resolvedNotificationSettings(get().settings);
   for (const thread of threads) {
     const before = get().threads[thread.id] ?? get().open[thread.id]?.summary;
-    if (!before || before.status === thread.status || thread.parent) continue;
+    if (!before || before.status === thread.status || (thread.parent && thread.status !== "awaiting_input")) continue;
     const visible = isThreadVisible(thread.id);
     const shouldAlert = !notif.backgroundOnly || !visible;
     if (thread.status === "awaiting_input") {

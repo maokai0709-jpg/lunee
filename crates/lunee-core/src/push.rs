@@ -384,7 +384,7 @@ impl Core {
                 settings.mode,
                 NotificationMode::Notifications | NotificationMode::NotificationsAndSound
             )
-            || thread.parent.is_some()
+            || (thread.parent.is_some() && kind != PushKind::NeedsInput)
             || thread.archived
         {
             return;

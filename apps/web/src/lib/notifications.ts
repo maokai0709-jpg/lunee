@@ -202,11 +202,10 @@ export function computeBadgeState(
   const counted = new Set<string>();
   let hasInput = false;
   for (const thread of Object.values(threads)) {
-    if (thread.parent) continue;
     if (threadAttention(thread) === "input") {
       counted.add(thread.id);
       hasInput = true;
-    } else if (settings.badgeScope === "attention" && !thread.archived && unreadCompleted[thread.id]) {
+    } else if (settings.badgeScope === "attention" && !thread.parent && !thread.archived && unreadCompleted[thread.id]) {
       counted.add(thread.id);
     }
   }

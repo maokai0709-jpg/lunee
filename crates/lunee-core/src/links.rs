@@ -12,6 +12,10 @@ use crate::{agent_traits::traits, files};
 
 const LAUNCH_MIN_RUN: i64 = 10_000;
 pub(crate) const LAUNCH_WINDOW: i64 = 60_000;
+/// Stands for the agent in a call that ran `lunee run`, whose child is a session of Lunee itself.
+pub(crate) const DELEGATED: &str = "lunee";
+/// Some agents record a session's start in whole seconds.
+pub(crate) const START_ROUNDING: i64 = 1_000;
 
 #[derive(Default)]
 pub(crate) struct Projection {
@@ -573,6 +577,13 @@ fn invocations(command: &str) -> Vec<String> {
             }
             continue;
         }
+        if name == "lunee" {
+            let mut args = args.map(|(arg, _)| arg.as_str());
+            if args.next() == Some("run") {
+                agents.push(DELEGATED.into());
+            }
+            continue;
+        }
         let (agent, modes): (&str, &[&str]) = match name {
             "codex" => ("codex", &["exec", "e"]),
             "claude" => ("claude", &["-p", "--print"]),
@@ -681,13 +692,16 @@ fn score(
     parent: &str,
     call: &Call,
 ) -> Option<(u8, LinkConfidence)> {
+    let delegated = child.source == ThreadSource::Lunee
+        && call.targets.iter().any(|target| target == DELEGATED);
+    let rounding = if delegated { START_ROUNDING } else { 0 };
     if parent == child.id
         || hint.is_some_and(|hint| hint != parent)
-        || (!call.targets.is_empty() && !call.targets.contains(&child.agent_id))
+        || (!call.targets.is_empty() && !delegated && !call.targets.contains(&child.agent_id))
         || child
             .created_at
             .zip(call.start)
-            .is_some_and(|(child, call)| child < call)
+            .is_some_and(|(child, call)| child + rounding < call)
     {
         return None;
     }
@@ -697,6 +711,7 @@ fn score(
         .iter()
         .any(|id| id.eq_ignore_ascii_case(&child.native_id))
         && (explicit
+            || delegated
             || matches!(
                 child.source,
                 ThreadSource::Exec | ThreadSource::Cli | ThreadSource::Unknown
@@ -731,7 +746,11 @@ fn score(
             _ => None,
         };
     }
-    if !explicit && !eligible(child) {
+    let during = child
+        .created_at
+        .zip(call.start)
+        .is_some_and(|(created, _)| call.end.is_none_or(|end| created <= end));
+    if !explicit && !eligible(child) && !(delegated && during) {
         return None;
     }
     if prompt.is_some_and(|prompt| {
@@ -946,6 +965,55 @@ mod tests {
             pinned: false,
             internal: true,
         }
+    }
+
+    #[test]
+    fn a_session_started_with_lunee_run_links_to_the_call() {
+        assert_eq!(
+            invocations("cd /project && lunee run codex 'Count files'"),
+            ["lunee"]
+        );
+        assert!(invocations("lunee threads --search run").is_empty());
+
+        let mut own = child("codex");
+        own.source = ThreadSource::Lunee;
+        own.created_at = Some(5_000);
+        let call = |ids: &[&str], start: i64, end: Option<i64>| -> Call {
+            serde_json::from_value(serde_json::json!({
+                "id": "call", "targets": ["lunee"], "ids": ids,
+                "command": "lunee run codex 'Count files'", "cwd": "/project",
+                "start": start, "end": end
+            }))
+            .unwrap()
+        };
+        let link = |child: &ThreadSummary, prompt: &str, call: Call| {
+            let mut matcher = Matcher::new(child, None, Some(prompt));
+            matcher.consider("claude:parent".into(), &call);
+            matcher.finish().map(|link| link.confidence)
+        };
+        let exact = Some(LinkConfidence::Exact);
+        assert_eq!(
+            link(&own, "Count files", call(&["child-id"], 5_400, None)),
+            exact,
+            "a start recorded in whole seconds"
+        );
+        assert_eq!(
+            link(&own, "Count files", call(&[], 4_000, None)),
+            Some(LinkConfidence::Prompt),
+            "while the command still runs"
+        );
+        assert_eq!(
+            link(&own, "Count files", call(&[], 3_000, Some(4_000))),
+            None,
+            "started by the user after the command ended"
+        );
+        assert_eq!(link(&own, "Other work", call(&[], 4_000, None)), None);
+        assert_eq!(
+            link(&own, "Count files", call(&["child-id"], 9_000, None)),
+            None
+        );
+        own.source = ThreadSource::Exec;
+        assert_eq!(link(&own, "Count files", call(&[], 4_000, None)), None);
     }
 
     #[test]

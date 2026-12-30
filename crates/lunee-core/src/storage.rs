@@ -1034,12 +1034,26 @@ fn dependents(conn: &Connection, id: &str) -> Result<Vec<String>> {
          SELECT t.id FROM threads t JOIN calls c ON c.parent=?1 AND c.target IS NULL
            AND c.evidence->>'launch' WHERE t.source IN ('exec','unknown')
            AND t.summary->>'createdAt' BETWEEN c.evidence->>'start'
-           AND c.evidence->>'start' + ?2",
+           AND c.evidence->>'start' + ?2 UNION
+         SELECT t.id FROM threads t JOIN call_sessions s
+           ON s.child=?3 || ':' || lower(substr(t.id,instr(t.id,':')+1))
+           WHERE s.parent=?1 AND t.source='lunee' UNION
+         SELECT t.id FROM threads t JOIN calls c ON c.parent=?1 AND c.target=?3
+           WHERE t.source='lunee' AND t.summary->>'createdAt'
+           BETWEEN c.evidence->>'start' - ?4 AND coalesce(c.evidence->>'end', ?5)",
         )
         .map_err(internal)?;
-    collect(&mut stmt, params![id, links::LAUNCH_WINDOW], |row| {
-        row.get(0)
-    })
+    collect(
+        &mut stmt,
+        params![
+            id,
+            links::LAUNCH_WINDOW,
+            links::DELEGATED,
+            links::START_ROUNDING,
+            i64::MAX
+        ],
+        |row| row.get(0),
+    )
 }
 
 fn relink(
@@ -1074,7 +1088,8 @@ fn relink(
         params![id, untyped],
         |row| row.get(0),
     )?;
-    let matching = if known_exact || hint.is_some() || links::eligible(&summary) {
+    let own = summary.source == ThreadSource::Lunee;
+    let matching = if known_exact || hint.is_some() || own || links::eligible(&summary) {
         let mut stmt = tx.prepare_cached(
             "SELECT DISTINCT c.parent,c.evidence
              FROM calls c JOIN threads p ON p.id=c.parent WHERE c.parent<>?1 AND
@@ -1086,7 +1101,11 @@ fn relink(
         let calls = stmt.query_map(
             params![
                 id,
-                summary.agent_id,
+                if own {
+                    links::DELEGATED
+                } else {
+                    &summary.agent_id
+                },
                 hint,
                 untyped,
                 summary.created_at,

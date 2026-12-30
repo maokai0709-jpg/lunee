@@ -65,6 +65,16 @@ describe("computeBadgeState", () => {
     expect(state).toEqual({ count: 2, tone: "input" });
   });
 
+  it("counts a child thread only while it waits for the user", () => {
+    const parent = { threadId: "lead", callId: null, confidence: "exact" as const };
+    const state = computeBadgeState(
+      { waiting: thread("waiting", { parent, status: "awaiting_input" }), done: thread("done", { parent }) },
+      { done: true },
+      DEFAULT_NOTIFICATION_SETTINGS,
+    );
+    expect(state).toEqual({ count: 1, tone: "input" });
+  });
+
   it("counts only awaiting_input threads when badgeScope is needs_input", () => {
     const state = computeBadgeState(
       {
