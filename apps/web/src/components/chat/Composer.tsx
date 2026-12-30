@@ -700,6 +700,7 @@ export function Composer(props: ComposerProps) {
     : props.running && props.onStop
       ? { label: t("composer.stop"), run: props.onStop }
       : null;
+  const showStop = Boolean(stop) && (cancellable || !hasContent);
   const context = contextLevel(props.usage?.lastTurn) ?? contextLevel(props.usage?.total);
   const reportedContextWindow = props.usage?.lastTurn?.contextWindow ?? props.usage?.total?.contextWindow ?? 0;
   const showContext = usePrefs((s) => s.composerShowContext);
@@ -1179,19 +1180,19 @@ export function Composer(props: ComposerProps) {
               <VoiceButton contextTerms={voiceContextTerms} onTranscript={insertTranscript} />
             ) : null}
             <div className="ms-1.5 flex shrink-0 items-center gap-1.5">
-              {stop ? (
-                <Tip label={stop.label}>
+              {showStop ? (
+                <Tip label={stop!.label}>
                   <button
                     type="button"
-                    aria-label={stop.label}
-                    onClick={stop.run}
+                    aria-label={stop!.label}
+                    onClick={stop!.run}
                     className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-[0_1px_rgb(255_255_255/16%)] transition-colors hover:bg-destructive sm:size-8"
                   >
                     {stopIcon}
                   </button>
                 </Tip>
               ) : null}
-              {!stop || hasContent ? (
+              {!showStop ? (
                 <Tip label={props.sendBlocked ?? (props.running ? (props.midTurnInput ? t("composer.steer") : t("composer.queue")) : t("composer.send"))}>
                   <button
                     type="button"
