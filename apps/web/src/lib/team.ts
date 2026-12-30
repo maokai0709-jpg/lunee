@@ -102,12 +102,26 @@ export function memberFor(role: Role, agentId: string, t: Text): TeamMember {
   };
 }
 
-/** The next member takes the first role nobody has. */
+/** The name of a role among `others`: numbered when they already use it. */
+export function freeRoleName(name: string, others: readonly Pick<TeamMember, "role">[]): string {
+  for (let number = 1; ; number += 1) {
+    const candidate = number === 1 ? name : `${name}${number}`;
+    if (!others.some((other) => sameRole(other.role, candidate))) return candidate;
+  }
+}
+
+/** Gives a member another role. A duty the user wrote stays. */
+export function withRole(member: TeamMember, role: Role, others: readonly TeamMember[], t: Text): TeamMember {
+  const standard = !member.duty.trim() || ROLES.some((entry) => t(`team.duty.${entry}`) === member.duty);
+  const { duty, readOnly } = memberFor(role, member.agentId, t);
+  return { ...member, role: freeRoleName(t(`team.role.${role}`), others), duty: standard ? duty : member.duty, readOnly };
+}
+
+/** The next member takes the first role nobody has, else builds too. */
 export function nextMember(members: readonly TeamMember[], agentId: string, t: Text): TeamMember {
   const role = ROLES.find((entry) => !members.some((member) => sameRole(member.role, t(`team.role.${entry}`))));
-  return role
-    ? memberFor(role, agentId, t)
-    : { id: `new-${randomId()}`, role: "", duty: "", agentId, options: {}, readOnly: false };
+  const member = memberFor(role ?? "develop", agentId, t);
+  return { ...member, role: freeRoleName(member.role, members) };
 }
 
 function sameRole(left: string, right: string) {

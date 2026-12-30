@@ -1167,7 +1167,6 @@ export const en = {
   "delegate.track": "Delegated sessions",
   "team.name": "Multi-agent",
   "team.role": "Role",
-  "team.rolePlaceholder": "Role name",
   "team.duty": "Duty",
   "team.dutyPlaceholder": "What this member is responsible for",
   "team.dutyMissing": "Without a duty, the others can only guess when to hand work to this member.",

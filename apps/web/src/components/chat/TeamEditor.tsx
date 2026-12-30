@@ -2,16 +2,17 @@ import { BookmarkIcon, ChevronDownIcon, PlusIcon, Trash2Icon, TriangleAlertIcon,
 import { useEffect, useMemo, useState } from "react";
 import type { AgentInfo, TeamMember, TeamSetup } from "~/api/types";
 import { useT } from "~/i18n";
-import { BUILT_IN_TEAMS, MAX_MEMBERS, memberFor, MIN_MEMBERS, nextMember, readOnlyChoice, setupProblem, withReadOnly } from "~/lib/team";
+import { BUILT_IN_TEAMS, freeRoleName, MAX_MEMBERS, memberFor, MIN_MEMBERS, nextMember, readOnlyChoice, ROLES, setupProblem, withReadOnly, withRole } from "~/lib/team";
 import { cn, randomId } from "~/lib/utils";
 import { agentOptionsCacheKey, getCachedAgentOptions, loadAgentOptions, useAllCachedAgentOptions } from "~/state/agentOptionsCache";
 import { removeTeamPreset, saveTeamPreset, usePrefs } from "~/state/prefs";
 import { useStore } from "~/state/store";
 import { AgentIcon } from "../AgentIcon";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger, Popover, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
+import { Menu, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger, Popover, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
 import { Input, Switch, Textarea } from "../ui/primitives";
 import { AgentModelPicker } from "./AgentModelPicker";
+import { composerControlClass } from "./OptionPicker";
 
 export function useTeamAgents(): AgentInfo[] {
   const agents = useStore((s) => s.agents);
@@ -63,6 +64,7 @@ export function TeamEditor({ setup, onChange, cwd, lockedAgent }: { setup: TeamS
           <MemberRow
             key={member.id}
             member={member}
+            others={members.filter((_, at) => at !== index)}
             taken={setupProblem(members)?.index === index}
             agents={agents}
             cwd={cwd}
@@ -107,6 +109,7 @@ export function TeamEditor({ setup, onChange, cwd, lockedAgent }: { setup: TeamS
 
 function MemberRow({
   member,
+  others,
   taken,
   agents,
   cwd,
@@ -115,6 +118,7 @@ function MemberRow({
   onRemove,
 }: {
   member: TeamMember;
+  others: TeamMember[];
   taken: boolean;
   agents: AgentInfo[];
   cwd: string | null;
@@ -144,14 +148,27 @@ function MemberRow({
         <span className="text-sm text-muted-foreground" aria-hidden>
           @
         </span>
-        <Input
-          aria-label={t("team.role")}
-          aria-invalid={taken}
-          value={member.role}
-          placeholder={t("team.rolePlaceholder")}
-          onChange={(event) => onChange({ ...member, role: event.target.value })}
-          className={cn("h-7 w-28 px-2 text-sm sm:h-7", taken && "border-destructive/60")}
-        />
+        <Menu>
+          <MenuTrigger
+            aria-label={`${t("team.role")}: ${member.role}`}
+            className={cn(composerControlClass, "border-border/70", taken && "border-destructive/60")}
+          >
+            {member.role}
+            <ChevronDownIcon className="size-3 text-muted-foreground" />
+          </MenuTrigger>
+          <MenuPopup>
+            <MenuRadioGroup value={member.role} onValueChange={() => undefined}>
+              {ROLES.map((role) => {
+                const name = freeRoleName(t(`team.role.${role}`), others);
+                return (
+                  <MenuRadioItem key={role} value={name} onClick={() => name !== member.role && onChange(withReadOnly(withRole(effective, role, others, t), known ?? []))}>
+                    {name}
+                  </MenuRadioItem>
+                );
+              })}
+            </MenuRadioGroup>
+          </MenuPopup>
+        </Menu>
         {locked ? (
           <span className="flex min-w-0 items-center gap-1.5 px-2 text-sm text-foreground/80">
             <AgentIcon agentId={member.agentId} className="size-3.5" />

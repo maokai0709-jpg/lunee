@@ -1169,7 +1169,6 @@ export const ja: Record<MessageKey, string> = {
   "delegate.track": "任せたセッション",
   "team.name": "マルチエージェント",
   "team.role": "役割",
-  "team.rolePlaceholder": "役割名",
   "team.duty": "担当",
   "team.dutyPlaceholder": "このメンバーが担当する内容",
   "team.dutyMissing": "担当がないと、他のメンバーはいつ引き継ぐべきか推測するしかありません。",

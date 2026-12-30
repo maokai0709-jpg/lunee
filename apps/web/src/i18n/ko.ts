@@ -1169,7 +1169,6 @@ export const ko: Record<MessageKey, string> = {
   "delegate.track": "맡긴 세션",
   "team.name": "멀티 에이전트",
   "team.role": "역할",
-  "team.rolePlaceholder": "역할 이름",
   "team.duty": "담당 업무",
   "team.dutyPlaceholder": "이 구성원이 맡는 일",
   "team.dutyMissing": "담당 업무가 없으면 다른 구성원은 언제 넘겨야 할지 추측할 수밖에 없습니다.",

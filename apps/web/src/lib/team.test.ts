@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConfigOption, Team, TeamMember } from "~/api/types";
 import { en, type MessageKey } from "~/i18n/en";
-import { memberFor, mentionedMembers, nextMember, setupProblem, speakerOf, splitTeamText, withReadOnly, withRecipient } from "./team";
+import { memberFor, mentionedMembers, nextMember, setupProblem, speakerOf, splitTeamText, withReadOnly, withRecipient, withRole } from "./team";
 
 const t = (key: MessageKey) => en[key];
 const named = (...roles: string[]) => roles.map((role) => ({ ...memberFor("test", "codex", t), role }));
@@ -48,7 +48,14 @@ describe("team", () => {
     const team = [memberFor("design", "codex", t), memberFor("develop", "claude", t)];
     expect(nextMember(team, "codex", t)).toMatchObject({ role: en["team.role.review"], readOnly: true });
     const all = [...team, memberFor("review", "codex", t), memberFor("test", "codex", t)];
-    expect(nextMember(all, "codex", t)).toMatchObject({ role: "", readOnly: false });
+    expect(nextMember(all, "codex", t)).toMatchObject({ role: `${en["team.role.develop"]}2`, readOnly: false });
+  });
+
+  it("changes a role with its duty, unless the user wrote one", () => {
+    const [design, develop] = [memberFor("design", "codex", t), memberFor("develop", "claude", t)];
+    expect(withRole(design, "review", [develop], t)).toMatchObject({ id: design.id, role: en["team.role.review"], duty: en["team.duty.review"], readOnly: true });
+    expect(withRole(design, "develop", [develop], t)).toMatchObject({ role: `${en["team.role.develop"]}2`, duty: en["team.duty.develop"], readOnly: false });
+    expect(withRole({ ...design, duty: "Mine" }, "test", [develop], t)).toMatchObject({ role: en["team.role.test"], duty: "Mine" });
   });
 
   it("uses the agent's own read-only setting but not a plan mode", () => {

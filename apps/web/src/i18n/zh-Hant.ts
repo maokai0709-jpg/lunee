@@ -1169,7 +1169,6 @@ export const zhHant: Record<MessageKey, string> = {
   "delegate.track": "派出的工作階段",
   "team.name": "多 agent",
   "team.role": "角色",
-  "team.rolePlaceholder": "角色名稱",
   "team.duty": "職責",
   "team.dutyPlaceholder": "這個成員負責什麼",
   "team.dutyMissing": "沒寫職責，其他成員只能猜什麼時候該交給他。",

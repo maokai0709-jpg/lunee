@@ -1169,7 +1169,6 @@ export const es: Record<MessageKey, string> = {
   "delegate.track": "Sesiones delegadas",
   "team.name": "Multiagente",
   "team.role": "Rol",
-  "team.rolePlaceholder": "Nombre del rol",
   "team.duty": "Función",
   "team.dutyPlaceholder": "De qué se encarga este miembro",
   "team.dutyMissing": "Sin una función, los demás solo pueden adivinar cuándo pasarle trabajo.",

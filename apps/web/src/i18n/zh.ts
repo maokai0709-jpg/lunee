@@ -1169,7 +1169,6 @@ export const zh: Record<MessageKey, string> = {
   "delegate.track": "派出的会话",
   "team.name": "多 agent",
   "team.role": "角色",
-  "team.rolePlaceholder": "角色名",
   "team.duty": "职责",
   "team.dutyPlaceholder": "这个成员负责什么",
   "team.dutyMissing": "没写职责，其他成员只能猜什么时候该交给他。",

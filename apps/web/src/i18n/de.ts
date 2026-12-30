@@ -1169,7 +1169,6 @@ export const de: Record<MessageKey, string> = {
   "delegate.track": "Übergebene Sitzungen",
   "team.name": "Multi-Agent",
   "team.role": "Rolle",
-  "team.rolePlaceholder": "Rollenname",
   "team.duty": "Aufgabe",
   "team.dutyPlaceholder": "Wofür dieses Mitglied zuständig ist",
   "team.dutyMissing": "Ohne Aufgabe können die anderen nur raten, wann sie an dieses Mitglied übergeben sollen.",
