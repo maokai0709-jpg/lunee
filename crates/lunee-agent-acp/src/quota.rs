@@ -397,7 +397,7 @@ fn perplexity_usage(value: &Value) -> Vec<RateLimit> {
                     .as_f64()
                     .map(|left| 100.0 - left)
             })
-            .or_else(|| match (credits_used, credits_total) {
+            .or(match (credits_used, credits_total) {
                 (Some(u), Some(t)) => Some((u / t) * 100.0),
                 _ => None,
             });
