@@ -6,10 +6,13 @@ import {
   getChildTabIds,
   getGroupActiveTab,
   getGroupTabs,
+  getGroupUnreadTabs,
+  moveTabs,
   removeThreadFromGroupsMap,
   replaceTabInGroupsMap,
   sanitizeTabGroups,
   setGroupActiveTab,
+  tabsLostWith,
 } from "./tabGroups";
 
 describe("tabGroups", () => {
@@ -24,6 +27,13 @@ describe("tabGroups", () => {
       t1: { tabs: ["t1", "t2", "t3"], activeId: "t2" },
       t_dup: { tabs: ["t_dup", "t4"] },
     });
+  });
+
+  it("reports which tabs of a sidebar item are unread, ignoring ones that cannot be opened", () => {
+    const groups = { root: { tabs: ["root", "child", "gone"], activeId: "root" } };
+    const threads = { root: {}, child: {}, other: {} };
+    expect(getGroupUnreadTabs(groups, "root", { child: true, gone: true, other: true }, threads)).toEqual(["child"]);
+    expect(getGroupUnreadTabs(groups, "other", { child: true }, threads)).toEqual([]);
   });
 
   it("keeps each sidebar item isolated and hides child tabs from sidebar", () => {
@@ -99,5 +109,20 @@ describe("tabGroups", () => {
     groups = addTabToGroupMap(groups, "t1", "t1-fork", "t1");
     expect(groups.root?.tabs).toEqual(["root", "t1", "t1-fork", "t2"]);
     expect(groups.root?.activeId).toBe("t1-fork");
+  });
+
+  it("hands a deleted thread's tabs to the next root or drops them", () => {
+    const tabs = { t1: ["a"], t2: ["b"], other: ["c"] };
+    expect(moveTabs(tabs, "t1", "t2")).toEqual({ t2: ["b", "a"], other: ["c"] });
+    expect(moveTabs(tabs, "t1")).toEqual({ t2: ["b"], other: ["c"] });
+    expect(moveTabs(tabs, "missing", "t2")).toBe(tabs);
+  });
+
+  it("loses a deleted thread's tabs only when its group has no other thread", () => {
+    const groups = { t1: { tabs: ["t1", "t2"] } };
+    const tabs = { t1: ["a", "b"], solo: ["c"], child: ["d"] };
+    expect(tabsLostWith(groups, tabs, ["t1"])).toEqual([]);
+    expect(tabsLostWith(groups, tabs, ["t1", "t2"])).toEqual([{ tabRoot: "t1", tab: "a" }, { tabRoot: "t1", tab: "b" }]);
+    expect(tabsLostWith(groups, tabs, ["solo", "child"])).toEqual([{ tabRoot: "solo", tab: "c" }, { tabRoot: "child", tab: "d" }]);
   });
 });

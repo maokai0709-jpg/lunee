@@ -164,6 +164,7 @@ export const zhHant: Record<MessageKey, string> = {
   "thread.deleteBody": "{agent} 會從自己的紀錄中刪除這個對話，{agent} 裡也看不到了。Lunee 同時清除它的搜尋紀錄、草稿、名稱與診斷紀錄。專案裡的檔案不受影響。",
   "thread.deleteBodyLocal": "{agent} 沒有刪除單一對話的介面，因此只會從 Lunee 永久移除並清除搜尋紀錄、草稿、名稱、診斷紀錄與快取圖片。{agent} 本身的紀錄與專案檔案不受影響。",
   "thread.deleteChildren": "也會永久刪除 {count} 個關聯的背景子工作階段，並清除相關草稿。",
+  "thread.deleteTerminals": "也會關閉它的 {count} 個終端機，並結束其中仍在執行的程式。",
   "thread.deleteConfirm": "刪除",
   "thread.deleted": "已刪除對話",
   "thread.continueInTerminal": "在終端機中繼續",

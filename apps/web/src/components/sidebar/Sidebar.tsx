@@ -45,7 +45,7 @@ import { ariaShortcut, formatShortcut, useBinding } from "~/lib/keyboard";
 import { cn, copyText } from "~/lib/utils";
 import { RpcFailure } from "~/api/protocol";
 import { type SidebarScope, getPrefs, getTabGroups, savePrefs, setSidebarGroupOpen, setSidebarScope, THREAD_SOURCES, usePrefs } from "~/state/prefs";
-import { findGroupRoot, getChildTabIds, getGroupActiveTab, getGroupTabs, getPendingArchiveVersion, isPendingArchive, subscribePendingArchive } from "~/state/tabGroups";
+import { findGroupRoot, getChildTabIds, getGroupActiveTab, getGroupTabs, getGroupUnreadTabs, getPendingArchiveVersion, isPendingArchive, subscribePendingArchive } from "~/state/tabGroups";
 import { actions, hasUnseenFailure, hiddenProjectKeys, isCatalogStub, needsThreadAttention, threadAttention, useCanManageHost, useIsLocalDesktop, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { AgentIcon } from "../AgentIcon";
@@ -174,7 +174,7 @@ function ThreadMenuItems({ thread }: { thread: ThreadSummary }) {
         {thread.pinned ? <PinOffIcon /> : <PinIcon />}
         {thread.pinned ? t("thread.unpin") : t("thread.pin")}
       </MenuItem>
-      <ThreadUnreadMenuItem thread={thread} />
+      <ThreadUnreadMenuItem thread={thread} group />
       <MenuItem onClick={() => toggleThreadArchive(thread, t)}>
         {thread.archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
         {thread.archived ? t("thread.unarchive") : t("thread.archive")}
@@ -257,7 +257,9 @@ const ThreadRow = memo(function ThreadRow({
     return awaiting ?? failed ?? thread;
   });
   const busy = needsThreadAttention(statusThread);
-  const unread = useStore((s) => groupIds.some((id) => !!s.unreadCompleted[id]));
+  const unread = useStore((s) =>
+    parentId ? !!s.unreadCompleted[thread.id] : getGroupUnreadTabs(tabGroups, thread.id, s.unreadCompleted, s.threads).length > 0,
+  );
   const attaching = useStore((s) => groupIds.some((id) => !!s.attaching[id]));
   const toggle = (event: React.SyntheticEvent) => {
     event.preventDefault();
@@ -282,7 +284,10 @@ const ThreadRow = memo(function ThreadRow({
         aria-current={active ? "page" : undefined}
         onClick={() => {
           if (!parentId) {
-            const targetId = getGroupActiveTab(getTabGroups(), thread.id, useStore.getState().threads);
+            const { threads, unreadCompleted } = useStore.getState();
+            const activeTab = getGroupActiveTab(getTabGroups(), thread.id, threads);
+            const unreadTabs = getGroupUnreadTabs(getTabGroups(), thread.id, unreadCompleted, threads);
+            const targetId = unreadTabs.includes(activeTab) ? activeTab : (unreadTabs[0] ?? activeTab);
             actions.navigate({ view: "thread", threadId: targetId });
             return;
           }
@@ -1284,6 +1289,10 @@ export function SidebarContent() {
         : route.view === "new" && route.tabRoot
           ? findGroupRoot(tabGroups, route.tabRoot)
           : null;
+  const unreadRows = useMemo(
+    () => new Set(Object.keys(unreadCompleted).filter((id) => unreadCompleted[id] && threads[id]).map((id) => findGroupRoot(tabGroups, id))),
+    [unreadCompleted, threads, tabGroups],
+  );
   const openSummary = useStore((s) => (activeId ? s.open[activeId]?.summary : undefined));
   const activityDays = usePrefs((s) => s.sidebarActivityDays);
   const projectsCollapsed = usePrefs((s) => s.sidebarProjectsCollapsed);
@@ -1332,11 +1341,11 @@ export function SidebarContent() {
       if (attn === "input") attentionCounts.input += 1;
       else if (attn === "error") attentionCounts.error += 1;
       else if (attn === "running") attentionCounts.running += 1;
-      if (unreadCompleted[thread.id]) attentionCounts.unread += 1;
+      if (unreadRows.has(thread.id)) attentionCounts.unread += 1;
     }
     const matchesAttention = (thread: ThreadSummary) => {
       if (attentionFilter === "all") return true;
-      if (attentionFilter === "unread") return Boolean(unreadCompleted[thread.id]);
+      if (attentionFilter === "unread") return unreadRows.has(thread.id);
       return threadAttention(thread) === attentionFilter;
     };
     const matches = (thread: ThreadSummary) =>
@@ -1432,7 +1441,7 @@ export function SidebarContent() {
       const list = byProject.get(key) ?? [];
       const newest = list.reduce<number | null>((max, thread) => Math.max(max ?? 0, thread.updatedAt), null);
       const latest = newest ?? (project.threadCount === 0 ? project.lastActivityAt : project.lastRootActivityAt);
-      const busy = list.some((thread) => needsThreadAttention(thread) || !!unreadCompleted[thread.id]);
+      const busy = list.some((thread) => needsThreadAttention(thread) || unreadRows.has(thread.id));
       const containsActive = key === activeKey || list.some((thread) => thread.id === activeId);
       // Folders the user added or pinned stay listed in the main list even without visible sessions.
       const manual = project.added || project.pinned || (project.threadCount === 0 && !scoped);
@@ -1458,7 +1467,7 @@ export function SidebarContent() {
     older.sort(byManualOrder);
     missing.sort(byManualOrder);
     return { workspaces, older, missing, other, quick, pinnedThreads, archivedShelf, worktreeParent, suffixes, loaded, attentionCounts };
-  }, [threads, projects, worktrees, unreadCompleted, filters, settings, app, hideDisabled, activityDays, minute, activeId, openSummary, scope, scoped, projectOrder, childTabIds, pendingArchiveVer, attentionFilter]);
+  }, [threads, projects, worktrees, unreadRows, filters, settings, app, hideDisabled, activityDays, minute, activeId, openSummary, scope, scoped, projectOrder, childTabIds, pendingArchiveVer, attentionFilter]);
 
   // Remember newly seen folders at the end of the saved order so later activity cannot move them.
   useEffect(() => {
@@ -1568,14 +1577,14 @@ export function SidebarContent() {
             ? "bg-destructive shadow-[0_0_6px_var(--destructive)]"
             : list.some((thread) => thread.status === "running")
               ? "bg-primary shadow-[0_0_6px_var(--primary)]"
-              : list.some((thread) => !!unreadCompleted[thread.id])
+              : list.some((thread) => unreadRows.has(thread.id))
                 ? "bg-info shadow-[0_0_6px_var(--info)]"
                 : null;
       const attentionCount = !collapsed
         ? 0
         : list.filter((thread) => {
             const attn = threadAttention(thread);
-            return attn === "input" || attn === "error" || Boolean(unreadCompleted[thread.id]);
+            return attn === "input" || attn === "error" || unreadRows.has(thread.id);
           }).length;
       const archivable = list.filter(
         (thread) =>
@@ -1689,7 +1698,7 @@ export function SidebarContent() {
     return out;
   }, [
     groups,
-    unreadCompleted,
+    unreadRows,
     projectExpanded,
     expandedMore,
     groupsOpen,

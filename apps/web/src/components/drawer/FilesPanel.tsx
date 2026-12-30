@@ -26,8 +26,6 @@ import { useT } from "~/i18n";
 import { saveBlob } from "~/lib/download";
 import { formatBytes } from "~/lib/format";
 import { cn, copyText } from "~/lib/utils";
-import { getTabGroups } from "~/state/prefs";
-import { findGroupRoot } from "~/state/tabGroups";
 import { actions, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { mentionComposerPath } from "../chat/Composer";
@@ -286,30 +284,7 @@ export function FilesPanel({ threadId, cwd }: { threadId: string; cwd: string | 
   const openFile = (relPath: string) => {
     if (!cwd) return;
     setSelected(relPath);
-    const state = useStore.getState();
-    const route = state.route;
-    if (route.view === "editor") {
-      actions.openFileInEditorTab(route.tabRoot, route.editorId, route.cwd, relPath);
-      return;
-    }
-    const tabRoot =
-      route.view === "terminal"
-        ? route.tabRoot
-        : route.view === "thread"
-          ? findGroupRoot(getTabGroups(), route.threadId)
-          : threadId
-            ? findGroupRoot(getTabGroups(), threadId)
-            : null;
-    if (!tabRoot) {
-      actions.openPreviewDrawer(cwd, relPath);
-      return;
-    }
-    const existing = state.editorTabs[tabRoot]?.[0];
-    if (existing) {
-      actions.openFileInEditorTab(tabRoot, existing.id, existing.cwd, relPath);
-    } else {
-      actions.openNewEditorTab(tabRoot, cwd, relPath);
-    }
+    actions.openInEditor({ cwd, path: relPath, standalone: false }, undefined, threadId);
   };
 
   const submitCreate = async () => {

@@ -246,7 +246,7 @@ fn describe(error: reqwest::Error) -> String {
 }
 
 fn is_excluded(thread: &ThreadSummary) -> bool {
-    thread.agent_id == "codex"
+    crate::agent_traits::traits(&thread.agent_id).lists_foreign_threads
         && (thread.source == lunee_proto::ThreadSource::Cloud
             || matches!(
                 thread.origin.as_deref(),

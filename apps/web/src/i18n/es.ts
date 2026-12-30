@@ -164,6 +164,7 @@ export const es: Record<MessageKey, string> = {
   "thread.deleteBody": "{agent} la elimina de sus propios registros, así que también desaparece de {agent}. Lunee borra además su entrada de búsqueda, su borrador, su nombre y sus diagnósticos. Los archivos del proyecto no cambian.",
   "thread.deleteBodyLocal": "{agent} no ofrece una opción para borrar una sola conversación, así que solo se eliminará de Lunee junto con su entrada de búsqueda, borrador, nombre, diagnósticos e imágenes en caché. Los registros propios de {agent} y los archivos del proyecto no cambian.",
   "thread.deleteChildren": "También se eliminarán de forma permanente las subsesiones en segundo plano vinculadas ({count}) y sus borradores.",
+  "thread.deleteTerminals": "También se cerrarán sus terminales ({count}) y finalizará todo lo que siga ejecutándose en ellos.",
   "thread.deleteConfirm": "Eliminar",
   "thread.deleted": "Conversación eliminada",
   "thread.continueInTerminal": "Continuar en la terminal",

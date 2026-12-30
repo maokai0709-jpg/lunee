@@ -7,6 +7,7 @@ use rusqlite::{
 };
 
 use crate::{
+    agent_traits::traits,
     history::Mark,
     internal,
     links::{self, Call, IndexedMessage, Projection},
@@ -522,15 +523,17 @@ impl Index {
             (Some(old), None, Some(_)) => old,
             _ => thread,
         };
-        let deepseek = old
+        let kept_archive = old
             .as_ref()
-            .filter(|old| thread.agent_id == "deepseek" && old.archived != chosen.archived)
+            .filter(|old| {
+                traits(&thread.agent_id).keeps_indexed_archive && old.archived != chosen.archived
+            })
             .map(|old| {
                 let mut summary = chosen.clone();
                 summary.archived = old.archived;
                 summary
             });
-        let chosen = deepseek.as_ref().unwrap_or(chosen);
+        let chosen = kept_archive.as_ref().unwrap_or(chosen);
         let new_calls = projection
             .filter(|(mark, _)| mark.is_none() || !chosen.live)
             .map(|(_, projection)| call_rows(&projection.calls))

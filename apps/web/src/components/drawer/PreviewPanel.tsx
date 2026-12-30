@@ -4,8 +4,10 @@ import { client, fetchWorkspacePdf } from "~/api/client";
 import type { WorkspaceFileResult } from "~/api/types";
 import { useT } from "~/i18n";
 import { saveBlob } from "~/lib/download";
+import { editorLocation } from "~/lib/editorLocation";
 import { basename, formatBytes } from "~/lib/format";
 import { cn, copyText } from "~/lib/utils";
+import { getEditorDraft, setEditorDraft, withEditorDraft } from "~/state/editorDrafts";
 import { actions, useIsLocalDesktop } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { useHighlighter } from "../chat/highlight";
@@ -232,6 +234,8 @@ function SourceView({ text, language, line }: { text: string; language: string |
   );
 }
 
+const PREVIEW_DRAFTS = "preview";
+
 /** Preview and edit one workspace file: source with line numbers, editable source with conflict check, rendered Markdown/SVG/HTML, PDF, or image. */
 export function PreviewPanel({ cwd, path, line, embedded }: { cwd: string; path: string; line?: number; embedded?: boolean }) {
   const t = useT();
@@ -245,6 +249,7 @@ export function PreviewPanel({ cwd, path, line, embedded }: { cwd: string; path:
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [cursor, setCursor] = useState({ line: 1, col: 1 });
+  const draftKey = `${cwd}\n${path}`;
 
   useEffect(() => {
     let cancelled = false;
@@ -257,15 +262,20 @@ export function PreviewPanel({ cwd, path, line, embedded }: { cwd: string; path:
         setState({ loading: false, result, error: null });
         setModifiedMs(result.modifiedMs ?? null);
         if (result.content.kind === "text") {
-          setDraft(result.content.text);
-          setSavedText(result.content.text);
+          const kept = result.content.truncated ? undefined : getEditorDraft(PREVIEW_DRAFTS, draftKey);
+          const opened = withEditorDraft(kept, result.content.text, result.modifiedMs ?? null);
+          setDraft(opened.text);
+          setSavedText(opened.savedText);
+          setModifiedMs(opened.modifiedMs);
+          setConflict(opened.conflict);
+          if (kept) setMode("edit");
         }
       })
       .catch((error: unknown) => !cancelled && setState({ loading: false, result: null, error: errorMessage(error) }));
     return () => {
       cancelled = true;
     };
-  }, [cwd, path, attempt]);
+  }, [cwd, path, draftKey, attempt]);
 
   const result = state.loading ? null : state.result;
   const content = result?.content;
@@ -273,14 +283,20 @@ export function PreviewPanel({ cwd, path, line, embedded }: { cwd: string; path:
   const canEdit = content?.kind === "text" && !content.truncated;
   const dirty = canEdit && draft !== savedText;
 
+  useEffect(() => {
+    if (canEdit) setEditorDraft(PREVIEW_DRAFTS, draftKey, dirty ? { text: draft, savedText, modifiedMs } : null);
+  }, [canEdit, draftKey, dirty, draft, savedText, modifiedMs]);
+
   const saveFile = async (force = false) => {
     if (!canEdit || saving) return;
+    // Writing takes a folder and a path inside it, also for a file outside the project.
+    const target = editorLocation(cwd, path, result!.resolvedPath);
     setSaving(true);
     setConflict(false);
     try {
       const res = await client().request("workspace.writeFile", {
-        cwd,
-        path,
+        cwd: target.cwd,
+        path: target.path,
         content: draft,
         expectedModifiedMs: force ? null : modifiedMs,
       });
@@ -289,6 +305,7 @@ export function PreviewPanel({ cwd, path, line, embedded }: { cwd: string; path:
         toast.error(t("editor.conflictToast"));
         return;
       }
+      setEditorDraft(PREVIEW_DRAFTS, draftKey, null);
       setSavedText(draft);
       setModifiedMs(res.modifiedMs ?? null);
       setState({
@@ -301,7 +318,7 @@ export function PreviewPanel({ cwd, path, line, embedded }: { cwd: string; path:
           content: { ...content, text: draft },
         },
       });
-      void actions.refreshGitStatus(cwd);
+      void actions.refreshGitStatus(target.cwd);
       toast.success(t("editor.saved"));
     } catch (err) {
       toast.error(errorMessage(err));
@@ -334,17 +351,8 @@ export function PreviewPanel({ cwd, path, line, embedded }: { cwd: string; path:
   const rendered = mode === "preview";
 
   useEffect(() => {
-    if (hasRenderedView && line) setMode("source");
-  }, [hasRenderedView, line]);
-
-  useEffect(() => {
-    if (!dirty) return;
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-    };
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [dirty]);
+    if (hasRenderedView && line && !getEditorDraft(PREVIEW_DRAFTS, draftKey)) setMode("source");
+  }, [hasRenderedView, line, draftKey]);
 
   const updateCursor = (el: HTMLTextAreaElement) => {
     const before = el.value.slice(0, el.selectionStart);
@@ -446,7 +454,14 @@ export function PreviewPanel({ cwd, path, line, embedded }: { cwd: string; path:
         <div className="flex items-center justify-between gap-2 border-b bg-warning/10 px-3 py-1.5 text-xs">
           <span>{t("editor.conflictBanner")}</span>
           <div className="flex gap-1.5">
-            <Button size="xs" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => {
+                setEditorDraft(PREVIEW_DRAFTS, draftKey, null);
+                setAttempt((n) => n + 1);
+              }}
+            >
               {t("editor.reload")}
             </Button>
             <Button size="xs" variant="destructive" onClick={() => void saveFile(true)}>

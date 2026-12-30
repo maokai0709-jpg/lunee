@@ -73,6 +73,16 @@ export function getGroupActiveTab(
   return rootId;
 }
 
+/** Tabs of rootId's sidebar item with an unread answer. Tabs whose thread is gone cannot be opened, so they do not count. */
+export function getGroupUnreadTabs(
+  groups: TabGroupsMap,
+  rootId: string,
+  unread: Record<string, boolean>,
+  existingThreads: Record<string, unknown>,
+): string[] {
+  return getGroupTabs(groups, rootId).filter((id) => unread[id] && existingThreads[id]);
+}
+
 /** Update a group's last-active tab; returns null if nothing changed. */
 export function setGroupActiveTab(groups: TabGroupsMap, threadId: string): TabGroupsMap | null {
   const rootId = findGroupRoot(groups, threadId);
@@ -212,6 +222,20 @@ export function removeThreadFromGroupsMap(groups: TabGroupsMap, threadId: string
   const group = groups[rootId];
   if (!group || !group.tabs.includes(threadId)) return null;
   return closeTabInGroupsMap(groups, threadId).next;
+}
+
+/** Hand the editor or terminal tabs kept under a deleted thread to the group's next root, or drop them with the thread. */
+export function moveTabs<T>(tabs: Record<string, T[]>, threadId: string, nextRoot?: string): Record<string, T[]> {
+  const { [threadId]: owned, ...rest } = tabs;
+  if (!owned) return tabs;
+  return nextRoot ? { ...rest, [nextRoot]: [...(rest[nextRoot] ?? []), ...owned] } : rest;
+}
+
+/** Tabs that go when these threads are deleted: those of a sidebar item with no other thread left to take them. */
+export function tabsLostWith<T>(groups: TabGroupsMap, tabs: Record<string, T[]>, threadIds: string[]): { tabRoot: string; tab: T }[] {
+  return threadIds
+    .filter((id) => getGroupTabs(groups, id).every((tab) => threadIds.includes(tab)))
+    .flatMap((tabRoot) => (tabs[tabRoot] ?? []).map((tab) => ({ tabRoot, tab })));
 }
 
 /** Transient guard so a closed child tab never flickers into the sidebar while threads.update(archived: true) is in flight. */

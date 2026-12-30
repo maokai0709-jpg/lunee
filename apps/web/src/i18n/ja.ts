@@ -164,6 +164,7 @@ export const ja: Record<MessageKey, string> = {
   "thread.deleteBody": "{agent} が自身の記録からこの会話を削除するため、{agent} 側からも消えます。Lunee も検索データ・下書き・名前・診断記録を消去します。プロジェクトのファイルはそのまま残ります。",
   "thread.deleteBodyLocal": "{agent} には個別削除インターフェースがないため、Lunee からのみ完全に削除し、検索データ・下書き・名前・診断記録・キャッシュ画像を消去します。{agent} 自身の記録とプロジェクトファイルはそのまま残ります。",
   "thread.deleteChildren": "関連するバックグラウンドの子セッション（{count} 件）と下書きも完全に削除されます。",
+  "thread.deleteTerminals": "このスレッドのターミナル（{count} 件）も閉じ、実行中のプログラムを終了します。",
   "thread.deleteConfirm": "削除",
   "thread.deleted": "会話を削除しました",
   "thread.continueInTerminal": "ターミナルで続ける",

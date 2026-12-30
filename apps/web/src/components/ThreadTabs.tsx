@@ -32,6 +32,7 @@ export function ThreadTabs({
   const t = useT();
   const tabGroups = usePrefs((s) => s.tabGroups);
   const threads = useStore((s) => s.threads);
+  const unreadCompleted = useStore((s) => s.unreadCompleted);
   const terminalTabsMap = useStore((s) => s.terminalTabs);
   const editorTabsMap = useStore((s) => s.editorTabs);
 
@@ -123,7 +124,11 @@ export function ThreadTabs({
               >
                 {thread ? <AgentIcon agentId={thread.agentId} className="size-3.5 shrink-0" /> : null}
                 <span className="min-w-0 truncate">{title}</span>
-                {running ? <LoaderCircleIcon className="size-3 shrink-0 animate-spin text-info-foreground" /> : null}
+                {running ? (
+                  <LoaderCircleIcon className="size-3 shrink-0 animate-spin text-info-foreground" />
+                ) : unreadCompleted[id] ? (
+                  <span role="img" className="size-1.5 shrink-0 rounded-full bg-info" aria-label={t("sidebar.unread")} />
+                ) : null}
               </button>
               <button
                 type="button"

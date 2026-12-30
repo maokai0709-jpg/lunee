@@ -956,12 +956,12 @@ pub(super) fn status(state: &HttpState, client: Option<&Client>) -> RemoteStatus
 }
 
 pub(super) fn revoke(state: &HttpState, client: &Client, device_id: &str) -> Result<RemoteStatus> {
-    if matches!(client, Client::Remote { id, .. } if id != device_id) {
-        return Err(bad_request(
-            "A paired device can only revoke its own session",
-        ));
-    }
     if device_id == "local" {
+        if matches!(client, Client::Remote { .. }) {
+            return Err(bad_request(
+                "A paired device cannot sign out the local desktop",
+            ));
+        }
         state
             .core
             .home

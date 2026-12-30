@@ -164,6 +164,7 @@ export const zh: Record<MessageKey, string> = {
   "thread.deleteBody": "{agent} 会从它自己的记录里删除这个对话，{agent} 里也看不到了。Lunee 同时清掉它的搜索记录、草稿、名字和诊断记录。项目里的文件不受影响。",
   "thread.deleteBodyLocal": "{agent} 没有删除单个对话的接口，因此仅从 Lunee 中永久移除并清掉搜索记录、草稿、名字、诊断记录和缓存图片。{agent} 自身的记录和项目里的文件不受影响。",
   "thread.deleteChildren": "还会永久删除 {count} 个关联的后台子会话，并清除它们的草稿。",
+  "thread.deleteTerminals": "还会关闭它的 {count} 个终端，并结束其中仍在运行的程序。",
   "thread.deleteConfirm": "删除",
   "thread.deleted": "已删除对话",
   "thread.continueInTerminal": "在终端中继续",

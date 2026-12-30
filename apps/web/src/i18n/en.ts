@@ -162,6 +162,7 @@ export const en = {
   "thread.deleteBody": "{agent} deletes it from its own records, so it is gone from {agent} too. Lunee also clears its search entry, draft, name and diagnostics. Files in the project stay as they are.",
   "thread.deleteBodyLocal": "{agent} has no delete command for a single conversation, so this removes it from Lunee only and clears its search entry, draft, name, diagnostics and cached images. {agent}'s own records and project files stay as they are.",
   "thread.deleteChildren": "This also permanently deletes linked background sub-sessions ({count}) and clears their drafts.",
+  "thread.deleteTerminals": "This also closes its terminals ({count}) and ends anything still running in them.",
   "thread.deleteConfirm": "Delete",
   "thread.deleted": "Conversation deleted",
   "thread.continueInTerminal": "Continue in terminal",

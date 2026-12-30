@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { client } from "~/api/client";
 import type { ThreadSummary } from "~/api/types";
 import { useT } from "~/i18n";
+import { getTabGroups } from "~/state/prefs";
 import { actions, useStore } from "~/state/store";
+import { tabsLostWith } from "~/state/tabGroups";
 import { errorMessage, toast } from "~/state/toast";
 import { Button } from "./ui/button";
 import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "./ui/overlay";
@@ -13,6 +15,7 @@ export function DeleteThreadDialog({ thread, onOpenChange }: { thread: ThreadSum
   const agentInfo = useStore((s) => s.agents.find((candidate) => candidate.id === thread.agentId));
   const agent = agentInfo?.name ?? thread.agentId;
   const nativeDelete = !!agentInfo?.capabilities.sessionManagement.delete;
+  const terminalTabs = useStore((s) => s.terminalTabs);
   const [deleting, setDeleting] = useState(false);
   const [children, setChildren] = useState<string[] | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -27,6 +30,7 @@ export function DeleteThreadDialog({ thread, onOpenChange }: { thread: ThreadSum
     );
     return () => { current = false; };
   }, [thread.id, attempt]);
+  const terminals = tabsLostWith(getTabGroups(), terminalTabs, [thread.id, ...(children ?? [])]).length;
   const remove = () => {
     if (!children) return;
     setDeleting(true);
@@ -46,6 +50,7 @@ export function DeleteThreadDialog({ thread, onOpenChange }: { thread: ThreadSum
             <DialogDescription className="[overflow-wrap:anywhere]">“{thread.title}”</DialogDescription>
             <DialogDescription>{t(nativeDelete ? "thread.deleteBody" : "thread.deleteBodyLocal", { agent })}</DialogDescription>
             {children?.length ? <DialogDescription>{t("thread.deleteChildren", { count: children.length })}</DialogDescription> : null}
+            {terminals ? <DialogDescription>{t("thread.deleteTerminals", { count: terminals })}</DialogDescription> : null}
             {error ? <DialogDescription role="alert">{error}</DialogDescription> : null}
           </div>
           <div className="flex justify-end gap-2">

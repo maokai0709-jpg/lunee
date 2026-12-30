@@ -8,7 +8,7 @@ use lunee_proto::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::files;
+use crate::{agent_traits::traits, files};
 
 const LAUNCH_MIN_RUN: i64 = 10_000;
 pub(crate) const LAUNCH_WINDOW: i64 = 60_000;
@@ -114,19 +114,19 @@ impl Projection {
                         .or_else(|| input.as_str())
                         .unwrap_or(&tool.title);
                     let mut targets = invocations(command);
+                    let traits = traits(&summary.agent_id);
                     let activity = tool.kind == ToolKind::Agent
-                        && summary.agent_id == "codex"
+                        && traits.activity_starts_child
                         && tool.title == "started"
                         && tool
                             .output
                             .as_ref()
                             .is_some_and(|output| output["agentThreadId"].is_string());
                     let agent_spawn = tool.kind == ToolKind::Agent
-                        && match summary.agent_id.as_str() {
-                            "codex" => tool.name.as_deref() == Some("spawnAgent") || activity,
-                            "antigravity" => tool.name.as_deref() == Some("invoke_subagent"),
-                            _ => true,
-                        };
+                        && (activity
+                            || traits
+                                .spawn_tool
+                                .is_none_or(|spawn| tool.name.as_deref() == Some(spawn)));
                     if tool.kind == ToolKind::Agent && !agent_spawn {
                         continue;
                     }

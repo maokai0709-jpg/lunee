@@ -164,6 +164,7 @@ export const ko: Record<MessageKey, string> = {
   "thread.deleteBody": "{agent}가 자체 기록에서 이 대화를 삭제하므로 {agent}에서도 사라집니다. Lunee도 검색 기록, 초안, 이름, 진단 기록을 지웁니다. 프로젝트 파일은 그대로 남습니다.",
   "thread.deleteBodyLocal": "{agent}에는 단일 대화 삭제 기능이 없어 Lunee에서만 영구 제거하며 검색 기록, 초안, 이름, 진단 기록 및 캐시된 이미지를 지웁니다. {agent}의 자체 기록과 프로젝트 파일은 그대로 남습니다.",
   "thread.deleteChildren": "연결된 백그라운드 하위 세션 {count}개와 초안도 영구 삭제됩니다.",
+  "thread.deleteTerminals": "이 스레드의 터미널 {count}개도 닫고 실행 중인 프로그램을 종료합니다.",
   "thread.deleteConfirm": "삭제",
   "thread.deleted": "대화를 삭제했습니다",
   "thread.continueInTerminal": "터미널에서 계속",

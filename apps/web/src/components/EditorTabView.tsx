@@ -8,7 +8,8 @@ import { useT } from "~/i18n";
 import { basename } from "~/lib/format";
 import { cn } from "~/lib/utils";
 import { preferredMode, usePrefs } from "~/state/prefs";
-import { actions, setEditorTabDirty, useStore } from "~/state/store";
+import { getEditorDraft, setEditorDraft, withEditorDraft } from "~/state/editorDrafts";
+import { actions, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { RightDrawer } from "./RightDrawer";
 import { MobileSidebarButton } from "./Shell";
@@ -132,6 +133,10 @@ export function EditorTabView({
 
   const syncSnapshot = (path: string, doc: OpenDoc) => {
     docsRef.current.set(path, doc);
+    // A file that is loading or failed to load keeps the draft it had.
+    if (!doc.loading && !doc.error) {
+      setEditorDraft(editorId, path, doc.dirty ? { text: doc.draft, savedText: doc.savedText, modifiedMs: doc.modifiedMs } : null);
+    }
     setDocsSnapshot((prev) => ({ ...prev, [path]: doc }));
   };
 
@@ -277,7 +282,7 @@ export function EditorTabView({
   }, [codeWrap]);
 
   const attachLspForEntry = async (path: string, entry: ViewEntry) => {
-    const target = entry.isTs ? null : lspTargetForPath(path);
+    const target = entry.isTs || tab?.standalone ? null : lspTargetForPath(path);
     const manager = lspRef.current;
     if (!target || !manager || LSPPlugin.get(entry.view)) return;
     const handle = await manager.ensureSession(target.serverKey);
@@ -328,7 +333,8 @@ export function EditorTabView({
           syncSnapshot(relPath, { ...placeholder, loading: false, error: t("editor.nonText") });
           return;
         }
-        const text = result.content.text;
+        const kept = result.content.truncated || (forceReload && !existing?.error) ? undefined : getEditorDraft(editorId, relPath);
+        const { text, savedText, modifiedMs, conflict } = withEditorDraft(kept, result.content.text, result.modifiedMs ?? null);
         const host = hostRef.current;
         const manager = lspRef.current;
         if (!host || !manager) return;
@@ -472,13 +478,13 @@ export function EditorTabView({
         const doc: OpenDoc = {
           path: relPath,
           language,
-          savedText: text,
+          savedText,
           draft: text,
-          modifiedMs: result.modifiedMs ?? null,
+          modifiedMs,
           loading: false,
           error: result.content.truncated ? t("editor.truncated") : null,
-          conflict: false,
-          dirty: false,
+          conflict,
+          dirty: text !== savedText,
         };
         syncSnapshot(relPath, doc);
         updateViewVisibility(activePathRef.current, Object.fromEntries(docsRef.current));
@@ -586,11 +592,12 @@ export function EditorTabView({
 
   const closeFile = (path: string) => {
     const doc = docsRef.current.get(path);
-    if (doc?.dirty && !window.confirm(t("editor.confirmCloseFile", { name: basename(path) }))) {
+    if ((doc?.dirty || getEditorDraft(editorId, path)) && !window.confirm(t("editor.confirmCloseFile", { name: basename(path) }))) {
       return;
     }
     loadSeqRef.current.set(path, (loadSeqRef.current.get(path) ?? 0) + 1);
     destroyViewFor(path);
+    setEditorDraft(editorId, path, null);
     docsRef.current.delete(path);
     setDocsSnapshot(Object.fromEntries(docsRef.current));
     const remaining = openPathsRef.current.filter((p) => p !== path);
@@ -607,7 +614,6 @@ export function EditorTabView({
   };
 
   const activeDoc = activePath ? docsSnapshot[activePath] : undefined;
-  const hasDirty = Object.values(docsSnapshot).some((d) => d.dirty);
 
   const refreshGitDiff = async (relPath: string, storeDiff = false) => {
     if (storeDiff) setDiffLoading(true);
@@ -686,16 +692,6 @@ export function EditorTabView({
   };
 
   const breadcrumbs = activeDoc && !diffMode ? breadcrumbPathAtLine(fileSymbols, cursor.line) : [];
-  useEffect(() => {
-    setEditorTabDirty(editorId, hasDirty);
-    if (!hasDirty) return;
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-    };
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [editorId, hasDirty]);
-  useEffect(() => () => setEditorTabDirty(editorId, false), [editorId]);
 
   const activeIsTs = activePath ? isTsLanguagePath(activePath) : false;
   const activeTarget = activePath && !activeIsTs ? lspTargetForPath(activePath) : null;
@@ -760,7 +756,7 @@ export function EditorTabView({
                     className="flex min-w-0 cursor-pointer items-center gap-1.5 pe-4"
                   >
                     <span className="truncate">{basename(p) || p}</span>
-                    {doc?.dirty ? <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-label={t("editor.unsaved")} /> : null}
+                    {doc?.dirty || getEditorDraft(editorId, p) ? <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-label={t("editor.unsaved")} /> : null}
                   </button>
                   <button
                     type="button"

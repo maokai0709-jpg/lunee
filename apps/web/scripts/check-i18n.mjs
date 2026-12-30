@@ -140,6 +140,7 @@ const CJK_ALLOWLIST = new Set([
   "src/state/prefs.ts",
   "src/components/CommandPalette.tsx",
   "src/components/settings/SettingsView.tsx",
+  "src/components/settings/VoiceSection.tsx",
 ]);
 const srcRoot = join(dirname(fileURLToPath(import.meta.url)), "../src");
 

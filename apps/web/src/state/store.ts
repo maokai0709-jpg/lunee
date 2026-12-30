@@ -32,6 +32,7 @@ import type {
 } from "~/api/types";
 import { translate } from "~/i18n";
 import { getDesktopChrome, isLocalDesktopShell, subscribeDesktopChrome } from "~/lib/desktopChrome";
+import { type EditorLocation, editorLocation, readFolder } from "~/lib/editorLocation";
 import { basename, normalizePathKey } from "~/lib/format";
 import { syncPush } from "~/lib/push";
 import { insertBlock } from "~/lib/quote";
@@ -48,8 +49,11 @@ import {
   setBrowserBadge,
   unlockNotificationAudio,
 } from "~/lib/notifications";
-import { addTabToGroup, connectPrefs, removeThreadFromGroups, replaceTabInGroups, type Filters, flushPrefs, getPrefs, getStoredUnreadCompleted, type PrefsData, resolvedLanguage, sanitizeFilters, savePrefs, saveUnreadCompleted, setSidebarCollapsed, usePrefs } from "./prefs";
+import { addTabToGroup, connectPrefs, getTabGroups, removeThreadFromGroups, replaceTabInGroups, type Filters, flushPrefs, getPrefs, getStoredUnreadCompleted, type PrefsData, resolvedLanguage, sanitizeFilters, savePrefs, saveUnreadCompleted, setSidebarCollapsed, usePrefs } from "./prefs";
 import { type DraftAttachment, joinDrafts, keepRecentDrafts, MAX_LOCAL_DRAFT_BYTES, MAX_LOCAL_DRAFTS, MAX_LOCAL_DRAFTS_TOTAL_BYTES, readStoredDraft, storeDraft, type StoredDraft as DraftRecord, storedEntryBytes } from "./draftStorage";
+import { clearEditorDrafts, hasEditorDrafts } from "./editorDrafts";
+import { findGroupRoot, getGroupTabs, moveTabs, tabsLostWith } from "./tabGroups";
+import { type EditorTab, loadEditorTabs, loadLastDockTab, loadTerminalTabs, saveEditorTabs, saveLastDockTab, saveTerminalTabs, type TerminalTab } from "./tabStorage";
 import { hasUnseenFailure, isBusy, needsThreadAttention, threadAttention } from "./threadState";
 import { forgetQuestionProgress } from "~/components/chat/questionProgress";
 import { omittedBody } from "~/components/chat/subagent";
@@ -129,121 +133,6 @@ let attachmentSeq = 0;
 export const nextAttachmentId = () => ++attachmentSeq;
 
 let sideQuestionSeq = 0;
-
-export interface TerminalTab {
-  id: string;
-  title: string;
-  cwd: string;
-  shell?: string;
-  initialCommand?: string;
-  persistent?: boolean;
-  backend?: string;
-  createdAt?: number;
-}
-
-const TERMINAL_TABS_KEY = "lunee:terminal-tabs";
-const LAST_DOCK_TAB_KEY = "lunee:last-dock-tab";
-type DockTab = "files" | "changes" | "terminal";
-
-function loadLastDockTab(): DockTab {
-  try {
-    const raw = localStorage.getItem(LAST_DOCK_TAB_KEY);
-    if (raw === "files" || raw === "changes" || raw === "terminal") return raw;
-  } catch {
-    // Ignore storage errors.
-  }
-  return "files";
-}
-
-function saveLastDockTab(tab: DockTab) {
-  try {
-    localStorage.setItem(LAST_DOCK_TAB_KEY, tab);
-  } catch {
-    // Ignore storage errors.
-  }
-}
-
-function loadTerminalTabs(): Record<string, TerminalTab[]> {
-  try {
-    const raw = localStorage.getItem(TERMINAL_TABS_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: Record<string, TerminalTab[]> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (!Array.isArray(v)) continue;
-      const valid = v.filter(
-        (item): item is TerminalTab =>
-          !!item &&
-          typeof item === "object" &&
-          typeof (item as TerminalTab).id === "string" &&
-          !(item as TerminalTab).id.startsWith("pending-") &&
-          typeof (item as TerminalTab).title === "string" &&
-          typeof (item as TerminalTab).cwd === "string",
-      );
-      if (valid.length > 0) out[k] = valid;
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-function saveTerminalTabs(map: Record<string, TerminalTab[]>) {
-  try {
-    localStorage.setItem(TERMINAL_TABS_KEY, JSON.stringify(map));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-export interface EditorTab {
-  id: string;
-  title: string;
-  cwd: string;
-  files: string[];
-  activeFile: string | null;
-  jumpLine?: number;
-  jumpCol?: number;
-  jumpSeq?: number;
-  createdAt?: number;
-}
-
-const EDITOR_TABS_KEY = "lunee:editor-tabs";
-
-function loadEditorTabs(): Record<string, EditorTab[]> {
-  try {
-    const raw = localStorage.getItem(EDITOR_TABS_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: Record<string, EditorTab[]> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (!Array.isArray(v)) continue;
-      const valid = v.filter(
-        (item): item is EditorTab =>
-          !!item &&
-          typeof item === "object" &&
-          typeof (item as EditorTab).id === "string" &&
-          typeof (item as EditorTab).title === "string" &&
-          typeof (item as EditorTab).cwd === "string" &&
-          Array.isArray((item as EditorTab).files),
-      );
-      if (valid.length > 0) out[k] = valid;
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-function saveEditorTabs(map: Record<string, EditorTab[]>) {
-  try {
-    localStorage.setItem(EDITOR_TABS_KEY, JSON.stringify(map));
-  } catch {
-    // ignore storage quota errors
-  }
-}
 
 export type Route =
   | { view: "empty" }
@@ -528,13 +417,6 @@ function initialDrawer(panel: string | null): RightDrawer | null {
   return null;
 }
 
-const dirtyEditorTabs = new Set<string>();
-
-export function setEditorTabDirty(editorId: string, dirty: boolean) {
-  if (dirty) dirtyEditorTabs.add(editorId);
-  else dirtyEditorTabs.delete(editorId);
-}
-
 function defaultEditorTitle(lang: ReturnType<typeof resolvedLanguage>, num: number) {
   return num === 1 ? translate(lang, "editor.tabTitle") : translate(lang, "editor.tabTitleN", { n: num });
 }
@@ -699,6 +581,11 @@ function clearUnread(threadId: string) {
   delete unreadCompleted[threadId];
   set({ unreadCompleted });
   saveUnreadCompleted(unreadCompleted);
+}
+
+function clearVisibleUnread() {
+  const route = get().route;
+  if (route.view === "thread" && route.threadId !== keptUnread && isThreadVisible(route.threadId)) clearUnread(route.threadId);
 }
 
 let summaryVersion = 0;
@@ -1175,6 +1062,7 @@ async function loadPrefs() {
     unreadCompleted: { ...getStoredUnreadCompleted(), ...get().unreadCompleted },
   });
   prefsLoaded = true;
+  clearVisibleUnread();
 }
 
 let initialListsDone = false;
@@ -1316,8 +1204,7 @@ export function startSync() {
         syncBadge();
       }
     }
-    const route = get().route;
-    if (route.view === "thread" && route.threadId !== keptUnread) clearUnread(route.threadId);
+    clearVisibleUnread();
   };
   document.addEventListener("visibilitychange", seen);
   document.addEventListener("visibilitychange", reportPresence);
@@ -1977,7 +1864,7 @@ export const actions = {
     set({ terminalTabs: next });
   },
 
-  openNewEditorTab(tabRoot: string, cwd: string, initialFile?: string) {
+  openNewEditorTab(tabRoot: string, cwd: string, initialFile?: string, { line, standalone }: { line?: number; standalone?: boolean } = {}) {
     const existing = get().editorTabs[tabRoot] ?? [];
     const lang = resolvedLanguage(usePrefs.getState().language);
     const used = new Set(existing.map((entry) => entry.title));
@@ -1992,6 +1879,8 @@ export const actions = {
       files: initialFile ? [initialFile] : [],
       activeFile: initialFile ?? null,
       createdAt: now,
+      ...(standalone ? { standalone } : {}),
+      ...(line ? { jumpLine: line, jumpCol: 1, jumpSeq: 1 } : {}),
     };
     const next = { ...get().editorTabs, [tabRoot]: [...existing, tab] };
     saveEditorTabs(next);
@@ -1999,11 +1888,43 @@ export const actions = {
     actions.navigate({ view: "editor", tabRoot, editorId: id, cwd });
   },
 
+  /** Shows a file in the built-in editor beside the current thread, reusing the tab of its folder. */
+  openInEditor({ cwd, path, standalone }: EditorLocation, line?: number, threadId?: string | null) {
+    const route = get().route;
+    const owner = route.view === "thread" ? route.threadId : route.view === "terminal" || route.view === "editor" ? route.tabRoot : threadId;
+    if (!owner) {
+      actions.openPreviewDrawer(cwd, path, line);
+      return;
+    }
+    const tabRoot = findGroupRoot(getTabGroups(), owner);
+    const tabs = (get().editorTabs[tabRoot] ?? []).filter((tab) => tab.cwd === cwd);
+    const tab = tabs.find((entry) => route.view === "editor" && entry.id === route.editorId) ?? tabs[0];
+    if (tab) actions.openFileInEditorTab(tabRoot, tab.id, cwd, path, line);
+    else actions.openNewEditorTab(tabRoot, cwd, path, { line, standalone });
+  },
+
+  /** Opens a file an answer names. What the editor cannot edit, and any file on a phone, shows in the preview. */
+  async openFileRef(cwd: string | null, path: string, line?: number) {
+    const route = get().route;
+    const folder = readFolder(cwd, path);
+    try {
+      const { content, resolvedPath } = await client().request("workspace.readFile", { cwd: folder, path });
+      if (get().route !== route) return;
+      if (content.kind !== "text" || content.truncated || !matchMedia("(min-width: 48rem)").matches) {
+        actions.openPreviewDrawer(folder, path, line);
+      } else {
+        actions.openInEditor(editorLocation(cwd, path, resolvedPath), line);
+      }
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  },
+
   openFileInEditorTab(tabRoot: string, editorId: string, cwd: string, filePath: string, line?: number, col?: number) {
     const list = get().editorTabs[tabRoot] ?? [];
     const target = list.find((entry) => entry.id === editorId);
     if (!target) {
-      actions.openNewEditorTab(tabRoot, cwd, filePath);
+      actions.openNewEditorTab(tabRoot, cwd, filePath, { line });
       return;
     }
     const files = target.files.includes(filePath) ? target.files : [...target.files, filePath];
@@ -2041,10 +1962,10 @@ export const actions = {
 
   closeEditorTab(tabRoot: string, editorId: string) {
     const lang = resolvedLanguage(usePrefs.getState().language);
-    if (dirtyEditorTabs.has(editorId) && !window.confirm(translate(lang, "editor.confirmCloseTab"))) {
+    if (hasEditorDrafts(editorId) && !window.confirm(translate(lang, "editor.confirmCloseTab"))) {
       return;
     }
-    dirtyEditorTabs.delete(editorId);
+    clearEditorDrafts(editorId);
     const list = get().editorTabs[tabRoot] ?? [];
     const remaining = list.filter((entry) => entry.id !== editorId);
     const next = { ...get().editorTabs };
@@ -2611,14 +2532,27 @@ export const actions = {
 
   /** Permanently deletes the session through its agent's own interface. */
   async deleteThread(threadId: string, childIds: string[]): Promise<boolean> {
+    const nextRoot = getGroupTabs(getTabGroups(), threadId).find((id) => id !== threadId);
+    const editors = nextRoot ? [] : (get().editorTabs[threadId] ?? []);
+    if (editors.some((tab) => hasEditorDrafts(tab.id)) && !window.confirm(translate(resolvedLanguage(usePrefs.getState().language), "editor.confirmCloseTab"))) return false;
     try {
       await client().request("threads.delete", { threadId, childIds });
     } catch (error) {
       toast.error(errorMessage(error));
       return false;
     }
-    removeThreadFromGroups(threadId);
     const route = get().route;
+    if ((route.view === "terminal" || route.view === "editor") && [threadId, ...childIds].includes(route.tabRoot)) {
+      actions.navigate(route.tabRoot === threadId && nextRoot ? { ...route, tabRoot: nextRoot } : { view: "empty" }, true);
+    }
+    for (const { tabRoot, tab } of tabsLostWith(getTabGroups(), get().terminalTabs, [threadId, ...childIds])) actions.closeTerminalTab(tabRoot, tab.id);
+    for (const tab of editors) clearEditorDrafts(tab.id);
+    const editorTabs = moveTabs(get().editorTabs, threadId, nextRoot);
+    const terminalTabs = moveTabs(get().terminalTabs, threadId, nextRoot);
+    saveEditorTabs(editorTabs);
+    saveTerminalTabs(terminalTabs);
+    set({ editorTabs, terminalTabs });
+    removeThreadFromGroups(threadId);
     if (route.view === "thread" && route.threadId === threadId) actions.navigate({ view: "empty" }, true);
     return true;
   },

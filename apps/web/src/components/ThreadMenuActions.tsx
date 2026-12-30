@@ -4,7 +4,9 @@ import { useT } from "~/i18n";
 import { copyThreadAsMarkdown } from "~/lib/exportThread";
 import { managementOf, resumeCommand } from "~/lib/sessionManagement";
 import { copyText } from "~/lib/utils";
+import { usePrefs } from "~/state/prefs";
 import { actions, useCanManageHost, useIsLocalDesktop, useStore } from "~/state/store";
+import { getGroupTabs } from "~/state/tabGroups";
 import { dismiss, errorMessage, toast } from "~/state/toast";
 import { MenuCheckboxItem, MenuItem, MenuSeparator } from "./ui/overlay";
 
@@ -29,12 +31,14 @@ export function ThreadCopyMarkdownMenuItem({ thread }: { thread: ThreadSummary }
 }
 
 /** Unread is the mark for a thread to come back to: it lists the thread under Active until opened. */
-export function ThreadUnreadMenuItem({ thread }: { thread: ThreadSummary }) {
+export function ThreadUnreadMenuItem({ thread, group = false }: { thread: ThreadSummary; /** Covers every tab of the sidebar item. */ group?: boolean }) {
   const t = useT();
-  const unread = useStore((s) => !!s.unreadCompleted[thread.id]);
+  const tabGroups = usePrefs((s) => s.tabGroups);
+  const tabIds = group ? getGroupTabs(tabGroups, thread.id) : [thread.id];
+  const unread = useStore((s) => tabIds.some((id) => !!s.unreadCompleted[id]));
   if (thread.parent || thread.archived) return null;
   return (
-    <MenuItem onClick={() => (unread ? actions.markSeen(thread.id) : actions.markUnread(thread.id))}>
+    <MenuItem onClick={() => (unread ? tabIds.forEach(actions.markSeen) : actions.markUnread(thread.id))}>
       {unread ? <CircleCheckIcon /> : <CircleDotIcon />}
       {unread ? t("thread.markRead") : t("thread.markUnread")}
     </MenuItem>

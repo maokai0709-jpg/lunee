@@ -930,6 +930,33 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
         replacement_client.call("app.hello", hello()).await["remoteClient"],
         true
     );
+    let extra_code = first.call("remote.createPairing", json!({})).await;
+    let extra_device = http(
+        addr,
+        "POST",
+        "/api/auth/pair",
+        &remote_headers,
+        Some(json!({"code": extra_code["code"], "deviceName": "Extra"})),
+    )
+    .await;
+    assert_eq!(extra_device.status, 200);
+    let extra_id = extra_device.body["session"]
+        .as_str()
+        .unwrap()
+        .split_once('.')
+        .unwrap()
+        .0;
+    assert_eq!(
+        replacement_client
+            .request("remote.revokeDevice", json!({"deviceId": "local"}))
+            .await["error"]["code"],
+        "bad_request"
+    );
+    let status = replacement_client
+        .call("remote.revokeDevice", json!({"deviceId": extra_id}))
+        .await;
+    assert_eq!(status["devices"].as_array().unwrap().len(), 1);
+    assert_eq!(status["devices"][0]["id"], replacement_id);
     let status = replacement_client
         .call("remote.revokeDevice", json!({"deviceId": replacement_id}))
         .await;

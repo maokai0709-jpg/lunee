@@ -280,8 +280,9 @@ function ActiveFileRef({ target, variant, children }: { target: FileTarget; vari
     </div>
   );
   if (!local) {
-    const preview = !!cwd && previewable && !isAbsolutePath(target.path);
-    const openPreview = preview && cwd ? () => actions.openPreviewDrawer(cwd, target.path, target.line) : null;
+    const viewable = previewable && !/[\\/]$/.test(target.path) && !/^[\\/]{2}/.test(target.path);
+    const openPreview = viewable ? () => actions.openPreviewDrawer(isAbsolutePath(target.path) ? "" : (cwd ?? ""), target.path, target.line) : null;
+    const openEditor = viewable ? () => void actions.openFileRef(cwd, target.path, target.line) : null;
     const downloadItem = download(cwd ?? "", target.path);
     return (
       <ContextMenu
@@ -289,6 +290,12 @@ function ActiveFileRef({ target, variant, children }: { target: FileTarget; vari
         content={() => (
           <>
             {pathHeader}
+            {openEditor ? (
+              <MenuItem onClick={openEditor}>
+                <CodeIcon />
+                {t("open.editor")}
+              </MenuItem>
+            ) : null}
             {openPreview ? (
               <MenuItem onClick={openPreview}>
                 <EyeIcon />
@@ -311,7 +318,7 @@ function ActiveFileRef({ target, variant, children }: { target: FileTarget; vari
           type="button"
           title={label}
           className={className}
-          onClick={openPreview ?? copy}
+          onClick={openEditor ?? copy}
         >
           {children}
         </button>
@@ -329,7 +336,7 @@ function ActiveFileRef({ target, variant, children }: { target: FileTarget; vari
   const open = (event: MouseEvent) => {
     if (network) copy();
     else if (previewable && (event.ctrlKey || event.metaKey)) edit();
-    else if (previewable && !directory) preview();
+    else if (previewable && !directory) void actions.openFileRef(cwd, path, target.line);
     else reveal();
   };
   return (

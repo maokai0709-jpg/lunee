@@ -164,6 +164,7 @@ export const de: Record<MessageKey, string> = {
   "thread.deleteBody": "{agent} löscht sie aus den eigenen Aufzeichnungen, sie verschwindet also auch aus {agent}. Lunee entfernt außerdem Suchindex-Eintrag, Entwurf, Namen und Diagnosedaten. Die Dateien im Projekt bleiben unverändert.",
   "thread.deleteBodyLocal": "{agent} bietet keinen Befehl zum Löschen einzelner Unterhaltungen. Sie wird daher nur aus Lunee entfernt samt Suchindex-Eintrag, Entwurf, Namen, Diagnosedaten und zwischengespeicherten Bildern. Die Aufzeichnungen von {agent} und die Projektdateien bleiben unverändert.",
   "thread.deleteChildren": "Verknüpfte Hintergrund-Untersitzungen ({count}) und ihre Entwürfe werden ebenfalls endgültig gelöscht.",
+  "thread.deleteTerminals": "Auch die zugehörigen Terminals ({count}) werden geschlossen und darin laufende Programme beendet.",
   "thread.deleteConfirm": "Löschen",
   "thread.deleted": "Unterhaltung gelöscht",
   "thread.continueInTerminal": "Im Terminal fortsetzen",

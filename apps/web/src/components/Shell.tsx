@@ -416,7 +416,7 @@ export function Shell() {
           <TerminalTabView tabRoot={route.tabRoot} terminalId={route.terminalId} cwd={route.cwd} />
         ) : route.view === "editor" ? (
           <Suspense fallback={<div className="flex flex-1 items-center justify-center"><Spinner className="size-5 text-muted-foreground" /></div>}>
-            <EditorTabView tabRoot={route.tabRoot} editorId={route.editorId} cwd={route.cwd} />
+            <EditorTabView key={route.editorId} tabRoot={route.tabRoot} editorId={route.editorId} cwd={route.cwd} />
           </Suspense>
         ) : route.view === "new" ? (
           <NewThread projectPath={route.projectPath} agentId={route.agentId} tabRoot={route.tabRoot ?? null} />
