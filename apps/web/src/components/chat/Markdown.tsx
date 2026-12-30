@@ -555,6 +555,8 @@ function inline(tokens: Token[] | undefined, renderMath: MathRenderFn | null, ke
       }
       case "br":
         return <br key={key} />;
+      case "checkbox":
+        return <TaskCheckbox key={key} checked={(token as Tokens.Checkbox).checked} />;
       case "link": {
         const link = token as Tokens.Link;
         const href = safeHref(decode(link.href));
@@ -591,6 +593,10 @@ function inline(tokens: Token[] | undefined, renderMath: MathRenderFn | null, ke
   });
 }
 
+function TaskCheckbox({ checked }: { checked: boolean }) {
+  return <input type="checkbox" checked={checked} readOnly />;
+}
+
 const entities: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" };
 function decode(text: string) {
   return text.replace(/&(amp|lt|gt|quot|#39);/g, (match) => entities[match] ?? match);
@@ -602,6 +608,9 @@ function blocks(tokens: Token[], renderMath: MathRenderFn | null, keyPrefix = ""
     switch (token.type) {
       case "space":
         return null;
+      // marked puts a task item's box among its tokens: first in a tight item, inside the paragraph in a loose one.
+      case "checkbox":
+        return <TaskCheckbox key={key} checked={(token as Tokens.Checkbox).checked} />;
       case "visualization": {
         const visual = token as VisualizationToken;
         return (
@@ -648,7 +657,6 @@ function blocks(tokens: Token[], renderMath: MathRenderFn | null, keyPrefix = ""
         const list = token as Tokens.List;
         const items = list.items.map((item, itemIndex) => (
           <li key={itemIndex} className={item.task ? "task-list-item" : undefined}>
-            {item.task ? <input type="checkbox" checked={!!item.checked} readOnly /> : null}
             {item.loose
               ? blocks(item.tokens, renderMath, `${key}.${itemIndex}.`, streaming)
               : listItemInline(item.tokens, renderMath, `${key}.${itemIndex}.`, streaming)}

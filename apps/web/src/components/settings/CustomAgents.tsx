@@ -1,12 +1,15 @@
-import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import { useState } from "react";
+import { BotIcon, PlusIcon, UploadIcon, XIcon } from "lucide-react";
+import { useRef, useState } from "react";
 import type { CustomAcpAgent, Settings } from "~/api/types";
 import { useT } from "~/i18n";
+import { toast } from "~/state/toast";
 import { Button } from "../ui/button";
-import { Badge, Input, Label, Textarea } from "../ui/primitives";
-import { envText, parseEnv } from "./agentDraft";
+import { Input, Label, Textarea } from "../ui/primitives";
+import { parseEnv } from "./agentDraft";
 
-const EMPTY: CustomAcpAgent = { id: "", name: "", command: "", args: [], env: {} };
+const EMPTY: CustomAcpAgent = { id: "", name: "", command: "", args: [], env: {}, icon: null };
+const MAX_ICON_BYTES = 64 * 1024;
+const ICON_TYPES = ["image/png", "image/jpeg", "image/webp", "image/svg+xml"];
 
 function slug(name: string) {
   return name
@@ -15,20 +18,96 @@ function slug(name: string) {
     .replace(/^-+|-+$/g, "");
 }
 
-/** User-defined ACP agents: any command that speaks ACP on stdio. Saved as the whole list. */
+function readIconDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error("Invalid icon data"));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("Failed to read icon"));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function AgentIconField({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: string | null | undefined;
+  onChange: (next: string | null) => void;
+  disabled?: boolean;
+}) {
+  const t = useT();
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const pick = async (file: File | undefined) => {
+    if (!file) return;
+    if (!ICON_TYPES.includes(file.type)) {
+      toast.error(t("custom.iconType"));
+      return;
+    }
+    if (file.size > MAX_ICON_BYTES) {
+      toast.error(t("custom.iconTooLarge"));
+      return;
+    }
+    const dataUrl = await readIconDataUrl(file).catch(() => null);
+    if (!dataUrl || !ICON_TYPES.some((mime) => dataUrl.startsWith(`data:${mime};base64,`))) {
+      toast.error(t("custom.iconType"));
+      return;
+    }
+    onChange(dataUrl);
+  };
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label>{t("custom.icon")}</Label>
+      <div className="flex items-center gap-2.5">
+        <div className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-muted/50">
+          {value && value.startsWith("data:image/") ? (
+            <img src={value} alt="" className="size-6 object-contain" />
+          ) : (
+            <BotIcon aria-hidden className="size-5 text-foreground/65" />
+          )}
+        </div>
+        <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => inputRef.current?.click()}>
+          <UploadIcon />
+          {t("custom.iconPick")}
+        </Button>
+        {value ? (
+          <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => onChange(null)}>
+            <XIcon />
+            {t("custom.iconRemove")}
+          </Button>
+        ) : null}
+        <input
+          ref={inputRef}
+          type="file"
+          accept={ICON_TYPES.join(",")}
+          hidden
+          onChange={(event) => {
+            void pick(event.target.files?.[0]);
+            event.target.value = "";
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** Add form for user-defined ACP agents. Existing custom agents are listed and edited in the main Agents list above. */
 export function CustomAgents({
   settings,
-  readOnly,
   onSave,
   reservedIds,
 }: {
   settings: Settings | null;
-  readOnly: boolean;
   onSave: (patch: unknown) => Promise<Settings | null>;
   reservedIds: string[];
 }) {
   const t = useT();
-  const [editing, setEditing] = useState<{ original: string | null; draft: CustomAcpAgent; args: string; env: string } | null>(null);
+  const [editing, setEditing] = useState<{ draft: CustomAcpAgent; args: string; env: string } | null>(null);
   const list = settings?.customAcpAgents ?? [];
 
   const save = async () => {
@@ -40,13 +119,13 @@ export function CustomAgents({
       command: editing.draft.command.trim(),
       args: editing.args.split("\n").map((arg) => arg.trim()).filter(Boolean),
       env: parseEnv(editing.env),
+      icon: editing.draft.icon ?? null,
     };
-    const next = editing.original === null ? [...list, entry] : list.map((agent) => (agent.id === editing.original ? entry : agent));
-    if (await onSave({ customAcpAgents: next })) setEditing(null);
+    if (await onSave({ customAcpAgents: [...list, entry] })) setEditing(null);
   };
 
   const id = editing ? editing.draft.id || slug(editing.draft.name) : "";
-  const clash = !!editing && id !== editing.original && (reservedIds.includes(id) || list.some((agent) => agent.id === id));
+  const clash = !!editing && (reservedIds.includes(id) || list.some((agent) => agent.id === id));
   const valid = !!editing && !!editing.draft.name.trim() && !!editing.draft.command.trim() && !!id && !clash;
 
   return (
@@ -56,49 +135,15 @@ export function CustomAgents({
           <h3 className="text-sm font-semibold">{t("custom.title")}</h3>
           <p className="text-xs text-muted-foreground">{t("custom.hint")}</p>
         </div>
-        {editing || readOnly ? null : (
-          <Button size="sm" variant="outline" onClick={() => setEditing({ original: null, draft: { ...EMPTY }, args: "acp", env: "" })}>
+        {editing ? null : (
+          <Button size="sm" variant="outline" onClick={() => setEditing({ draft: { ...EMPTY }, args: "acp", env: "" })}>
             <PlusIcon />
             {t("custom.add")}
           </Button>
         )}
       </div>
-      <div className="divide-y overflow-hidden rounded-xl border bg-card/70 dark:bg-white/[0.015]">
-        {list.length === 0 && !editing ? <div className="px-4 py-3 text-sm text-muted-foreground">{t("custom.none")}</div> : null}
-        {list.map((agent) =>
-          editing?.original === agent.id ? null : (
-            <div key={agent.id} className="flex items-center gap-3 px-4 py-3">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 text-sm font-medium">
-                  {agent.name}
-                  {reservedIds.includes(agent.id) ? <Badge variant="warning">{t("custom.shadowed")}</Badge> : null}
-                </div>
-                <div className="truncate font-mono text-[11px] text-muted-foreground">{[agent.command, ...agent.args].join(" ")}</div>
-              </div>
-              {readOnly ? null : (
-                <>
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label={t("thread.rename")}
-                    onClick={() => setEditing({ original: agent.id, draft: { ...agent }, args: agent.args.join("\n"), env: envText(agent.env) })}
-                  >
-                    <PencilIcon />
-                  </Button>
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label={t("custom.remove")}
-                    onClick={() => void onSave({ customAcpAgents: list.filter((entry) => entry.id !== agent.id) })}
-                  >
-                    <Trash2Icon />
-                  </Button>
-                </>
-              )}
-            </div>
-          ),
-        )}
-        {editing ? (
+      {editing ? (
+        <div className="overflow-hidden rounded-xl border bg-card/70 dark:bg-white/[0.015]">
           <form
             className="flex flex-col gap-3 px-4 py-4"
             onSubmit={(event) => {
@@ -106,6 +151,10 @@ export function CustomAgents({
               if (valid) void save();
             }}
           >
+            <AgentIconField
+              value={editing.draft.icon}
+              onChange={(icon) => setEditing({ ...editing, draft: { ...editing.draft, icon } })}
+            />
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="custom-name">{t("custom.name")}</Label>
@@ -152,8 +201,8 @@ export function CustomAgents({
               </Button>
             </div>
           </form>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }

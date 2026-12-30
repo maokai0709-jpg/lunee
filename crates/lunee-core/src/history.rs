@@ -625,20 +625,29 @@ impl Core {
                 }
             }
         };
+        let deleted: HashSet<String> = self.home.read_state(|state| {
+            state
+                .threads
+                .iter()
+                .filter(|(_, overlay)| overlay.deleted)
+                .map(|(id, _)| id.clone())
+                .collect()
+        });
         let mut entries = HashMap::new();
         for record in list {
+            let thread_id = format!("{id}:{}", record.native_id);
+            if deleted.contains(&thread_id) {
+                continue;
+            }
             if id == "deepseek"
                 && record.title == record.native_id
                 && !inventory.files.contains_key(&record.native_id)
-            {
-                let thread_id = format!("{id}:{}", record.native_id);
-                if self
+                && self
                     .store
                     .get(&thread_id)?
                     .is_some_and(|saved| saved.title != saved.native_id)
-                {
-                    continue;
-                }
+            {
+                continue;
             }
             let mark = record_mark(&record);
             insert(&mut entries, id, record, false, mark);
@@ -660,6 +669,9 @@ impl Core {
         let mut retag = Vec::new();
         for (native_id, file) in inventory.files {
             let thread_id = format!("{id}:{native_id}");
+            if deleted.contains(&thread_id) {
+                continue;
+            }
             let fallback = if id == "deepseek" {
                 let fallback = entries.remove(&thread_id);
                 if known
@@ -752,6 +764,97 @@ impl Core {
                 }
             }
         }
+        let mut tab_groups_changed = false;
+        if !entries.is_empty() && !known.is_empty() {
+            let mut old_by_key: HashMap<(String, String), Vec<(String, ThreadSummary)>> =
+                HashMap::new();
+            for old_id in known.keys() {
+                if entries.contains_key(old_id)
+                    || deleted.contains(old_id)
+                    || !self.created_here(old_id)
+                {
+                    continue;
+                }
+                let Some(old_summary) = self.store.get(old_id)? else {
+                    continue;
+                };
+                let Some(key) = alias_match_key(
+                    old_summary.cwd.as_deref(),
+                    &old_summary.title,
+                    &old_summary.native_id,
+                ) else {
+                    continue;
+                };
+                old_by_key
+                    .entry(key)
+                    .or_default()
+                    .push((old_id.clone(), old_summary));
+            }
+            if !old_by_key.is_empty() {
+                let mut new_by_key: HashMap<(String, String), Vec<String>> = HashMap::new();
+                for (new_id, entry) in &entries {
+                    if self.created_here(new_id) {
+                        continue;
+                    }
+                    let Some(key) = alias_match_key(
+                        entry.thread.cwd.as_deref(),
+                        &entry.thread.title,
+                        &entry.thread.native_id,
+                    ) else {
+                        continue;
+                    };
+                    if old_by_key.contains_key(&key) {
+                        new_by_key.entry(key).or_default().push(new_id.clone());
+                    }
+                }
+                let mut to_rekey = Vec::new();
+                let mut suppress = Vec::new();
+                for (key, mut olds) in old_by_key {
+                    let Some(mut news) = new_by_key.remove(&key) else {
+                        continue;
+                    };
+                    if olds.len() != 1 || news.len() != 1 {
+                        continue;
+                    }
+                    let (old_id, old_summary) = olds.pop().unwrap();
+                    let new_id = news.pop().unwrap();
+                    if self.sessions.get(&old_id).is_some() {
+                        suppress.push(new_id);
+                    } else if authoritative {
+                        to_rekey.push((old_id, old_summary, new_id));
+                    }
+                }
+                for dup_id in suppress {
+                    entries.remove(&dup_id);
+                }
+                if !to_rekey.is_empty() {
+                    let _edit_guard = self.history_edits.read().await;
+                    if self.session_change_gen.load(Ordering::Acquire) != change_gen {
+                        self.request_history_refresh();
+                        return Ok(Synced::default());
+                    }
+                    for (old_id, old_summary, new_id) in to_rekey {
+                        if self.sessions.get(&old_id).is_some() {
+                            entries.remove(&new_id);
+                            continue;
+                        }
+                        tab_groups_changed |= self.home.rekey_thread(&old_id, &new_id)?;
+                        if let Some(entry) = entries.get_mut(&new_id) {
+                            if entry.thread.created_at.is_none() {
+                                entry.thread.created_at = old_summary.created_at;
+                            }
+                            if entry.thread.updated_at == 0 {
+                                entry.thread.updated_at = old_summary.updated_at;
+                            }
+                            if entry.thread.model.is_none() {
+                                entry.thread.model = old_summary.model;
+                            }
+                        }
+                        self.home.log(&format!("Reconciled {old_id} -> {new_id}"));
+                    }
+                }
+            }
+        }
         let mut entries: Vec<_> = entries.into_values().collect();
         entries.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.thread.updated_at));
         for mut entry in entries {
@@ -800,7 +903,9 @@ impl Core {
                     self.publish_history(std::mem::take(&mut changes));
                 }
             }
-            if entry.mark.starts_with("unreadable:") {
+            // Custom ACP servers can retire a running session on replay/close, even
+            // when session/list and the live connection use different identifiers.
+            if !agent.background_replay() || entry.mark.starts_with("unreadable:") {
                 synced.scanned += 1;
                 continue;
             }
@@ -862,6 +967,9 @@ impl Core {
             changes.upserted.extend(archive_changes);
         }
         self.publish_history(changes);
+        if tab_groups_changed {
+            self.publish(ServerEvent::AppResync {});
+        }
         synced.queue.sort_unstable_by_key(|(thread, _)| {
             (
                 self.sessions.get(&thread.id).is_none(),
@@ -1260,6 +1368,20 @@ impl Core {
                 .store(true, std::sync::atomic::Ordering::Release);
         }
     }
+}
+
+fn alias_match_key(cwd: Option<&str>, title: &str, native_id: &str) -> Option<(String, String)> {
+    let cwd = cwd?.trim();
+    let cwd = if cwd.len() > 1 {
+        cwd.trim_end_matches(['/', '\\'])
+    } else {
+        cwd
+    };
+    let title = title.trim();
+    if cwd.is_empty() || title.is_empty() || title == UNTITLED || title == native_id {
+        return None;
+    }
+    Some((cwd.to_owned(), title.to_owned()))
 }
 
 async fn list(agent: &Arc<dyn Agent>) -> Result<(Vec<SessionRecord>, bool)> {
@@ -3314,5 +3436,142 @@ mod tests {
         time::sleep(Duration::from_secs(10)).await;
         assert_eq!(disk.listed(), 1, "an explicit refresh asks every agent");
         assert_eq!(protocol.listed(), 3);
+    }
+
+    #[tokio::test]
+    async fn reconciles_unique_offline_session_alias_and_rekeys_tab_groups() {
+        let root = tempfile::tempdir().unwrap();
+        let temp_record = SessionRecord {
+            title: "Audit repo".into(),
+            cwd: Some("/repo".into()),
+            created_at: Some(1_000),
+            updated_at: 2_000,
+            model: Some("opus".into()),
+            ..record("temp-id")
+        };
+        let real_record = SessionRecord {
+            title: "Audit repo".into(),
+            cwd: Some("/repo/".into()),
+            created_at: None,
+            updated_at: 0,
+            model: None,
+            ..record("real-id")
+        };
+        let agent = CountingAgent::new("kiro", vec![temp_record, real_record.clone()]);
+        let registry = Registry::new([agent.clone() as Arc<dyn Agent>]).unwrap();
+        let home = Home::open(root.path().join(".lunee"), root.path().into()).unwrap();
+        enable(&home, &["kiro"]);
+        home.change_state(|state| {
+            let mut overlay = crate::home::ThreadOverlay {
+                created_here: true,
+                ..crate::home::ThreadOverlay::default()
+            };
+            overlay.options.insert("model".into(), "opus".into());
+            state.threads.insert("kiro:temp-id".into(), overlay);
+            let groups = serde_json::json!({
+                "antigravity:root": {
+                    "tabs": ["antigravity:root", "kiro:temp-id"],
+                    "activeId": "kiro:temp-id"
+                }
+            });
+            state.tab_groups = Some(groups.clone());
+            state
+                .prefs
+                .insert("local".into(), serde_json::json!({ "tabGroups": groups }));
+        })
+        .unwrap();
+        let core = Core::new(home, registry);
+        let mut events = core.events.subscribe();
+
+        // First scan indexes both rows (reproducing the existing duplicate DB state).
+        core.refresh_history().await;
+        assert!(core.store.get("kiro:temp-id").unwrap().is_some());
+        assert!(core.store.get("kiro:real-id").unwrap().is_some());
+
+        // Next scan only sees the canonical cloud id; temp-id must be re-keyed to real-id.
+        *agent.listing.lock().unwrap() = vec![real_record];
+        core.refresh_history().await;
+
+        assert!(core.store.get("kiro:temp-id").unwrap().is_none());
+        let saved = core.store.get("kiro:real-id").unwrap().unwrap();
+        assert_eq!(saved.source, lunee_proto::ThreadSource::Lunee);
+        assert_eq!(saved.created_at, Some(1_000));
+        assert_eq!(saved.updated_at, 2_000);
+        assert_eq!(saved.model.as_deref(), Some("opus"));
+        assert_eq!(
+            core.home.prefs("local")["tabGroups"],
+            serde_json::json!({
+                "antigravity:root": {
+                    "tabs": ["antigravity:root", "kiro:real-id"],
+                    "activeId": "kiro:real-id"
+                }
+            })
+        );
+        let mut saw_resync = false;
+        while let Ok(event) = events.try_recv() {
+            if matches!(&*event, ServerEvent::AppResync {}) {
+                saw_resync = true;
+            }
+        }
+        assert!(saw_resync, "expected AppResync after tab_groups rekey");
+    }
+
+    #[tokio::test]
+    async fn does_not_reconcile_ambiguous_session_aliases() {
+        let root = tempfile::tempdir().unwrap();
+        let temp_record = SessionRecord {
+            title: "Same title".into(),
+            cwd: Some("/repo".into()),
+            created_at: Some(1_000),
+            updated_at: 2_000,
+            ..record("temp-id")
+        };
+        let real_a = SessionRecord {
+            title: "Same title".into(),
+            cwd: Some("/repo".into()),
+            ..record("real-a")
+        };
+        let real_b = SessionRecord {
+            title: "Same title".into(),
+            cwd: Some("/repo".into()),
+            ..record("real-b")
+        };
+        let agent = CountingAgent::new("kiro", vec![temp_record]);
+        let registry = Registry::new([agent.clone() as Arc<dyn Agent>]).unwrap();
+        let home = Home::open(root.path().join(".lunee"), root.path().into()).unwrap();
+        enable(&home, &["kiro"]);
+        home.change_state(|state| {
+            state.threads.insert(
+                "kiro:temp-id".into(),
+                crate::home::ThreadOverlay {
+                    created_here: true,
+                    ..crate::home::ThreadOverlay::default()
+                },
+            );
+            state.tab_groups = Some(serde_json::json!({
+                "antigravity:root": {
+                    "tabs": ["antigravity:root", "kiro:temp-id"],
+                    "activeId": "kiro:temp-id"
+                }
+            }));
+        })
+        .unwrap();
+        let core = Core::new(home, registry);
+        core.refresh_history().await;
+
+        *agent.listing.lock().unwrap() = vec![real_a, real_b];
+        core.refresh_history().await;
+
+        assert!(!core.created_here("kiro:real-a"));
+        assert!(!core.created_here("kiro:real-b"));
+        assert_eq!(
+            core.home.prefs("local")["tabGroups"],
+            serde_json::json!({
+                "antigravity:root": {
+                    "tabs": ["antigravity:root", "kiro:temp-id"],
+                    "activeId": "kiro:temp-id"
+                }
+            })
+        );
     }
 }

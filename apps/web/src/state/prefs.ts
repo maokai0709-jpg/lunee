@@ -261,8 +261,11 @@ export function flushPrefs() {
   }
   if (!pushRemote || sending !== null || Object.keys(pending).length === 0) return;
   const snapshot = data;
+  const payload = Object.prototype.hasOwnProperty.call(pending, "tabGroups")
+    ? snapshot
+    : (({ tabGroups: _omitted, ...rest }) => rest)(snapshot);
   sending = snapshot;
-  void pushRemote(snapshot).then(
+  void pushRemote(payload).then(
     () => {
       if (sending === snapshot) sending = null;
       if (data === snapshot) {

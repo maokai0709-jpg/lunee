@@ -56,7 +56,7 @@ pub(crate) struct Sessions(Mutex<HashMap<String, Arc<Thread>>>);
 #[derive(Clone, Copy)]
 enum Release<'a> {
     Idle(Duration),
-    Restart,
+    Restart { allow_background: bool },
     Edit(&'a ThreadRollbackParams),
     Detach { force: bool },
     Shutdown,
@@ -143,7 +143,7 @@ struct Timeline {
     /// are cached under this key once the agent confirms a turn.
     initial_options: Option<StartingOptions>,
     history_reload_needed: bool,
-    side_questions: usize,
+    side_question_pending: bool,
     side_answers: Vec<SideAnswer>,
     /// A live session added items since the timeline was last built from stored history.
     session_items: bool,
@@ -485,6 +485,29 @@ impl Core {
             state.item(draft);
         }
         state.merge_history_usage(transcript.usage);
+        if state.usage.last_turn.as_ref().is_none_or(|u| {
+            u.context_used.is_none() && u.context_window.is_none() && u.context_percent.is_none()
+        }) && state.usage.total.as_ref().is_none_or(|u| {
+            u.context_used.is_none() && u.context_window.is_none() && u.context_percent.is_none()
+        }) {
+            if let Some(saved) = self
+                .home
+                .read_state(|s| s.usage.get(id).map(|record| record.usage.clone()))
+                .filter(|u| {
+                    u.context_used.is_some()
+                        || u.context_window.is_some()
+                        || u.context_percent.is_some()
+                })
+            {
+                let last = state
+                    .usage
+                    .last_turn
+                    .get_or_insert_with(TokenUsage::default);
+                last.context_used = saved.context_used;
+                last.context_window = saved.context_window;
+                last.context_percent = saved.context_percent;
+            }
+        }
         state.update_status();
         let read_only_summary = became_read_only.then(|| state.summary.clone());
         let candidate = Arc::new(Thread::new(self, state));
@@ -956,7 +979,7 @@ struct SideQuestion<'thread>(&'thread Thread);
 impl Drop for SideQuestion<'_> {
     fn drop(&mut self) {
         let mut state = self.0.state.lock().unwrap();
-        state.side_questions -= 1;
+        state.side_question_pending = false;
         state.last_activity = Instant::now();
     }
 }
@@ -1640,13 +1663,25 @@ impl Thread {
         still_live
     }
 
-    async fn attach(self: &Arc<Self>, change: Option<(&str, &str)>) -> Result<Arc<dyn Session>> {
+    async fn attach(
+        self: &Arc<Self>,
+        change: Option<&ThreadSetOptionParams>,
+    ) -> Result<Arc<dyn Session>> {
+        let allow_background =
+            change.is_some_and(|params| params.allow_background_release == Some(true));
+        let change = change.map(|params| (params.option_id.as_str(), params.value.as_str()));
         let summary = {
             let state = self.state.lock().unwrap();
             if let Some(session) = &state.session {
                 let Some((id, _)) = change else {
                     return Ok(session.clone());
                 };
+                if !session.resumable() {
+                    return Err(AgentError::new(
+                        ErrorCode::NotResumable,
+                        format!("This agent cannot resume a session, so {id} cannot change now"),
+                    ));
+                }
                 if !state.can_release_idle(Duration::ZERO) {
                     return Err(AgentError::new(
                         ErrorCode::Busy,
@@ -1656,7 +1691,7 @@ impl Thread {
             }
             state.summary.clone()
         };
-        if change.is_some() && self.background_processes() > 0 {
+        if change.is_some() && !allow_background && self.background_processes() > 0 {
             return Err(AgentError::new(
                 ErrorCode::BackgroundWork,
                 "Wait for the agent's background processes before restarting the session",
@@ -1674,7 +1709,7 @@ impl Thread {
         let registry = core.registry();
         let agent = registry.get(&summary.agent_id)?;
         if change.is_some_and(|(id, _)| agent.resume_option_requires_detach(id)) {
-            self.release(Release::Restart).await?;
+            self.release(Release::Restart { allow_background }).await?;
         }
         let mut saved = core.home.read_state(|state| {
             state
@@ -1710,7 +1745,8 @@ impl Thread {
                 let _listing = self.listing.lock().unwrap();
                 let mut state = self.state.lock().unwrap();
                 state.summary.resumable = false;
-                state.changed(&core);
+                // A refused resume is not activity, so the thread keeps its place.
+                state.changed_without_bump(&core);
             }
         }
         let session = result?;
@@ -2129,8 +2165,7 @@ impl Thread {
                 Err(error) => return Err(error),
             }
         }
-        self.attach(Some((&params.option_id, &params.value)))
-            .await?;
+        self.attach(Some(&params)).await?;
         let options = self.state.lock().unwrap().options.clone();
         Ok(OptionsResult { options })
     }
@@ -2614,8 +2649,14 @@ impl Thread {
         }
         let session = {
             let _operation = self.operations.lock().await;
+            if self.state.lock().unwrap().side_question_pending {
+                return Err(AgentError::new(
+                    ErrorCode::Busy,
+                    "A side question is already in progress",
+                ));
+            }
             let session = self.attach(None).await?;
-            self.state.lock().unwrap().side_questions += 1;
+            self.state.lock().unwrap().side_question_pending = true;
             session
         };
         let _pending = SideQuestion(self);
@@ -2714,17 +2755,12 @@ impl Thread {
 
     async fn release(&self, reason: Release<'_>) -> Result<()> {
         let core = self.core();
-        let idle = match reason {
-            Release::Idle(duration) => Some(duration),
-            Release::Restart => Some(Duration::ZERO),
-            _ => None,
-        };
         let agent_id = {
             let state = self.state.lock().unwrap();
             if state.session.is_none() {
                 return Ok(());
             }
-            if idle.is_some_and(|idle| !state.can_release_idle(idle)) {
+            if !state.may_release(reason) {
                 return Ok(());
             }
             state.summary.agent_id.clone()
@@ -2744,7 +2780,11 @@ impl Thread {
             if background > 0 {
                 match reason {
                     Release::Idle(_) => return Ok(()),
-                    Release::Shutdown | Release::Detach { force: true } => {}
+                    Release::Shutdown
+                    | Release::Detach { force: true }
+                    | Release::Restart {
+                        allow_background: true,
+                    } => {}
                     Release::Edit(params) if params.allow_background_release == Some(true) => {}
                     _ => {
                         return Err(AgentError::new(
@@ -2760,7 +2800,7 @@ impl Thread {
                     "Thread has unanswered requests",
                 ));
             }
-            if idle.is_some_and(|idle| !state.can_release_idle(idle)) {
+            if !state.may_release(reason) {
                 return Ok(());
             }
             let Some(session) = state.session.take() else {
@@ -2771,6 +2811,7 @@ impl Thread {
             state.queue_held = true;
             state.cancel_pending(&core, |_| true);
             state.summary.live = false;
+            state.summary.resumable &= session.resumable();
             state.status = ThreadStatus::Idle;
             state.update_status();
             state.changed_without_bump(&core);
@@ -2780,7 +2821,7 @@ impl Thread {
         let reason = match reason {
             Release::Shutdown => "shutdown",
             Release::Edit(_) => "history edit",
-            Release::Restart => "option change",
+            Release::Restart { .. } => "option change",
             Release::Idle(_) => "idle",
             Release::Detach { .. } => "user detach",
         };
@@ -2963,7 +3004,7 @@ impl Timeline {
             unapplied_choices: Vec::new(),
             initial_options: None,
             history_reload_needed: false,
-            side_questions: 0,
+            side_question_pending: false,
             side_answers: Vec::new(),
             session_items: false,
             tool_updates: HashMap::new(),
@@ -3006,7 +3047,7 @@ impl Timeline {
     }
 
     fn editable_history(&self) -> Result<ThreadSummary> {
-        if self.active() || !self.queue.is_empty() || self.side_questions > 0 {
+        if self.active() || !self.queue.is_empty() || self.side_question_pending {
             return Err(AgentError::new(
                 ErrorCode::Busy,
                 "Wait for the current turn, queued messages and side questions to finish before editing history",
@@ -3042,10 +3083,26 @@ impl Timeline {
         Ok(())
     }
 
+    /// Releasing a session the agent cannot resume ends the conversation, so only the user may
+    /// do it.
+    fn may_release(&self, reason: Release<'_>) -> bool {
+        match reason {
+            Release::Idle(idle) => {
+                self.can_release_idle(idle)
+                    && self
+                        .session
+                        .as_ref()
+                        .is_some_and(|session| session.resumable())
+            }
+            Release::Restart { .. } => self.can_release_idle(Duration::ZERO),
+            Release::Edit(_) | Release::Detach { .. } | Release::Shutdown => true,
+        }
+    }
+
     fn can_release_idle(&self, idle: Duration) -> bool {
         !self.active()
             && (self.queue.is_empty() || self.queue_held)
-            && self.side_questions == 0
+            && !self.side_question_pending
             && self.last_activity.elapsed() >= idle
     }
 
@@ -3946,25 +4003,96 @@ fn rollback_reload_error(error: AgentError) -> AgentError {
     )
 }
 
+/// The text a rendered message shows as selectable text, which is what find highlights. Formulas
+/// (drawn by KaTeX) and diagrams are left out, as the web view cannot highlight inside them.
 fn searchable_markdown(text: &str) -> String {
-    use pulldown_cmark::{Event, Options, Parser, TagEnd};
+    use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_MATH;
+    let text = without_bracket_math(text, options);
     let mut visible = String::with_capacity(text.len());
-    for event in Parser::new_ext(
-        text,
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
-    ) {
+    let mut drawn = false;
+    for event in Parser::new_ext(&text, options) {
         match event {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
+                drawn = info
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|lang| matches!(lang.to_lowercase().as_str(), "math" | "mermaid"));
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                drawn = false;
+                visible.push('\n');
+            }
             Event::Text(s) | Event::Code(s) | Event::Html(s) | Event::InlineHtml(s) => {
-                visible.push_str(&s)
+                if !drawn {
+                    visible.push_str(&s)
+                }
             }
             Event::End(
                 TagEnd::Link | TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough,
             ) => (),
-            Event::End(_) | Event::SoftBreak | Event::HardBreak | Event::Rule => visible.push('\n'),
+            Event::End(_)
+            | Event::SoftBreak
+            | Event::HardBreak
+            | Event::Rule
+            | Event::DisplayMath(_) => visible.push('\n'),
             _ => (),
         }
     }
     visible
+}
+
+/// Blanks `\(…\)` and `\[…\]` formulas outside code, which the web view renders as math.
+fn without_bracket_math(text: &str, options: pulldown_cmark::Options) -> std::borrow::Cow<'_, str> {
+    use pulldown_cmark::{Event, Parser, Tag};
+    if !text.contains("\\(") && !text.contains("\\[") {
+        return text.into();
+    }
+    let code: Vec<_> = Parser::new_ext(text, options)
+        .into_offset_iter()
+        .filter(|(event, _)| matches!(event, Event::Code(_) | Event::Start(Tag::CodeBlock(_))))
+        .map(|(_, range)| range)
+        .collect();
+    let in_code = |at: usize| code.iter().any(|range| range.contains(&at));
+    let mut shown = String::with_capacity(text.len());
+    let mut copied = 0;
+    let mut from = 0;
+    while let Some(open) = text[from..].find('\\').map(|at| from + at) {
+        from = open + 1;
+        let (close, inline) = match text[open + 1..].chars().next() {
+            Some('(') => ("\\)", true),
+            Some('[') => ("\\]", false),
+            Some('\\') => {
+                from += 1;
+                continue;
+            }
+            _ => continue,
+        };
+        if in_code(open) {
+            continue;
+        }
+        let Some(end) = text[open + 2..].find(close).map(|at| open + 2 + at) else {
+            continue;
+        };
+        let body = &text[open + 2..end];
+        let spans_block = if inline {
+            body.contains('\n')
+        } else {
+            body.lines().skip(1).any(|line| line.trim().is_empty())
+        };
+        if body.trim().is_empty() || spans_block {
+            continue;
+        }
+        shown.push_str(&text[copied..open]);
+        shown.push(' ');
+        copied = end + 2;
+        from = copied;
+    }
+    shown.push_str(&text[copied..]);
+    shown.into()
 }
 
 fn new_summary(
@@ -6106,6 +6234,7 @@ mod tests {
                 thread_id: "antigravity:c1".into(),
                 option_id: "model".into(),
                 value: "flash".into(),
+                allow_background_release: None,
             })
             .await
             .unwrap();
@@ -6131,6 +6260,7 @@ mod tests {
                 thread_id: "antigravity:c1".into(),
                 option_id: "model".into(),
                 value: "flash".into(),
+                allow_background_release: None,
             })
             .await
             .unwrap();

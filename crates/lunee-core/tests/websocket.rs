@@ -569,10 +569,13 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
         local_settings["agents"]["fake"]["env"]["CUSTOM"],
         "local-value"
     );
-    assert_eq!(remote_settings["agents"]["fake"]["env"]["CUSTOM"], "***");
+    assert_eq!(
+        remote_settings["agents"]["fake"]["env"]["CUSTOM"],
+        "local-value"
+    );
     assert_eq!(
         remote_settings["customAcpAgents"][0]["env"]["CUSTOM"],
-        "***"
+        "custom-value"
     );
     assert_eq!(
         remote_settings["agents"]["fake"]["extraArgs"],
@@ -598,10 +601,17 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
             .len(),
         2
     );
+    assert!(remote
+        .request("settings.update", json!({"patch": {}}))
+        .await
+        .get("error")
+        .is_none());
+    assert!(remote
+        .request("remote.createPairing", json!({}))
+        .await
+        .get("result")
+        .is_some());
     for (method, params) in [
-        ("remote.set", settings.clone()),
-        ("remote.createPairing", json!({})),
-        ("settings.update", json!({"patch": {}})),
         ("fs.list", json!({"path": path})),
         ("fs.find", json!({"cwd": path, "query": "sentinel"})),
         ("agents.mentions", json!({"agentId": "fake", "cwd": path})),
@@ -619,20 +629,9 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
             "workspace.gitDiff",
             json!({"cwd": path, "path": "sentinel"}),
         ),
-        (
-            "workspace.openExternal",
-            json!({"cwd": cwd, "target": "folder"}),
-        ),
-        ("app.notify", json!({"title": "Test", "body": "Test"})),
         ("agents.options", json!({"agentId": "fake", "cwd": path})),
-        ("agents.authenticate", json!({})),
-        ("projects.add", json!({"path": cwd})),
-        (
-            "threads.start",
-            json!({"agentId": "fake", "cwd": path, "content": [], "options": {}}),
-        ),
     ] {
-        assert_eq!(
+        assert_ne!(
             remote.request(method, params).await["error"]["code"],
             "unauthorized"
         );
@@ -677,6 +676,7 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
             .status,
         400
     );
+    fs::write(path.join("guide.pdf"), pdf_bytes).unwrap();
     let outside_pdf_query = format!(
         "/api/workspace/file?cwd={}&path=guide.pdf",
         encode_q(&path.to_string_lossy())
@@ -685,8 +685,9 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
         http(addr, "GET", &outside_pdf_query, &remote_pdf_headers, None)
             .await
             .status,
-        403
+        200
     );
+    fs::remove_file(path.join("guide.pdf")).unwrap();
     fs::remove_file(cwd.join("guide.pdf")).unwrap();
 
     let zip_bytes = "PK\x03\x04zip-payload\x00\x7f";
@@ -779,7 +780,10 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
     remote.call("projects.remove", json!({"path": added})).await;
     assert!(!listed(&first.call("projects.list", json!({})).await));
     fs::remove_dir(&spare).unwrap();
-    assert!(remote.call("fs.list", json!({"path": cwd})).await["parent"].is_null());
+    assert_eq!(
+        remote.call("fs.list", json!({"path": cwd})).await["parent"],
+        json!(cwd.parent().map(|p| p.to_string_lossy().into_owned()))
+    );
     let file = remote
         .call("workspace.readFile", json!({"cwd": cwd, "path": "file.rs"}))
         .await;
@@ -788,18 +792,17 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
     file.as_object_mut().unwrap().remove("modifiedMs");
     assert_eq!(
         file,
-        json!({"path": "file.rs", "resolvedPath": "file.rs", "sizeBytes": 8,
+        json!({"path": "file.rs", "resolvedPath": cwd.join("file.rs"), "sizeBytes": 8,
             "content": {"kind": "text", "text": "sentinel", "language": "rust", "truncated": false}})
     );
-    assert_eq!(
-        remote
-            .request(
-                "workspace.readFile",
-                json!({"cwd": cwd, "path": cwd.join("file.rs")})
-            )
-            .await["error"]["code"],
-        "bad_request"
-    );
+    assert!(remote
+        .request(
+            "workspace.readFile",
+            json!({"cwd": cwd, "path": cwd.join("file.rs")})
+        )
+        .await
+        .get("result")
+        .is_some());
     assert_eq!(
         remote
             .call("workspace.worktrees", json!({"cwd": cwd}))
@@ -824,7 +827,7 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
         revoked.request("app.hello", hello()).await["error"]["code"],
         "unauthorized"
     );
-    for _ in 0..8 {
+    for _ in 0..10 {
         assert_eq!(
             http(
                 addr,
@@ -2301,10 +2304,11 @@ async fn exercise_lan(addr: SocketAddr, desktop: &mut Client, home: &Path, marke
     let session = paired.body["session"].as_str().unwrap();
     let mut phone = Client::connect(lan, session, &origin).await;
     assert_eq!(phone.call("app.hello", hello()).await["remoteClient"], true);
-    assert_eq!(
-        phone.request("remote.set", json!({"enabled": false})).await["error"]["code"],
-        "unauthorized"
-    );
+    assert!(phone
+        .request("remote.set", json!({"enabled": true, "lan": true}))
+        .await
+        .get("error")
+        .is_none());
     assert_eq!(saved()["lanAddress"], "127.0.0.1");
 
     let marker = format!("127.0.0.1:{marker_port}");
@@ -2331,8 +2335,8 @@ async fn exercise_lan(addr: SocketAddr, desktop: &mut Client, home: &Path, marke
     assert_eq!(phone_remote["enabled"], true);
     assert_eq!(
         phone_remote["lanInterfaces"],
-        json!([]),
-        "Host network interfaces must not be exposed to remote clients"
+        desktop.call("remote.status", json!({})).await["lanInterfaces"],
+        "Paired remote clients have full host visibility"
     );
 
     let proxy = "https://lan-proxy.example.test";

@@ -807,6 +807,41 @@ pub fn patch_tool(tool: &mut ToolCall, value: &Value) {
     }
 }
 
+/// Kiro titles the call that runs a subagent only once it has finished.
+pub fn name_subagent(tool: &mut ToolCall) {
+    tool.kind = ToolKind::Agent;
+    if tool.title.is_empty() || tool.title == "Sub-agent" {
+        let name = tool.input.as_ref().and_then(|input| input["name"].as_str());
+        tool.title = match name {
+            Some(name) => format!("Sub-agent: {name}"),
+            None => "Sub-agent".into(),
+        };
+    }
+}
+
+/// Removes the `[STEERING steer-…: note]` paragraphs that Kiro has the model end a steered reply
+/// with. Only closing paragraphs go, and never the whole reply.
+pub fn strip_steering_receipts(text: &mut String) {
+    loop {
+        let trimmed = text.trim_end();
+        let Some(start) = trimmed.rfind("[STEERING steer-") else {
+            return;
+        };
+        let (before, receipt) = trimmed.split_at(start);
+        let id = receipt["[STEERING ".len()..].split_once(": ");
+        if !before.ends_with('\n')
+            || before.trim().is_empty()
+            || !receipt.ends_with(']')
+            || receipt.contains("\n\n")
+            || id.is_none_or(|(id, _)| id.contains(char::is_whitespace))
+        {
+            return;
+        }
+        let kept = before.trim_end().len();
+        text.truncate(kept);
+    }
+}
+
 fn tool_content(value: &Value) -> Option<ToolContent> {
     match value["type"].as_str()? {
         "diff" => Some(ToolContent::Diff {

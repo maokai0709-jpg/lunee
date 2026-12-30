@@ -102,7 +102,6 @@ function textOf(item: Item): string {
 
 const remoteParam = new URLSearchParams(location.search).get("remote");
 const remoteClient = remoteParam !== null;
-const remoteManageHost = remoteParam === "manage";
 /** `?setup` starts with remote access off, on a tailnet without HTTPS certificates. */
 const tailscaleSetup = new URLSearchParams(location.search).has("setup");
 /** `?optionsFail=<agent>` makes that agent's option read fail, to show the retry state. */
@@ -700,7 +699,7 @@ export class MockTransport implements Transport {
       hostname: "CHRIS-DESK",
       homeDir: HOME,
       dataDir: `${HOME}\\.lunee`,
-      manageHost: !remoteClient || remoteManageHost,
+      manageHost: true,
       builtinAgentIds: this.agents.map((agent) => agent.id),
       quickChatDirs: this.quickChatDirs(),
       remoteClient,
@@ -1121,6 +1120,8 @@ export class MockTransport implements Transport {
     "terminal.resize": () => ({}),
     "terminal.close": () => ({}),
     "lsp.servers": () => ({ servers: [] }),
+    "lsp.install": () => ({ servers: [] }),
+    "lsp.uninstall": () => ({ servers: [] }),
     "lsp.start": () => {
       throw new Error("No language server installed in mock mode");
     },

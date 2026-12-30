@@ -72,22 +72,26 @@ the subscribing browser (RFC 8291) and signed with a key Lunee keeps in
 
 ## Paired-device (remote) boundaries
 
-Paired remote browsers share the UI over HTTPS with strict host-only guards:
+Pairing is the security boundary. A paired device is fully trusted and has the
+same access to the host as the local desktop, whichever connection it uses:
 
-- **Allowed**: list/search/open/fork/rollback/rewind threads, send/steer/queue
-  or interrupt turns, answer approvals/questions, inspect raw logs, view
-  read-only Git status/diff/worktrees and file previews (capped at 256 KiB text /
-  4 MiB raster image) **only inside known project roots**, save that device's
-  own UI preferences, turn push notifications on or off for itself, revoke
-  its own pairing, and remove a manually added project that has no sessions
-  (`projects.remove`, which only narrows what remote devices can reach).
-- **Optional HTTPS management pairing**: a separate, explicitly generated code grants directory listing, `projects.add`, and a limited `settings.update` (agent enabled flags, idle timeout and notifications). Adding a project expands what **all paired devices** can reach. Only use this with a device you trust to access the host. The API checks the grant against the stored device on each privileged call. Ordinary codes, existing pairings and LAN devices never receive this grant. Revoke the device to remove it.
-- **Download exception**: `GET /api/workspace/download` allows any authenticated session (including paired remote browsers) to download **any regular file on the host** that the Lunee process can read, in any folder, without project-root or path-type restrictions. Any other RPC or preview endpoint is still bound by the host-only boundary below.
-- **Host-only (blocked remotely)**: reading files outside known projects, changing launch commands or environment variables,
-  `agents.authenticate`, `workspace.openExternal`, `voice.install` /
-  `voice.uninstall`, `remote.set` / `remote.createPairing`, `app.notify`,
-  `app.setBadge`, and `app.installUpdate`. `settings.get` masks all agent
-  environment variable values as `***`.
+- **Files**: list, search, preview, edit and download any file the Lunee process
+  can read or write, inside or outside known projects.
+- **Execution**: start agents in any folder, open terminals, run Git actions, and
+  install or remove voice models and language servers.
+- **Configuration**: change every setting, including launch commands and
+  environment variables, start agent sign-in, turn remote access on or off,
+  create pairing codes, and see all paired devices. `settings.get` returns agent
+  environment variable values, including API keys, **unmasked**.
+- **Still separate**: a paired device can revoke only its own pairing, and image
+  attachments by host path are accepted only from the local desktop.
+
+Pair only devices you trust as much as the computer itself, and revoke a lost
+device from the host right away. Local network access uses plain HTTP, so
+session tokens and everything above, including API keys, cross that network
+unencrypted; prefer Tailscale Serve or an HTTPS reverse proxy.
+
+Environment values stay masked in raw launch logs.
 
 ## Reporting a vulnerability
 

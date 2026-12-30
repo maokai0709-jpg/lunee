@@ -54,7 +54,7 @@ Lunee also reads one optional file it never writes: `rate-limits.json`, a rate-l
 
 The core resolves each agent's limits with one rule. An entry with `"override": true` always wins. Otherwise the newer of the agent's own reading and the feed entry wins, and either one fills in when the other is missing. Fetching quota with an agent's credentials belongs to that separate tool; Lunee itself only runs an agent's own read-only quota command (for example `agy usage --json`).
 
-See [SECURITY.md](../SECURITY.md) for the full local data boundary, redaction rules, and paired-device restrictions.
+See [SECURITY.md](../SECURITY.md) for the full local data boundary, redaction rules, and paired-device access.
 
 ## Agent adapters
 

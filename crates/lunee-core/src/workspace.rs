@@ -89,10 +89,6 @@ impl Repository {
         Ok(Some(bare))
     }
 
-    pub(crate) fn root(&self) -> &Path {
-        &self.root
-    }
-
     async fn run(&self, args: &[&str], limit: usize) -> Result<Option<Capture>> {
         let mut cmd = tokio::process::Command::new("git");
         cmd.current_dir(&self.root)
@@ -765,33 +761,14 @@ pub(crate) fn read_file(
     })
 }
 
-pub(crate) fn open_pdf(
-    cwd: Option<&Path>,
-    raw: &str,
-    remote: bool,
-) -> Result<(fs::File, u64, String)> {
-    let relative = if remote {
-        Some(relative_path(raw)?)
-    } else {
-        None
-    };
-    let path = match &relative {
-        Some(path) => path.clone(),
-        None => expand_tilde(raw)?,
-    };
+pub(crate) fn open_pdf(cwd: Option<&Path>, raw: &str) -> Result<(fs::File, u64, String)> {
+    let path = expand_tilde(raw)?;
     if !valid_preview_path(&path) {
         return Err(bad_request("Invalid file preview path"));
     }
     let target = match cwd {
-        Some(cwd) => {
-            let joined = cwd.join(path);
-            if remote {
-                files::reject_links_under(cwd, &joined)?
-            } else {
-                joined
-            }
-        }
-        None if !remote && path.is_absolute() => path,
+        Some(cwd) => cwd.join(path),
+        None if path.is_absolute() => path,
         None => return Err(bad_request("File preview requires a workspace directory")),
     };
     let extension = target
@@ -1644,7 +1621,7 @@ mod tests {
             read_file(Some(&cwd), "doc.pdf", true).unwrap().content,
             FilePreviewContent::Pdf {}
         );
-        let (mut file, size, name) = open_pdf(Some(&cwd), "doc.pdf", true).unwrap();
+        let (mut file, size, name) = open_pdf(Some(&cwd), "doc.pdf").unwrap();
         let mut streamed = Vec::new();
         file.read_to_end(&mut streamed).unwrap();
         assert_eq!(streamed, pdf_bytes);
@@ -1656,7 +1633,7 @@ mod tests {
             read_file(Some(&cwd), "fake.pdf", true).unwrap().content,
             unsupported("Binary file cannot be previewed")
         );
-        assert!(open_pdf(Some(&cwd), "fake.pdf", true).is_err());
+        assert!(open_pdf(Some(&cwd), "fake.pdf").is_err());
 
         let big_pdf = fs::OpenOptions::new()
             .write(true)
@@ -1668,7 +1645,7 @@ mod tests {
             read_file(Some(&cwd), "doc.pdf", true).unwrap().content,
             unsupported("PDF exceeds 16 MB preview limit")
         );
-        assert!(open_pdf(Some(&cwd), "doc.pdf", true).is_err());
+        assert!(open_pdf(Some(&cwd), "doc.pdf").is_err());
     }
 
     #[test]

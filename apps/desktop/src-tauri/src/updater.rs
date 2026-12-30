@@ -279,4 +279,4 @@ fn open_after_exit() -> std::io::Result<()> {
 #[cfg(target_os = "macos")]
 const OPEN_AFTER_EXIT: &str = r#"pid=$1 app=$2; shift 2
 i=0; while [ $i -lt 300 ] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; i=$((i+1)); done
-exec /usr/bin/open -n -g "$app" --args "$@""#;
+exec /usr/bin/open -n "$app" --args "$@""#;

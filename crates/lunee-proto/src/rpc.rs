@@ -700,6 +700,9 @@ pub struct ThreadSetOptionParams {
     pub thread_id: String,
     pub option_id: String,
     pub value: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub allow_background_release: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -1860,6 +1863,8 @@ pub struct CustomAcpAgent {
     pub args: Vec<String>,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 /// Voice dictation configuration. No API keys or credentials are ever stored.
@@ -2389,6 +2394,26 @@ pub struct LspServerInfo {
     pub language: String,
     pub command: String,
     pub available: bool,
+    #[serde(default)]
+    pub installable: bool,
+    #[serde(default)]
+    pub installing: bool,
+    #[serde(default)]
+    pub managed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LspInstallParams {
+    pub language: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LspUninstallParams {
+    pub language: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

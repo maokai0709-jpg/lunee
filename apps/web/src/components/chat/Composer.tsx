@@ -197,7 +197,7 @@ export interface ComposerProps {
   onOptionChange: (optionId: string, value: string) => void;
   onSubmit: (content: ContentBlock[]) => Promise<void>;
   /** Takes `/btw` messages, which never become part of the conversation. */
-  onSideQuestion?: (question: string) => void;
+  onSideQuestion?: (question: string) => boolean;
   onStop?: () => void;
   queue?: QueuedMessage[];
   onCancelQueued?: (queueId: string) => void;
@@ -652,8 +652,7 @@ export function Composer(props: ComposerProps) {
       void actions.sendDraft(props.draftKey, props.onSubmit);
       return;
     }
-    actions.updateDraft(props.draftKey, () => emptyDraft);
-    props.onSideQuestion?.(question);
+    if (props.onSideQuestion?.(question)) actions.updateDraft(props.draftKey, () => emptyDraft);
   };
 
   const visibleOptions = useMemo(
@@ -688,7 +687,8 @@ export function Composer(props: ComposerProps) {
     : props.running && props.onStop
       ? { label: t("composer.stop"), run: props.onStop }
       : null;
-  const context = contextLevel(props.usage?.lastTurn);
+  const context = contextLevel(props.usage?.lastTurn) ?? contextLevel(props.usage?.total);
+  const reportedContextWindow = props.usage?.lastTurn?.contextWindow ?? props.usage?.total?.contextWindow ?? 0;
   const showContext = usePrefs((s) => s.composerShowContext);
   const showLimits = usePrefs((s) => s.composerShowLimits);
   const limits = useMemo(() => rateLimitSource(props.usage, props.agent), [props.usage, props.agent]);
@@ -1020,8 +1020,8 @@ export function Composer(props: ComposerProps) {
           }}
           className="block max-h-[calc(var(--lunee-viewport-height,100dvh)*0.4)] min-h-[66px] w-full resize-none bg-transparent px-4 pt-4 pb-1 text-base leading-[1.4] text-foreground outline-none placeholder:text-placeholder disabled:cursor-not-allowed sm:text-[15px]"
         />
-        <div className="flex min-h-[52px] items-end gap-1.5 px-4 pt-2 pb-3">
-          <div className="flex min-h-9 min-w-0 flex-1 items-center gap-x-0.5 sm:min-h-8">
+        <div className="flex min-h-[52px] flex-wrap items-center gap-x-1.5 gap-y-1 px-3 pt-2 pb-2.5 @sm:flex-nowrap @sm:items-end @sm:px-4 @sm:pb-3">
+          <div className="flex min-h-8 min-w-0 basis-full items-center gap-x-0.5 @sm:basis-auto @sm:flex-1">
             <Menu>
               <Tip label={t("composer.add")}>
                 <MenuTrigger disabled={props.readOnly} className={cn(composerControlClass, "px-1.5")} aria-label={t("composer.add")}>
@@ -1052,8 +1052,8 @@ export function Composer(props: ComposerProps) {
                 ) : null}
               </MenuPopup>
             </Menu>
-            {props.leading}
-            <div ref={slotsRef} className={cn("flex min-w-0 flex-1 items-center gap-x-0.5", fit.wrap && "flex-wrap gap-y-1")}>
+            <div className="flex min-w-0 shrink items-center">{props.leading}</div>
+            <div ref={slotsRef} className="flex min-w-0 flex-1 flex-nowrap items-center gap-x-0.5 overflow-hidden @max-sm:flex-none @max-sm:shrink-0">
               {primary.map((option, index) =>
                 fit.hidden.has(index) ? null : isGroupedModelList(option) ? (
                   <ModelPicker
@@ -1132,7 +1132,7 @@ export function Composer(props: ComposerProps) {
               event.target.value = "";
             }}
           />
-          <div className="flex shrink-0 items-center gap-0.5">
+          <div className="ms-auto flex shrink-0 items-center gap-0.5">
             <ContextWindowPicker
               threadId={props.threadId}
               agentId={props.agent?.id ?? null}
@@ -1142,7 +1142,11 @@ export function Composer(props: ComposerProps) {
               onOptionChange={props.onOptionChange}
             />
             {showContext ? (
-              <ContextRingButton used={context?.tokens?.used ?? 0} window={context?.tokens?.window ?? 0} usage={props.usage} />
+              <ContextRingButton
+                used={context?.tokens?.used ?? 0}
+                window={context?.tokens?.window ?? reportedContextWindow}
+                usage={props.usage}
+              />
             ) : null}
             {!props.readOnly && window.isSecureContext ? (
               <VoiceButton contextTerms={voiceContextTerms} onTranscript={insertTranscript} />

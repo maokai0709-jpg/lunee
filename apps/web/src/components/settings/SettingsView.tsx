@@ -31,6 +31,7 @@ import { client } from "~/api/client";
 import type {
   AgentInfo,
   AgentSettings,
+  CustomAcpAgent,
   BadgeClearMode,
   BadgeScope,
   NotificationMode,
@@ -115,8 +116,8 @@ import { errorMessage, toast } from "~/state/toast";
 import { AgentIcon } from "../AgentIcon";
 import { LuneeMark } from "../LuneeMark";
 import { FolderBrowser } from "../FolderBrowser";
-import { parseEnv, useAgentDraft } from "./agentDraft";
-import { CustomAgents } from "./CustomAgents";
+import { envText, parseEnv, useAgentDraft } from "./agentDraft";
+import { AgentIconField, CustomAgents } from "./CustomAgents";
 import { SignInMethods } from "../SignIn";
 import { formatVoiceSize, voiceModelDescription, voiceModelLabel, voiceProgressLabel } from "../chat/VoiceButton";
 import { Markdown } from "../chat/Markdown";
@@ -400,10 +401,17 @@ function AgentsSection() {
   const { settings, update } = useSettings();
   const [refreshing, setRefreshing] = useState(false);
   const [showMoreAgents, setShowMoreAgents] = useState<boolean | null>(null);
-  const remoteClient = useStore((s) => s.app?.remoteClient ?? false);
-  const canManage = useCanManageHost();
   const builtinIds = useStore((s) => s.app?.builtinAgentIds) ?? [];
-  const isCustom = (id: string) => !builtinIds.includes(id) && (settings?.customAcpAgents.some((c) => c.id === id) ?? false);
+  const customList = settings?.customAcpAgents ?? [];
+  const isCustom = (id: string) => !builtinIds.includes(id) && customList.some((c) => c.id === id);
+  const saveAndRefresh = async (patch: unknown) => {
+    const next = await update(patch);
+    if (next) {
+      const refreshed = await client().request("agents.refresh", {}).catch(() => null);
+      if (refreshed) useStore.setState({ agents: refreshed.agents });
+    }
+    return next;
+  };
   const listed = agents.filter((agent, index) => agents.findIndex((other) => other.id === agent.id) === index);
   const isPrimaryAgent = (agent: AgentInfo) =>
     agent.installed || isCustom(agent.id) || Boolean(settings?.agents[agent.id]?.binaryPath);
@@ -434,11 +442,19 @@ function AgentsSection() {
           </Button>
         }
       />
-      {!canManage ? <p className="mb-3 text-xs text-muted-foreground">{t("settings.remoteReadOnly")}</p> : null}
       <SystemPromptCard settings={settings} onSave={update} />
       <div className="flex flex-col gap-3">
         {installedAgents.map((agent) => (
-          <AgentCard key={agent.id} agent={agent} settings={settings?.agents[agent.id]} custom={isCustom(agent.id)} onSave={update} readOnly={remoteClient} />
+          <AgentCard
+            key={agent.id}
+            agent={agent}
+            settings={settings?.agents[agent.id]}
+            custom={isCustom(agent.id)}
+            customEntry={customList.find((c) => c.id === agent.id)}
+            customList={customList}
+            onSave={update}
+            onSaveCustom={saveAndRefresh}
+          />
         ))}
       </div>
       {uninstalledAgents.length > 0 ? (
@@ -455,7 +471,16 @@ function AgentsSection() {
           {expandedMore ? (
             <div className="mt-2 flex flex-col gap-3">
               {uninstalledAgents.map((agent) => (
-                <AgentCard key={agent.id} agent={agent} settings={settings?.agents[agent.id]} custom={isCustom(agent.id)} onSave={update} readOnly={remoteClient} />
+                <AgentCard
+                  key={agent.id}
+                  agent={agent}
+                  settings={settings?.agents[agent.id]}
+                  custom={isCustom(agent.id)}
+                  customEntry={customList.find((c) => c.id === agent.id)}
+                  customList={customList}
+                  onSave={update}
+                  onSaveCustom={saveAndRefresh}
+                />
               ))}
             </div>
           ) : null}
@@ -463,16 +488,8 @@ function AgentsSection() {
       ) : null}
       <CustomAgents
         settings={settings}
-        readOnly={remoteClient}
         reservedIds={[...new Set([...builtinIds, ...listed.filter((agent) => !isCustom(agent.id)).map((agent) => agent.id)])]}
-        onSave={async (patch) => {
-          const next = await update(patch);
-          if (next) {
-            const refreshed = await client().request("agents.refresh", {}).catch(() => null);
-            if (refreshed) useStore.setState({ agents: refreshed.agents });
-          }
-          return next;
-        }}
+        onSave={saveAndRefresh}
       />
     </section>
   );
@@ -557,20 +574,37 @@ function AgentCard({
   agent,
   settings,
   custom,
+  customEntry,
+  customList,
   onSave,
-  readOnly,
+  onSaveCustom,
 }: {
   agent: AgentInfo;
   settings: AgentSettings | undefined;
   custom: boolean;
+  customEntry?: CustomAcpAgent;
+  customList?: CustomAcpAgent[];
   onSave: (patch: unknown) => Promise<Settings | null>;
-  readOnly: boolean;
+  onSaveCustom: (patch: unknown) => Promise<Settings | null>;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const canManage = useCanManageHost();
   const current: AgentSettings = settings ?? { enabled: false, binaryPath: null, extraArgs: [], env: {} };
   const { binary, setBinary, args, setArgs, env, setEnv } = useAgentDraft(current);
+  const [customName, setCustomName] = useState(customEntry?.name ?? agent.name);
+  const [customCommand, setCustomCommand] = useState(customEntry?.command ?? "");
+  const [customArgs, setCustomArgs] = useState((customEntry?.args ?? []).join("\n"));
+  const [customEnv, setCustomEnv] = useState(envText(customEntry?.env ?? {}));
+  const [customIcon, setCustomIcon] = useState<string | null>(customEntry?.icon ?? null);
+  useEffect(() => {
+    if (!customEntry) return;
+    setCustomName(customEntry.name);
+    setCustomCommand(customEntry.command);
+    setCustomArgs(customEntry.args.join("\n"));
+    setCustomEnv(envText(customEntry.env));
+    setCustomIcon(customEntry.icon ?? null);
+  }, [customEntry]);
 
   const provider = agent.auth.provider;
   const authBadge = provider && agent.auth.state !== "required" ? (
@@ -585,6 +619,23 @@ function AgentCard({
     ) : null;
 
   const save = () => {
+    if (customEntry && customList) {
+      const name = customName.trim();
+      const command = customCommand.trim();
+      if (!name || !command) return;
+      const updated: CustomAcpAgent = {
+        ...customEntry,
+        name,
+        command,
+        args: customArgs.split("\n").map((a: string) => a.trim()).filter(Boolean),
+        env: parseEnv(customEnv),
+        icon: customIcon,
+      };
+      void onSaveCustom({
+        customAcpAgents: customList.map((item) => (item.id === customEntry.id ? updated : item)),
+      });
+      return;
+    }
     void onSave({
       agents: {
         [agent.id]: {
@@ -632,37 +683,81 @@ function AgentCard({
       ) : null}
       <button
         type="button"
-        disabled={readOnly}
         onClick={() => setOpen(!open)}
-        className="flex w-full items-center gap-2 px-4 py-2 text-left disabled:cursor-default disabled:opacity-60 text-xs font-medium text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+        className="flex w-full items-center gap-2 px-4 py-2 text-left text-xs font-medium text-muted-foreground hover:bg-accent/50 hover:text-foreground"
       >
         <ChevronDownIcon className={cn("size-3.5 transition-transform", !open && "-rotate-90")} />
-        {t("settings.binaryOverride")} · {t("settings.extraArgs")} · {t("settings.env")}
+        {customEntry
+          ? `${t("custom.icon")} · ${t("custom.name")} · ${t("custom.command")}`
+          : `${t("settings.binaryOverride")} · ${t("settings.extraArgs")} · ${t("settings.env")}`}
       </button>
       {open ? (
         <div className="flex flex-col gap-3 px-4 py-3">
-          <div className="flex flex-col gap-1.5">
-            <Label>{t("settings.binaryOverride")}</Label>
-            <Input value={binary} placeholder={agent.path ?? ""} onChange={(e) => setBinary(e.target.value)} className="font-mono text-xs sm:text-xs" />
-            <span className="text-xs text-muted-foreground">{t("settings.binaryOverrideHint")}</span>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <Label>{t("settings.extraArgs")}</Label>
-              <Textarea rows={3} value={args} onChange={(e) => setArgs(e.target.value)} />
-              <span className="text-xs text-muted-foreground">{t("settings.extraArgsHint")}</span>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label>{t("settings.env")}</Label>
-              <Textarea rows={3} value={env} onChange={(e) => setEnv(e.target.value)} />
-              <span className="text-xs text-muted-foreground">{t("settings.envHint")}</span>
-            </div>
-          </div>
-          <div className="flex justify-end">
-            <Button size="sm" onClick={save}>
-              {t("common.save")}
-            </Button>
-          </div>
+          {customEntry && customList ? (
+            <>
+              <AgentIconField value={customIcon} onChange={setCustomIcon} />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="flex flex-col gap-1.5">
+                  <Label>{t("custom.name")}</Label>
+                  <Input value={customName} onChange={(e) => setCustomName(e.target.value)} />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label>{t("custom.command")}</Label>
+                  <Input value={customCommand} onChange={(e) => setCustomCommand(e.target.value)} className="font-mono text-xs sm:text-xs" />
+                </div>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="flex flex-col gap-1.5">
+                  <Label>{t("settings.extraArgs")}</Label>
+                  <Textarea rows={3} value={customArgs} onChange={(e) => setCustomArgs(e.target.value)} />
+                  <span className="text-xs text-muted-foreground">{t("settings.extraArgsHint")}</span>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label>{t("settings.env")}</Label>
+                  <Textarea rows={3} value={customEnv} onChange={(e) => setCustomEnv(e.target.value)} />
+                  <span className="text-xs text-muted-foreground">{t("settings.envHint")}</span>
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-destructive-foreground hover:bg-error-surface hover:text-destructive-foreground"
+                  onClick={() => void onSaveCustom({ customAcpAgents: customList.filter((item) => item.id !== customEntry.id) })}
+                >
+                  {t("custom.remove")}
+                </Button>
+                <Button size="sm" disabled={!customName.trim() || !customCommand.trim()} onClick={save}>
+                  {t("common.save")}
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex flex-col gap-1.5">
+                <Label>{t("settings.binaryOverride")}</Label>
+                <Input value={binary} placeholder={agent.path ?? ""} onChange={(e) => setBinary(e.target.value)} className="font-mono text-xs sm:text-xs" />
+                <span className="text-xs text-muted-foreground">{t("settings.binaryOverrideHint")}</span>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="flex flex-col gap-1.5">
+                  <Label>{t("settings.extraArgs")}</Label>
+                  <Textarea rows={3} value={args} onChange={(e) => setArgs(e.target.value)} />
+                  <span className="text-xs text-muted-foreground">{t("settings.extraArgsHint")}</span>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label>{t("settings.env")}</Label>
+                  <Textarea rows={3} value={env} onChange={(e) => setEnv(e.target.value)} />
+                  <span className="text-xs text-muted-foreground">{t("settings.envHint")}</span>
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <Button size="sm" onClick={save}>
+                  {t("common.save")}
+                </Button>
+              </div>
+            </>
+          )}
         </div>
       ) : null}
     </Group>
@@ -742,9 +837,8 @@ function VoiceSection() {
   const voice = useStore((s) => s.voice);
   const progress = useStore((s) => s.voiceProgress);
   const { settings, update } = useSettings();
-  const remoteClient = useStore((s) => s.app?.remoteClient ?? false);
   const [pendingModel, setPendingModel] = useState<string | null>(null);
-  const editable = !remoteClient && !!settings;
+  const editable = !!settings;
 
   useEffect(() => {
     void actions.refreshVoice();
@@ -764,7 +858,7 @@ function VoiceSection() {
   const optional = (value: string) => value.trim() || null;
 
   const models = voice?.models ?? [];
-  const busy = remoteClient || installing;
+  const busy = installing;
 
   const cleanupMode: CleanupMode =
     voice?.cleanupMode === "clean" || voice?.cleanupMode === "polish" || voice?.cleanupMode === "off"
@@ -787,7 +881,6 @@ function VoiceSection() {
     <section className="flex flex-col gap-6">
       <div>
         <SectionTitle title={t("settings.voice")} action={voice?.mode === "endpoint" ? <Badge variant="info">{t("voice.endpointActive")}</Badge> : undefined} />
-        {remoteClient ? <p className="mb-3 text-xs text-muted-foreground">{t("settings.hostOnly")}</p> : null}
         <SubTitle first>{t("voice.models")}</SubTitle>
         <Group>
           {voice ? (
@@ -1527,7 +1620,6 @@ function RemoteSection() {
   const remote = useStore((s) => s.remote);
   const remoteClient = useStore((s) => s.app?.remoteClient ?? false);
   const [pairing, setPairing] = useState<Pairing | null>(null);
-  const [showManagePairing, setShowManagePairing] = useState(false);
   const [externalUrl, setExternalUrl] = useState("");
   const [selectedLanAddress, setSelectedLanAddress] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1581,11 +1673,11 @@ function RemoteSection() {
       .finally(endAction);
   };
 
-  const createPairing = (manageHost = false) => {
+  const createPairing = () => {
     setError(null);
     beginAction();
     client()
-      .request("remote.createPairing", { manageHost })
+      .request("remote.createPairing", {})
       .then((result) => {
         useStore.setState((state) => ({
           remote: state.remote && { ...state.remote, pairingExpiresAt: result.expiresAt },
@@ -1639,7 +1731,7 @@ function RemoteSection() {
   const visiblePairing = pairing && pairing.expiresAt === remote.pairingExpiresAt ? pairing : null;
   return (
     <section className="flex flex-col gap-6">
-      {!remoteClient ? <div>
+      <div>
         <SectionTitle title={t("settings.remote")} />
         {error ? <p role="alert" className="mb-3 rounded-lg border border-destructive/30 bg-error-surface px-3 py-2 text-sm text-destructive-foreground">{error}</p> : null}
         <Group>
@@ -1738,9 +1830,9 @@ function RemoteSection() {
         <Group className="mt-4">
           <RemoteResumeSetting onSaved={refresh} />
         </Group>
-      </div> : null}
+      </div>
 
-      {!remoteClient && address ? <div>
+      {address ? <div>
         <SectionTitle
           title={t("settings.pairDevice")}
           action={
@@ -1750,14 +1842,17 @@ function RemoteSection() {
             </Button>
           }
         />
+        <p className="mb-3 text-xs text-warning-foreground">
+          {t("settings.pairScope")}
+          {address.startsWith("https://") ? null : ` ${t("settings.pairScopeLan")}`}
+        </p>
         {visiblePairing ? (
           <Group>
             <div className="flex flex-col items-center gap-5 px-4 py-5 sm:flex-row sm:items-start">
               {visiblePairing.expiresAt > now ? <>
                 {visiblePairing.url ? <QrCodeSvg value={visiblePairing.url} size={148} margin={4} /> : null}
                 <div className="flex min-w-0 flex-col items-center gap-2 sm:items-start">
-                  {visiblePairing.manageHost ? <Badge variant="warning">{t("settings.manageHost")}</Badge> : null}
-                  <div className={cn("break-all font-mono font-semibold tabular-nums", visiblePairing.manageHost ? "text-xl tracking-wider" : "text-3xl tracking-[0.2em]")}>
+                  <div className="break-all font-mono text-3xl font-semibold tracking-[0.2em] tabular-nums">
                     {visiblePairing.code}
                   </div>
                   <p className="text-center text-xs text-muted-foreground sm:text-left">
@@ -1776,29 +1871,6 @@ function RemoteSection() {
         ) : address.startsWith("https://") ? (
           <p className="text-xs text-muted-foreground">{t("settings.mobileHint")}</p>
         ) : null}
-        {address.startsWith("https://") ? (
-          <div className="mt-3">
-            <button
-              type="button"
-              aria-expanded={showManagePairing}
-              onClick={() => setShowManagePairing((open) => !open)}
-              className="flex cursor-pointer items-center gap-2 rounded-md py-1 text-xs font-medium text-muted-foreground hover:text-foreground"
-            >
-              <ChevronDownIcon className={cn("size-3.5 transition-transform", !showManagePairing && "-rotate-90")} />
-              {t("settings.manageHost")}
-            </button>
-            {showManagePairing ? (
-              <Group className="mt-2 border-warning/35">
-                <div className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-                  <p className="text-xs text-warning-foreground">{t("settings.manageWarning")}</p>
-                  <Button size="sm" variant="outline" className="shrink-0 self-start sm:self-center" disabled={busy} onClick={() => createPairing(true)}>
-                    {t("settings.manageCode")}
-                  </Button>
-                </div>
-              </Group>
-            ) : null}
-          </div>
-        ) : null}
       </div> : null}
 
       <div>
@@ -1812,7 +1884,6 @@ function RemoteSection() {
                 <span className="flex items-center gap-2">
                   <SmartphoneIcon className="size-4 text-muted-foreground" />
                   {device.name}
-                  {device.manageHost ? <Badge variant="warning">{t("settings.manageHost")}</Badge> : null}
                   {device.current ? <Badge variant="info">{t("settings.thisDevice")}</Badge> : null}
                 </span>
               }
@@ -2068,7 +2139,7 @@ function GeneralSection() {
       {!canManage ? <p className="mt-4 mb-2 text-xs text-muted-foreground">{t("settings.hostOnly")}</p> : null}
       <Group className={canManage ? "mt-4" : undefined}>
         <Row label={t("settings.externalEditor")} hint={t("settings.externalEditorHint")}>
-          <EditorSelect value={settings?.externalEditor ?? null} disabled={remoteClient || !settings} onChange={(externalEditor) => void update({ externalEditor })} />
+          <EditorSelect value={settings?.externalEditor ?? null} disabled={!settings} onChange={(externalEditor) => void update({ externalEditor })} />
         </Row>
         <Row label={t("settings.idleRelease")} hint={t("settings.idleReleaseHint")}>
           <Input
@@ -2971,7 +3042,6 @@ function UsageSection() {
 function StorageSection() {
 
   const t = useT();
-  const remoteClient = useStore((s) => s.app?.remoteClient ?? false);
   const local = useIsLocalDesktop();
   const progress = useStore((s) => s.voiceProgress);
   const status = useStore((s) => s.storage);
@@ -3031,7 +3101,7 @@ function StorageSection() {
 
   const moving = progress?.stage === "moving" && !progress.done;
   const movedPercent = moving && progress.totalBytes > 0 ? Math.min(100, Math.round((progress.downloadedBytes / progress.totalBytes) * 100)) : 0;
-  const locked = remoteClient || changing !== null || moving;
+  const locked = changing !== null || moving;
   const chosen = (kind: StorageKind, folder: StorageStatus["voice"]) => ({
     busy: changing === kind || (kind === "voice" && moving),
     disabled: locked,
@@ -3041,7 +3111,6 @@ function StorageSection() {
   return (
     <section>
       <SectionTitle title={t("settings.storage")} />
-      {remoteClient ? <p className="mb-3 text-xs text-muted-foreground">{t("settings.hostOnly")}</p> : null}
       <Group>
         <StorageRow label={t("storage.quickChats")} note={t("storage.quickChatsHint")} folder={status.quickChats} open={local} {...chosen("quick_chats", status.quickChats)} />
         {status.earlierQuickChats
@@ -3074,16 +3143,14 @@ function StorageSection() {
                   {part.kind === "diagnostics" ? (
                     <>
                       <span>{t("storage.diagnosticsHint")}</span>
-                      {!remoteClient ? (
-                        <button
-                          type="button"
-                          className="text-foreground underline-offset-2 hover:underline disabled:opacity-50"
-                          disabled={clearing}
-                          onClick={() => void clearDiagnostics()}
-                        >
-                          {t("storage.clear")}
-                        </button>
-                      ) : null}
+                      <button
+                        type="button"
+                        className="text-foreground underline-offset-2 hover:underline disabled:opacity-50"
+                        disabled={clearing}
+                        onClick={() => void clearDiagnostics()}
+                      >
+                        {t("storage.clear")}
+                      </button>
                     </>
                   ) : part.kind === "index" ? (
                     <span>{t("storage.indexHint")}</span>

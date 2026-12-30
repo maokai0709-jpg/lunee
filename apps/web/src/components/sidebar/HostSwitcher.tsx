@@ -26,6 +26,7 @@ import { Input } from "~/components/ui/primitives";
 import { useT } from "~/i18n";
 import {
   canOpenRemoteHost,
+  getDesktopChrome,
   isLocalDesktopShell,
   switchToLocalHost,
   switchToRemoteHost,
@@ -144,8 +145,7 @@ export function HostSwitcher() {
     if (!open) return;
     let alive = true;
     const savedAddresses = new Set(isLocal ? savedHosts.map((host) => host.address) : []);
-    const targets = isLocal ? remoteHosts : [hostsInfo?.localOrigin ?? location.origin, ...remoteHosts];
-    for (const origin of targets) {
+    for (const origin of remoteHosts) {
       if (origin === location.origin || savedAddresses.has(origin)) continue;
       setStatuses((current) => ({ ...current, [origin]: "checking" }));
       const controller = new AbortController();
@@ -162,7 +162,7 @@ export function HostSwitcher() {
     return () => {
       alive = false;
     };
-  }, [open, remoteHosts, isLocal, savedHosts, hostsInfo?.localOrigin]);
+  }, [open, remoteHosts, isLocal, savedHosts]);
 
   if (!hostsInfo && !canOpenRemoteHost()) return null;
 
@@ -261,6 +261,7 @@ export function HostSwitcher() {
 
   const hostStatus = (origin: string) => {
     if (origin === activeOrigin) return connection === "open" ? "online" : "checking";
+    if (origin === localOrigin && getDesktopChrome().embeddedCore) return "online";
     const saved = isLocal ? savedHosts.find((host) => host.address === origin) : undefined;
     if (saved) return saved.activity.online ? "online" : "offline";
     return statuses[origin] ?? "checking";
@@ -333,7 +334,7 @@ export function HostSwitcher() {
                   "size-2 shrink-0 rounded-full",
                   hostStatus(localOrigin) === "online"
                     ? "bg-emerald-600 dark:bg-emerald-500"
-                    : hostStatus(localOrigin) === "offline"
+                    : hostStatus(localOrigin) === "checking"
                       ? "bg-warning/80"
                       : "bg-muted-foreground/35",
                 )}
@@ -386,7 +387,7 @@ export function HostSwitcher() {
                       "size-2 shrink-0 rounded-full",
                       status === "online"
                         ? "bg-emerald-600 dark:bg-emerald-500"
-                        : status === "offline"
+                        : status === "checking"
                           ? "bg-warning/80"
                           : "bg-muted-foreground/35",
                     )}

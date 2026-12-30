@@ -27,7 +27,8 @@ import {
   WrenchIcon,
   XIcon,
 } from "lucide-react";
-import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { flushSync } from "react-dom";
 import type { ConfigOption, Item, ItemOf, ToolKind } from "~/api/types";
 import { htmlLangTag, type Translate, useLang, useT } from "~/i18n";
 import { basename, clockTime, formatCostUsd, formatCountdown, formatCredits, formatDuration, formatTokens, fullDateTime } from "~/lib/format";
@@ -84,6 +85,15 @@ function CollapsibleUserText({ itemId, text }: { itemId: string; text: string })
   const [expanded, setExpanded] = useState(false);
   useFindReveal((id) => id === itemId, () => setExpanded(true));
 
+  /** Collapsing pulls the later conversation up, so the button stays where the reader clicked it. */
+  const toggle = (event: MouseEvent<HTMLElement>) => {
+    const button = event.currentTarget;
+    const scroller = button.closest<HTMLElement>("[data-timeline-scroller]");
+    const top = button.getBoundingClientRect().top;
+    flushSync(() => setExpanded(!expanded));
+    if (scroller && expanded) scroller.scrollTop += button.getBoundingClientRect().top - top;
+  };
+
   useLayoutEffect(() => {
     const el = innerRef.current;
     if (!el) return;
@@ -100,7 +110,8 @@ function CollapsibleUserText({ itemId, text }: { itemId: string; text: string })
         className={cn(
           overflowing &&
             !expanded &&
-            "max-h-44 overflow-hidden [mask-image:linear-gradient(to_bottom,black_calc(100%-1.75rem),transparent)]",
+            // Clip, not hidden: nothing can scroll a clipped box to show its middle.
+            "max-h-44 overflow-clip [mask-image:linear-gradient(to_bottom,black_calc(100%-1.75rem),transparent)]",
         )}
       >
         <div ref={innerRef} data-find-text className="chat-prose whitespace-pre-wrap break-words text-sm leading-relaxed">
@@ -113,7 +124,7 @@ function CollapsibleUserText({ itemId, text }: { itemId: string; text: string })
           variant="ghost-muted"
           aria-expanded={expanded}
           className="mt-1 -ms-1.5 h-6 text-xs"
-          onClick={() => setExpanded((v) => !v)}
+          onClick={toggle}
         >
           {expanded ? t("item.showLess") : t("item.showFull")}
         </Button>

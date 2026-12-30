@@ -241,35 +241,6 @@ impl Client {
                 .log(&format!("Could not record remote connection: {error}")),
         }
     }
-
-    pub(super) fn manages_host(&self, home: &Home) -> bool {
-        match self {
-            Self::Local { .. } => true,
-            Self::Remote {
-                id,
-                token_hash,
-                lan: false,
-                ..
-            } => home.read_state(|state| {
-                state.devices.get(id).is_some_and(|device| {
-                    !device.lan
-                        && device.details.manage_host
-                        && equal(&device.token_hash, token_hash)
-                })
-            }),
-            _ => false,
-        }
-    }
-
-    pub(super) fn desktop(&self) -> Result<()> {
-        if self.remote() {
-            return Err(AgentError::new(
-                ErrorCode::Unauthorized,
-                "Local authentication required",
-            ));
-        }
-        Ok(())
-    }
 }
 
 impl Auth {
@@ -948,12 +919,11 @@ pub(super) fn status(state: &HttpState, client: Option<&Client>) -> RemoteStatus
             remote.lan_url(),
             remote.resume_error.clone(),
             client
-                .filter(|client| !client.remote())
                 .and(remote.pairing.as_ref())
                 .map(|pairing| pairing.expires_at),
         )
     };
-    let lan_interfaces = if client.is_some_and(|client| !client.remote()) {
+    let lan_interfaces = if client.is_some() {
         lan::interfaces(&tailscale_ips)
     } else {
         Vec::new()
@@ -962,11 +932,11 @@ pub(super) fn status(state: &HttpState, client: Option<&Client>) -> RemoteStatus
         state
             .devices
             .values()
-            .filter_map(|device| {
+            .map(|device| {
                 let mut details = device.details.clone();
                 details.current =
                     matches!(client, Some(Client::Remote { id, .. }) if *id == details.id);
-                (!client.is_some_and(Client::remote) || details.current).then_some(details)
+                details
             })
             .collect()
     });
@@ -1074,24 +1044,6 @@ mod tests {
         }
         assert!(pair(&code, 100).unwrap().is_none());
         let replacement = auth.create_pairing(false).unwrap().code;
-        let session = pair(&replacement, 1).unwrap().unwrap();
-        let client = |session: &str, lan| {
-            let (id, token) = session.split_once('.').unwrap();
-            Client::Remote {
-                id: id.into(),
-                token_hash: device_token_hash(token),
-                authority: authority.clone(),
-                lan,
-            }
-        };
-        assert!(!client(&session, false).manages_host(&home));
-        let admin = auth.create_pairing(true).unwrap();
-        let trusted = pair(&admin.code, 1).unwrap().unwrap();
-        assert!(client(&trusted, false).manages_host(&home));
-        assert!(!client(&trusted, true).manages_host(&home));
-        let remote = client(&trusted, false);
-        assert!(remote.desktop().is_err());
-        home.change_state(|state| state.devices.clear()).unwrap();
-        assert!(!remote.manages_host(&home));
+        assert!(pair(&replacement, 1).unwrap().is_some());
     }
 }

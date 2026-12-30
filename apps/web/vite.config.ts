@@ -24,7 +24,10 @@ function katexWoff2Only(): Plugin {
 export default defineConfig({
   plugins: [katexWoff2Only(), react(), tailwindcss()],
   resolve: {
-    alias: { "~": fileURLToPath(new URL("./src", import.meta.url)) },
+    alias: {
+      "~": fileURLToPath(new URL("./src", import.meta.url)),
+      "tslib5": fileURLToPath(new URL("./node_modules/typescript5/lib", import.meta.url)),
+    },
   },
   server: {
     host: "127.0.0.1",

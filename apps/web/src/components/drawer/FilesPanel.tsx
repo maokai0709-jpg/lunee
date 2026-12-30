@@ -37,6 +37,70 @@ import { Spinner } from "../ui/primitives";
 
 type SortKey = "name" | "modified" | "size";
 
+interface FilesPanelSnapshot {
+  showHidden: boolean;
+  sort: SortKey;
+  dirs: Record<string, WorkspaceDirEntry[]>;
+  expanded: Record<string, boolean>;
+  selected: string | null;
+  scrollTop: number;
+}
+
+const MAX_FILES_CACHE = 20;
+const filesPanelCache = new Map<string, FilesPanelSnapshot>();
+
+function saveFilesSnapshot(cwd: string, snap: FilesPanelSnapshot) {
+  if (filesPanelCache.has(cwd)) filesPanelCache.delete(cwd);
+  filesPanelCache.set(cwd, snap);
+  while (filesPanelCache.size > MAX_FILES_CACHE) {
+    const oldest = filesPanelCache.keys().next().value;
+    if (oldest !== undefined) filesPanelCache.delete(oldest);
+    else break;
+  }
+}
+
+const GIT_STATUS_PRIORITY: Record<string, number> = {
+  deleted: 3,
+  modified: 2,
+  renamed: 2,
+  other: 2,
+  added: 1,
+  untracked: 1,
+};
+
+function gitStatusColor(status: string): string {
+  if (status === "deleted") return "text-rose-600 dark:text-rose-400";
+  if (status === "added" || status === "untracked") return "text-emerald-600 dark:text-emerald-400";
+  return "text-amber-600 dark:text-amber-400";
+}
+
+function gitStatusDotColor(status: string): string {
+  if (status === "deleted") return "bg-rose-500";
+  if (status === "added" || status === "untracked") return "bg-emerald-500";
+  return "bg-amber-500";
+}
+
+function gitStatusBadge(status: string): string {
+  if (status === "untracked") return "U";
+  if (status === "added") return "A";
+  if (status === "deleted") return "D";
+  if (status === "renamed") return "R";
+  return "M";
+}
+
+function relativeToCwd(filePath: string, repoRoot: string | null, cwd: string): string | null {
+  const normFile = filePath.replace(/\\/g, "/");
+  if (!repoRoot) return normFile;
+  const normRoot = repoRoot.replace(/\\/g, "/").replace(/\/+$/, "");
+  const normCwd = cwd.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (normRoot.toLowerCase() === normCwd.toLowerCase()) return normFile;
+  const abs = `${normRoot}/${normFile}`;
+  if (abs.toLowerCase().startsWith(`${normCwd.toLowerCase()}/`)) {
+    return abs.slice(normCwd.length + 1);
+  }
+  return null;
+}
+
 function sortEntries(entries: WorkspaceDirEntry[], sort: SortKey): WorkspaceDirEntry[] {
   return [...entries].sort((a, b) => {
     if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
@@ -56,26 +120,48 @@ export function FilesPanel({ threadId, cwd }: { threadId: string; cwd: string | 
   const summary = useStore((s) => s.threads[threadId] ?? s.open[threadId]?.summary);
   const canMention = !!summary?.resumable;
   const gitStatus = useStore((s) => (cwd ? s.gitStatus[cwd] : undefined));
-  const [showHidden, setShowHidden] = useState(false);
-  const [sort, setSort] = useState<SortKey>("name");
+  const initialSnap = cwd ? filesPanelCache.get(cwd) : undefined;
+  const [showHidden, setShowHidden] = useState(() => initialSnap?.showHidden ?? false);
+  const [sort, setSort] = useState<SortKey>(() => initialSnap?.sort ?? "name");
   const [query, setQuery] = useState("");
   const [searchResults, setSearchResults] = useState<string[] | null>(null);
   const [searching, setSearching] = useState(false);
-  const [dirs, setDirs] = useState<Record<string, WorkspaceDirEntry[]>>({});
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [dirs, setDirs] = useState<Record<string, WorkspaceDirEntry[]>>(() => initialSnap?.dirs ?? {});
+  const [expanded, setExpanded] = useState<Record<string, boolean>>(() => initialSnap?.expanded ?? {});
   const [loading, setLoading] = useState<Record<string, boolean>>({});
   const [creating, setCreating] = useState<{ parent: string; isDir: boolean; value: string } | null>(null);
   const [renaming, setRenaming] = useState<{ entry: WorkspaceDirEntry; value: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<WorkspaceDirEntry | null>(null);
   const [confirmRevert, setConfirmRevert] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(() => initialSnap?.selected ?? null);
   const seqRef = useRef(0);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const prevCwdRef = useRef(cwd);
+  const prevHiddenRef = useRef(initialSnap?.showHidden ?? false);
+  const scrollTopRef = useRef(initialSnap?.scrollTop ?? 0);
 
-  const dirtyPaths = useMemo(() => {
-    const set = new Set<string>();
-    for (const f of gitStatus?.files ?? []) set.add(f.path);
-    return set;
-  }, [gitStatus?.files]);
+  const { dirtyPaths, fileStatusMap, dirStatusMap } = useMemo(() => {
+    const dirty = new Set<string>();
+    const files = new Map<string, string>();
+    const folders = new Map<string, string>();
+    if (cwd && gitStatus?.files) {
+      for (const f of gitStatus.files) {
+        const rel = relativeToCwd(f.path, gitStatus.root, cwd);
+        if (!rel) continue;
+        dirty.add(rel);
+        const status = f.status || "modified";
+        files.set(rel, status);
+        const prio = GIT_STATUS_PRIORITY[status] ?? 2;
+        let dir = parentDir(rel);
+        while (dir) {
+          const cur = folders.get(dir);
+          if (!cur || prio > (GIT_STATUS_PRIORITY[cur] ?? 0)) folders.set(dir, status);
+          dir = parentDir(dir);
+        }
+      }
+    }
+    return { dirtyPaths: dirty, fileStatusMap: files, dirStatusMap: folders };
+  }, [cwd, gitStatus]);
 
   const loadDir = useCallback(
     async (relPath: string, forceHidden?: boolean) => {
@@ -109,12 +195,57 @@ export function FilesPanel({ threadId, cwd }: { threadId: string; cwd: string | 
   }, [cwd, expanded, loadDir]);
 
   useEffect(() => {
-    seqRef.current += 1;
-    setDirs({});
-    setExpanded({});
-    setSearchResults(null);
-    setQuery("");
-    if (cwd) void loadDir("");
+    if (!cwd) return;
+    saveFilesSnapshot(cwd, {
+      showHidden,
+      sort,
+      dirs,
+      expanded,
+      selected,
+      scrollTop: scrollTopRef.current,
+    });
+  }, [cwd, showHidden, sort, dirs, expanded, selected]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && scrollTopRef.current > 0) el.scrollTop = scrollTopRef.current;
+  }, []);
+
+  useEffect(() => {
+    if (!cwd) return;
+    void actions.refreshGitStatus(cwd);
+    const cwdChanged = prevCwdRef.current !== cwd;
+    const hiddenChanged = prevHiddenRef.current !== showHidden;
+    prevCwdRef.current = cwd;
+    prevHiddenRef.current = showHidden;
+
+    if (cwdChanged) {
+      seqRef.current += 1;
+      const cached = filesPanelCache.get(cwd);
+      setDirs(cached?.dirs ?? {});
+      setExpanded(cached?.expanded ?? {});
+      setSelected(cached?.selected ?? null);
+      setShowHidden(cached?.showHidden ?? false);
+      setSort(cached?.sort ?? "name");
+      scrollTopRef.current = cached?.scrollTop ?? 0;
+      setSearchResults(null);
+      setQuery("");
+      if (!cached?.dirs[""]) void loadDir("", cached?.showHidden ?? false);
+      return;
+    }
+
+    if (hiddenChanged) {
+      seqRef.current += 1;
+      const openKeys = ["", ...Object.keys(expanded).filter((k) => expanded[k])];
+      setDirs({});
+      for (const k of openKeys) void loadDir(k, showHidden);
+      return;
+    }
+
+    if (!dirs[""]) {
+      void loadDir("");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cwd, showHidden]);
 
   useEffect(() => {
@@ -381,7 +512,7 @@ export function FilesPanel({ threadId, cwd }: { threadId: string; cwd: string | 
         ) : null}
         {items.map((entry) => {
           const isOpen = !!expanded[entry.path];
-          const isDirty = dirtyPaths.has(entry.path);
+          const entryStatus = entry.isDir ? dirStatusMap.get(entry.path) : fileStatusMap.get(entry.path);
           const isRenaming = renaming?.entry.path === entry.path;
           return (
             <div key={entry.path}>
@@ -408,12 +539,12 @@ export function FilesPanel({ threadId, cwd }: { threadId: string; cwd: string | 
                 )}
                 {entry.isDir ? (
                   isOpen ? (
-                    <FolderOpenIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <FolderOpenIcon className={cn("size-3.5 shrink-0", entryStatus ? gitStatusColor(entryStatus) : "text-muted-foreground")} />
                   ) : (
-                    <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <FolderIcon className={cn("size-3.5 shrink-0", entryStatus ? gitStatusColor(entryStatus) : "text-muted-foreground")} />
                   )
                 ) : (
-                  <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  <FileIcon className={cn("size-3.5 shrink-0", entryStatus ? gitStatusColor(entryStatus) : "text-muted-foreground")} />
                 )}
                 {isRenaming ? (
                   <input
@@ -429,8 +560,17 @@ export function FilesPanel({ threadId, cwd }: { threadId: string; cwd: string | 
                     className="h-5 min-w-0 flex-1 rounded border bg-background px-1 text-xs outline-none focus:border-ring"
                   />
                 ) : (
-                  <span className={cn("min-w-0 flex-1 truncate", isDirty && "text-warning-foreground")}>{entry.name}</span>
+                  <span className={cn("min-w-0 flex-1 truncate", entryStatus && gitStatusColor(entryStatus))}>{entry.name}</span>
                 )}
+                {entryStatus ? (
+                  entry.isDir ? (
+                    <span className={cn("size-1.5 shrink-0 rounded-full", gitStatusDotColor(entryStatus))} />
+                  ) : (
+                    <span className={cn("shrink-0 font-mono text-[10px] font-semibold", gitStatusColor(entryStatus))}>
+                      {gitStatusBadge(entryStatus)}
+                    </span>
+                  )
+                ) : null}
                 {!entry.isDir && sort === "size" ? (
                   <span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">{formatBytes(entry.sizeBytes)}</span>
                 ) : null}
@@ -506,24 +646,42 @@ export function FilesPanel({ threadId, cwd }: { threadId: string; cwd: string | 
           </Button>
         </Tip>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+      <div
+        ref={scrollRef}
+        onScroll={(e) => {
+          scrollTopRef.current = e.currentTarget.scrollTop;
+          if (cwd) {
+            const cur = filesPanelCache.get(cwd);
+            if (cur) cur.scrollTop = scrollTopRef.current;
+          }
+        }}
+        className="min-h-0 flex-1 overflow-y-auto p-1.5"
+      >
         {query.trim() ? (
           searching ? (
             <div className="flex justify-center py-8">
               <Spinner className="size-4 text-muted-foreground" />
             </div>
           ) : searchResults && searchResults.length > 0 ? (
-            searchResults.map((p) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => openFile(p)}
-                className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-xs hover:bg-accent/60"
-              >
-                <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate font-mono">{p}</span>
-              </button>
-            ))
+            searchResults.map((p) => {
+              const st = fileStatusMap.get(p);
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => openFile(p)}
+                  className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-xs hover:bg-accent/60"
+                >
+                  <FileIcon className={cn("size-3.5 shrink-0", st ? gitStatusColor(st) : "text-muted-foreground")} />
+                  <span className={cn("min-w-0 flex-1 truncate font-mono", st && gitStatusColor(st))}>{p}</span>
+                  {st ? (
+                    <span className={cn("shrink-0 font-mono text-[10px] font-semibold", gitStatusColor(st))}>
+                      {gitStatusBadge(st)}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })
           ) : (
             <p className="py-8 text-center text-xs text-muted-foreground">{t("files.noMatches")}</p>
           )

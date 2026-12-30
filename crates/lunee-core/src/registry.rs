@@ -676,6 +676,20 @@ fn preset_text_gen_args(id: &str) -> Option<&'static [&'static str]> {
     }
 }
 
+/// Quota commands of agents users add as custom ACP commands, by program name.
+#[cfg(feature = "acp")]
+const CUSTOM_ACP_QUOTAS: &[(&str, lunee_agent_acp::QuotaCommand)] =
+    &[("perplexity", lunee_agent_acp::QuotaCommand::PERPLEXITY)];
+
+#[cfg(feature = "acp")]
+fn custom_quota(program: &std::path::Path) -> Option<lunee_agent_acp::QuotaCommand> {
+    let stem = program.file_stem()?.to_str()?;
+    CUSTOM_ACP_QUOTAS
+        .iter()
+        .find(|(name, _)| stem.eq_ignore_ascii_case(name))
+        .map(|(_, command)| *command)
+}
+
 fn built_ins(_settings: &Settings) -> Vec<Arc<dyn Agent>> {
     #[allow(unused_mut)]
     let mut agents: Vec<Arc<dyn Agent>> = Vec::new();
@@ -738,7 +752,11 @@ fn built_ins(_settings: &Settings) -> Vec<Arc<dyn Agent>> {
                 builtin_spec
             };
             let mut agent = AcpAgent::new(builtin.id, builtin.name, spec)
-                .with_runtime_scope(builtin.runtime_scope);
+                .with_runtime_scope(builtin.runtime_scope)
+                .with_background_replay();
+            if !explicit_override && legacy_custom.is_some() {
+                agent = agent.with_custom_command();
+            }
             if let Some(command) = builtin.quota {
                 agent = agent.with_quota(command);
             }
@@ -785,7 +803,12 @@ fn built_ins(_settings: &Settings) -> Vec<Arc<dyn Agent>> {
                     .map(|(key, value)| (key.into(), value.into())),
             );
             apply_config(&mut spec, config);
-            agents.push(Arc::new(AcpAgent::new(&custom.id, &custom.name, spec)));
+            let quota = custom_quota(&spec.program);
+            let mut agent = AcpAgent::new(&custom.id, &custom.name, spec).with_custom_command();
+            if let Some(command) = quota {
+                agent = agent.with_quota(command);
+            }
+            agents.push(Arc::new(agent));
         }
     }
     agents
@@ -1035,6 +1058,34 @@ fn builtin_acp_presets_construct_idempotent_args_and_unique_ids() {
 
 #[cfg(all(test, feature = "acp"))]
 #[test]
+fn custom_commands_get_the_quota_of_the_agent_they_run() {
+    let quota = |program: &str| custom_quota(std::path::Path::new(program));
+    assert!(quota("/usr/local/bin/perplexity").is_some());
+    assert!(quota("Perplexity.exe").is_some());
+    assert!(quota("test-agent").is_none());
+}
+
+#[cfg(all(test, feature = "acp"))]
+#[test]
+fn custom_acp_is_never_loaded_for_background_indexing() {
+    let mut settings = Settings::default();
+    settings
+        .custom_acp_agents
+        .push(lunee_proto::rpc::CustomAcpAgent {
+            id: "custom".into(),
+            name: "Custom".into(),
+            command: "test-agent".into(),
+            args: Vec::new(),
+            env: BTreeMap::new(),
+            icon: None,
+        });
+    let registry = Registry::from_settings(&settings).unwrap();
+    assert!(!registry.get("custom").unwrap().background_replay());
+    assert!(registry.get("kiro").unwrap().background_replay());
+}
+
+#[cfg(all(test, feature = "acp"))]
+#[test]
 fn rovo_uses_native_acp_and_keeps_existing_custom_commands() {
     use lunee_agent_api::process::SpawnSpec;
     use lunee_proto::rpc::CustomAcpAgent;
@@ -1057,6 +1108,7 @@ fn rovo_uses_native_acp_and_keeps_existing_custom_commands() {
         command: command.clone(),
         args: Vec::new(),
         env: BTreeMap::new(),
+        icon: None,
     });
     let registry = Registry::from_settings(&settings).unwrap();
     let info = registry.get("rovo").unwrap().snapshot().unwrap();
@@ -1088,6 +1140,7 @@ async fn kiro_is_registered_once_and_uses_builtin_overrides() {
             .into_owned(),
         args: Vec::new(),
         env: BTreeMap::new(),
+        icon: None,
     });
     settings.agents.insert(
         "kiro".into(),
@@ -1123,6 +1176,7 @@ async fn kiro_is_registered_once_and_uses_builtin_overrides() {
         command: custom_gemini_path,
         args: vec!["--experimental-acp".into()],
         env: BTreeMap::new(),
+        icon: None,
     });
     let custom_deepseek_path = std::env::current_exe()
         .unwrap()
@@ -1134,6 +1188,7 @@ async fn kiro_is_registered_once_and_uses_builtin_overrides() {
         command: custom_deepseek_path,
         args: vec!["--profile".into(), "acp".into()],
         env: BTreeMap::new(),
+        icon: None,
     });
     let fallback_registry = Registry::from_settings(&fallback_settings).unwrap();
     let gemini_info = fallback_registry.get("gemini").unwrap().info().await;

@@ -140,86 +140,93 @@ export function ThreadTabs({
             </div>
           );
         })}
-        {termTabs.map((tab) => {
-          const active = tab.id === activeTerminalId;
-          return (
-            <div
-              key={tab.id}
-              role="tab"
-              aria-selected={active}
-              className={cn(
-                "group/tab relative flex h-7 max-w-44 min-w-0 shrink-0 items-center overflow-hidden rounded-full px-2.5 text-sm transition-[background-color,color,box-shadow]",
-                active
-                  ? "bg-popover text-foreground shadow-[0_1px_3px_rgb(35_25_15/8%),0_0_0_0.5px_rgb(35_25_15/7%)] dark:bg-white/[0.12] dark:shadow-[inset_0_1px_0_rgb(255_255_255/10%),0_1px_3px_rgb(0_0_0/30%)]"
-                  : "text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground",
-              )}
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  if (!active) actions.navigate({ view: "terminal", tabRoot: rootId, terminalId: tab.id, cwd: tab.cwd });
-                }}
-                title={tab.title}
-                className="flex min-w-0 cursor-pointer items-center gap-1.5 outline-none group-hover/tab:[mask-image:linear-gradient(to_right,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] group-focus-within/tab:[mask-image:linear-gradient(to_right,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] rtl:group-hover/tab:[mask-image:linear-gradient(to_left,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] rtl:group-focus-within/tab:[mask-image:linear-gradient(to_left,black_calc(100%-2.25rem),transparent_calc(100%-1rem))]"
+        {[
+          ...termTabs.map((tab, idx) => ({ kind: "terminal" as const, tab, order: tab.createdAt ?? 0, idx })),
+          ...edTabs.map((tab, idx) => ({ kind: "editor" as const, tab, order: tab.createdAt ?? 0, idx: termTabs.length + idx })),
+        ]
+          .sort((a, b) => a.order - b.order || a.idx - b.idx)
+          .map((item) => {
+            if (item.kind === "terminal") {
+              const tab = item.tab;
+              const active = tab.id === activeTerminalId;
+              return (
+                <div
+                  key={tab.id}
+                  role="tab"
+                  aria-selected={active}
+                  className={cn(
+                    "group/tab relative flex h-7 max-w-44 min-w-0 shrink-0 items-center overflow-hidden rounded-full px-2.5 text-sm transition-[background-color,color,box-shadow]",
+                    active
+                      ? "bg-popover text-foreground shadow-[0_1px_3px_rgb(35_25_15/8%),0_0_0_0.5px_rgb(35_25_15/7%)] dark:bg-white/[0.12] dark:shadow-[inset_0_1px_0_rgb(255_255_255/10%),0_1px_3px_rgb(0_0_0/30%)]"
+                      : "text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground",
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!active) actions.navigate({ view: "terminal", tabRoot: rootId, terminalId: tab.id, cwd: tab.cwd });
+                    }}
+                    title={tab.title}
+                    className="flex min-w-0 cursor-pointer items-center gap-1.5 outline-none group-hover/tab:[mask-image:linear-gradient(to_right,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] group-focus-within/tab:[mask-image:linear-gradient(to_right,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] rtl:group-hover/tab:[mask-image:linear-gradient(to_left,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] rtl:group-focus-within/tab:[mask-image:linear-gradient(to_left,black_calc(100%-2.25rem),transparent_calc(100%-1rem))]"
+                  >
+                    <SquareTerminalIcon className="size-3.5 shrink-0" />
+                    <span className="min-w-0 truncate">{tab.title}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("terminal.closeTab")}
+                    title={t("terminal.closeTab")}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      actions.closeTerminalTab(rootId, tab.id);
+                    }}
+                    className="pointer-events-none absolute inset-y-0 end-1 my-auto inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity group-hover/tab:pointer-events-auto group-hover/tab:opacity-100 group-focus-within/tab:pointer-events-auto group-focus-within/tab:opacity-100 hover:bg-foreground/10 hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100"
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                </div>
+              );
+            }
+            const tab = item.tab;
+            const active = tab.id === activeEditorId;
+            return (
+              <div
+                key={tab.id}
+                role="tab"
+                aria-selected={active}
+                className={cn(
+                  "group/tab relative flex h-7 max-w-44 min-w-0 shrink-0 items-center overflow-hidden rounded-full px-2.5 text-sm transition-[background-color,color,box-shadow]",
+                  active
+                    ? "bg-popover text-foreground shadow-[0_1px_3px_rgb(35_25_15/8%),0_0_0_0.5px_rgb(35_25_15/7%)] dark:bg-white/[0.12] dark:shadow-[inset_0_1px_0_rgb(255_255_255/10%),0_1px_3px_rgb(0_0_0/30%)]"
+                    : "text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground",
+                )}
               >
-                <SquareTerminalIcon className="size-3.5 shrink-0" />
-                <span className="min-w-0 truncate">{tab.title}</span>
-              </button>
-              <button
-                type="button"
-                aria-label={t("terminal.closeTab")}
-                title={t("terminal.closeTab")}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  actions.closeTerminalTab(rootId, tab.id);
-                }}
-                className="pointer-events-none absolute inset-y-0 end-1 my-auto inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity group-hover/tab:pointer-events-auto group-hover/tab:opacity-100 group-focus-within/tab:pointer-events-auto group-focus-within/tab:opacity-100 hover:bg-foreground/10 hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100"
-              >
-                <XIcon className="size-3" />
-              </button>
-            </div>
-          );
-        })}
-        {edTabs.map((tab) => {
-          const active = tab.id === activeEditorId;
-          return (
-            <div
-              key={tab.id}
-              role="tab"
-              aria-selected={active}
-              className={cn(
-                "group/tab relative flex h-7 max-w-44 min-w-0 shrink-0 items-center overflow-hidden rounded-full px-2.5 text-sm transition-[background-color,color,box-shadow]",
-                active
-                  ? "bg-popover text-foreground shadow-[0_1px_3px_rgb(35_25_15/8%),0_0_0_0.5px_rgb(35_25_15/7%)] dark:bg-white/[0.12] dark:shadow-[inset_0_1px_0_rgb(255_255_255/10%),0_1px_3px_rgb(0_0_0/30%)]"
-                  : "text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground",
-              )}
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  if (!active) actions.navigate({ view: "editor", tabRoot: rootId, editorId: tab.id, cwd: tab.cwd });
-                }}
-                title={tab.title}
-                className="flex min-w-0 cursor-pointer items-center gap-1.5 outline-none group-hover/tab:[mask-image:linear-gradient(to_right,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] group-focus-within/tab:[mask-image:linear-gradient(to_right,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] rtl:group-hover/tab:[mask-image:linear-gradient(to_left,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] rtl:group-focus-within/tab:[mask-image:linear-gradient(to_left,black_calc(100%-2.25rem),transparent_calc(100%-1rem))]"
-              >
-                <Code2Icon className="size-3.5 shrink-0" />
-                <span className="min-w-0 truncate">{tab.title}</span>
-              </button>
-              <button
-                type="button"
-                aria-label={t("editor.closeTab")}
-                title={t("editor.closeTab")}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  actions.closeEditorTab(rootId, tab.id);
-                }}
-                className="pointer-events-none absolute inset-y-0 end-1 my-auto inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity group-hover/tab:pointer-events-auto group-hover/tab:opacity-100 group-focus-within/tab:pointer-events-auto group-focus-within/tab:opacity-100 hover:bg-foreground/10 hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100"
-              >
-                <XIcon className="size-3" />
-              </button>
-            </div>
-          );
-        })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!active) actions.navigate({ view: "editor", tabRoot: rootId, editorId: tab.id, cwd: tab.cwd });
+                  }}
+                  title={tab.title}
+                  className="flex min-w-0 cursor-pointer items-center gap-1.5 outline-none group-hover/tab:[mask-image:linear-gradient(to_right,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] group-focus-within/tab:[mask-image:linear-gradient(to_right,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] rtl:group-hover/tab:[mask-image:linear-gradient(to_left,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] rtl:group-focus-within/tab:[mask-image:linear-gradient(to_left,black_calc(100%-2.25rem),transparent_calc(100%-1rem))]"
+                >
+                  <Code2Icon className="size-3.5 shrink-0" />
+                  <span className="min-w-0 truncate">{tab.title}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={t("editor.closeTab")}
+                  title={t("editor.closeTab")}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    actions.closeEditorTab(rootId, tab.id);
+                  }}
+                  className="pointer-events-none absolute inset-y-0 end-1 my-auto inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity group-hover/tab:pointer-events-auto group-hover/tab:opacity-100 group-focus-within/tab:pointer-events-auto group-focus-within/tab:opacity-100 hover:bg-foreground/10 hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100"
+                >
+                  <XIcon className="size-3" />
+                </button>
+              </div>
+            );
+          })}
         {isDraftActive ? (
           <div
             role="tab"

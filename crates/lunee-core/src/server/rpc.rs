@@ -1,6 +1,6 @@
 use std::{
     collections::{HashMap, VecDeque},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -15,12 +15,7 @@ use super::{
     auth::{self, Client},
     hosts, HttpState,
 };
-use crate::{
-    attachments, bad_request, files, internal,
-    service::{in_project, project_directory},
-    sessions::Thread,
-    Core,
-};
+use crate::{attachments, bad_request, files, internal, sessions::Thread, Core};
 
 #[derive(Default)]
 pub(super) struct Connection {
@@ -288,34 +283,18 @@ async fn call(
                     .as_deref()
                     .is_some_and(|encodings| encodings.iter().any(|encoding| encoding == "gzip"));
             let mut info = core.app_info(client.remote());
-            info.manage_host = client.manages_host(&core.home);
+            info.manage_host = true;
             output(info)
         }
         "app.ping" => empty(),
-        "hosts.list" => {
-            client.desktop()?;
-            output(HostsResult {
-                hosts: hosts::list(state),
-            })
-        }
-        "hosts.add" => {
-            client.desktop()?;
-            output(hosts::add(state, parse(params)?).await?)
-        }
-        "hosts.rename" => {
-            client.desktop()?;
-            output(hosts::rename(state, parse(params)?)?)
-        }
-        "hosts.remove" => {
-            client.desktop()?;
-            output(hosts::remove(state, parse(params)?).await?)
-        }
-        "hosts.session" => {
-            client.desktop()?;
-            output(hosts::session(state, parse(params)?)?)
-        }
+        "hosts.list" => output(HostsResult {
+            hosts: hosts::list(state),
+        }),
+        "hosts.add" => output(hosts::add(state, parse(params)?).await?),
+        "hosts.rename" => output(hosts::rename(state, parse(params)?)?),
+        "hosts.remove" => output(hosts::remove(state, parse(params)?).await?),
+        "hosts.session" => output(hosts::session(state, parse(params)?)?),
         "hosts.markRead" => {
-            client.desktop()?;
             hosts::mark_read(state, parse(params)?)?;
             empty()
         }
@@ -327,41 +306,13 @@ async fn call(
             core.request_history_refresh();
             output(AgentsResult { agents })
         }
-        "agents.authenticate" => {
-            client.desktop()?;
-            output(core.authenticate(parse(params)?).await?)
-        }
-        "agents.options" => {
-            let mut params: AgentOptionsParams = parse(params)?;
-            if client.remote() {
-                params.cwd = match params
-                    .cwd
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    Some(cwd) => Some(checked_cwd(state, cwd)?),
-                    None => None,
-                };
-            }
-            output(core.agent_options(params).await?)
-        }
-        "agents.mentions" => {
-            let mut params: AgentMentionsParams = parse(params)?;
-            if client.remote() {
-                params.cwd = checked_cwd(state, &params.cwd)?;
-            }
-            output(core.agent_mentions(params).await?)
-        }
+        "agents.authenticate" => output(core.authenticate(parse(params)?).await?),
+        "agents.options" => output(core.agent_options(parse(params)?).await?),
+        "agents.mentions" => output(core.agent_mentions(parse(params)?).await?),
         "projects.list" => output(ProjectsResult {
             projects: core.projects()?,
         }),
-        "projects.add" => {
-            if !client.manages_host(&core.home) {
-                client.desktop()?;
-            }
-            output(core.add_project(parse(params)?)?)
-        }
+        "projects.add" => output(core.add_project(parse(params)?)?),
         "projects.remove" => {
             core.remove_project(parse(params)?)?;
             empty()
@@ -428,9 +379,6 @@ async fn call(
             let mut params: ThreadStartParams = parse(params)?;
             let recover_only = params.recover_only.unwrap_or_default();
             let key = client_message_key(client, params.client_message_id.take(), recover_only)?;
-            if !recover_only && client.remote() && !params.cwd.trim().is_empty() {
-                params.cwd = checked_cwd(state, &params.cwd)?;
-            }
             if !recover_only {
                 params.content = with_attachments(core, client, params.content).await?;
             }
@@ -612,12 +560,6 @@ async fn call(
             thread: core.update_thread_everywhere(parse(params)?).await?,
         }),
         method @ ("threads.delete" | "threads.deletePreview") => {
-            if !client.manages_host(&core.home) {
-                return Err(AgentError::new(
-                    ErrorCode::Unauthorized,
-                    "Only this computer or a device that manages it can delete sessions",
-                ));
-            }
             if method == "threads.deletePreview" {
                 let params: ThreadIdParams = parse(params)?;
                 return output(core.delete_children(&params.thread_id)?);
@@ -654,22 +596,6 @@ async fn call(
                 .path
                 .map(PathBuf::from)
                 .unwrap_or_else(|| core.home.user_home().to_owned());
-            if !client.manages_host(&core.home) {
-                let path = remote_path(state, &path)?;
-                let roots = core.remote_allowed_projects()?;
-                let mut result =
-                    tokio::task::spawn_blocking(move || files::list_with_options(&path, false))
-                        .await
-                        .map_err(internal)??;
-                if result
-                    .parent
-                    .as_ref()
-                    .is_some_and(|parent| !in_project(Path::new(parent), &roots))
-                {
-                    result.parent = None;
-                }
-                return output(result);
-            }
             output(
                 tokio::task::spawn_blocking(move || files::list(&path))
                     .await
@@ -677,12 +603,7 @@ async fn call(
             )
         }
         "fs.find" => {
-            let mut params: FsFindParams = parse(params)?;
-            if client.remote() {
-                params.cwd = remote_path(state, Path::new(&params.cwd))?
-                    .to_string_lossy()
-                    .into_owned();
-            }
+            let params: FsFindParams = parse(params)?;
             output(
                 tokio::task::spawn_blocking(move || files::find(params))
                     .await
@@ -691,31 +612,31 @@ async fn call(
         }
         "workspace.gitStatus" => {
             let params: WorkspacePathParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
-            output(core.git_status(&cwd, client.remote()).await?)
+            let cwd = PathBuf::from(&params.cwd);
+            output(core.git_status(&cwd).await?)
         }
         "workspace.gitChanges" => {
             let params: GitChangesParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(crate::workspace_git::list_changes(&cwd, &params).await?)
         }
         "workspace.gitDiff" => {
             let params: GitDiffParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             if params.mode.is_none()
                 && params.base_ref.is_none()
                 && params.commit_sha.is_none()
                 && !params.hide_whitespace.unwrap_or(false)
                 && !params.staged_only.unwrap_or(false)
             {
-                output(core.git_diff(&cwd, &params.path, client.remote()).await?)
+                output(core.git_diff(&cwd, &params.path).await?)
             } else {
                 output(crate::workspace_git::diff_extended(&cwd, &params).await?)
             }
         }
         "workspace.gitCommits" => {
             let params: GitChangesParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(
                 crate::workspace_git::commits(
                     &cwd,
@@ -727,12 +648,12 @@ async fn call(
         }
         "workspace.gitDeleteBranch" => {
             let params: GitRenameBranchParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(crate::workspace_git::delete_branch(&cwd, &params.branch).await?)
         }
         "workspace.gitCommitFiles" => {
             let params: GitCommitDiffParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(
                 crate::workspace_git::commit_files(
                     &cwd,
@@ -744,17 +665,17 @@ async fn call(
         }
         "workspace.gitStage" => {
             let params: GitStageParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(crate::workspace_git::stage(&cwd, &params).await?)
         }
         "workspace.gitCommit" => {
             let params: GitCommitParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(crate::workspace_git::commit(&cwd, &params).await?)
         }
         "workspace.gitGenerateCommitMessage" => {
             let params: GitGenerateCommitMessageParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             let core = &state.core;
             let settings = core.home.settings();
             let agent_id = settings
@@ -795,57 +716,57 @@ async fn call(
         }
         "workspace.gitPull" => {
             let params: WorkspacePathParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(crate::workspace_git::pull(&cwd).await?)
         }
         "workspace.gitPush" => {
             let params: WorkspacePathParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(crate::workspace_git::push(&cwd).await?)
         }
         "workspace.gitPullAndPush" => {
             let params: WorkspacePathParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(crate::workspace_git::pull_and_push(&cwd).await?)
         }
         "workspace.gitDiscard" => {
             let params: GitDiscardParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(crate::workspace_git::discard(&cwd, &params).await?)
         }
         "workspace.gitStashList" => {
             let params: WorkspacePathParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(crate::workspace_git::stash_list(&cwd).await?)
         }
         "workspace.gitStashSave" => {
             let params: GitStashSaveParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(crate::workspace_git::stash_save(&cwd, &params).await?)
         }
         "workspace.gitStashPop" => {
             let params: GitStashPopParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(crate::workspace_git::stash_pop(&cwd, &params).await?)
         }
         "workspace.gitRenameBranch" => {
             let params: GitRenameBranchParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(crate::workspace_git::rename_branch(&cwd, &params).await?)
         }
         "workspace.gitMerge" => {
             let params: GitMergeParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(crate::workspace_git::merge(&cwd, &params).await?)
         }
         "workspace.gitCommitAction" => {
             let params: GitCommitActionParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(crate::workspace_git::commit_action(&cwd, &params).await?)
         }
         "workspace.listDir" => {
             let params: WorkspaceDirParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(
                 tokio::task::spawn_blocking(move || {
                     crate::workspace_files::list_dir(&cwd, &params)
@@ -856,7 +777,7 @@ async fn call(
         }
         "workspace.writeFile" => {
             let params: WorkspaceWriteParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(
                 tokio::task::spawn_blocking(move || {
                     crate::workspace_files::write_file(&cwd, &params)
@@ -867,7 +788,7 @@ async fn call(
         }
         "workspace.createEntry" => {
             let params: WorkspaceCreateEntryParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(
                 tokio::task::spawn_blocking(move || {
                     crate::workspace_files::create_entry(&cwd, &params)
@@ -878,7 +799,7 @@ async fn call(
         }
         "workspace.renameEntry" => {
             let params: WorkspaceRenameEntryParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(
                 tokio::task::spawn_blocking(move || {
                     crate::workspace_files::rename_entry(&cwd, &params)
@@ -889,7 +810,7 @@ async fn call(
         }
         "workspace.duplicateEntry" => {
             let params: WorkspaceDuplicateEntryParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(
                 tokio::task::spawn_blocking(move || {
                     crate::workspace_files::duplicate_entry(&cwd, &params)
@@ -900,7 +821,7 @@ async fn call(
         }
         "workspace.deleteEntry" => {
             let params: WorkspaceDeleteEntryParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(
                 tokio::task::spawn_blocking(move || {
                     crate::workspace_files::delete_entry(&cwd, &params)
@@ -911,67 +832,33 @@ async fn call(
         }
         "forge.prStatus" => {
             let params: WorkspacePathParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(crate::forge::pr_status(&cwd).await?)
         }
         "forge.createPr" => {
             let params: ForgePrCreateParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(crate::forge::create_pr(&cwd, &params).await?)
         }
         "forge.mergePr" => {
             let params: ForgePrMergeParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(crate::forge::merge_pr(&cwd, &params).await?)
         }
-        "terminal.profiles" => {
-            if !client.manages_host(&core.home) {
-                return Err(AgentError::new(
-                    ErrorCode::Unauthorized,
-                    "Host management permission required",
-                ));
-            }
-            output(crate::terminal::TerminalManager::profiles())
-        }
-        "terminal.list" => {
-            if !client.manages_host(&core.home) {
-                return Err(AgentError::new(
-                    ErrorCode::Unauthorized,
-                    "Host management permission required",
-                ));
-            }
-            output(state.terminals.list()?)
-        }
+        "terminal.profiles" => output(crate::terminal::TerminalManager::profiles()),
+        "terminal.list" => output(state.terminals.list()?),
         "terminal.create" => {
-            if !client.manages_host(&core.home) {
-                return Err(AgentError::new(
-                    ErrorCode::Unauthorized,
-                    "Host management permission required",
-                ));
-            }
             let params: TerminalCreateParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             let events = core.events.clone();
             output(state.terminals.create(&cwd, &params, events)?)
         }
         "terminal.input" => {
-            if !client.manages_host(&core.home) {
-                return Err(AgentError::new(
-                    ErrorCode::Unauthorized,
-                    "Host management permission required",
-                ));
-            }
             let params: TerminalInputParams = parse(params)?;
             state.terminals.write(&params.id, &params.data)?;
             empty()
         }
         "terminal.resize" => {
-            if !client.manages_host(&core.home) {
-                return Err(AgentError::new(
-                    ErrorCode::Unauthorized,
-                    "Host management permission required",
-                ));
-            }
             let params: TerminalResizeParams = parse(params)?;
             state
                 .terminals
@@ -979,12 +866,6 @@ async fn call(
             empty()
         }
         "terminal.close" => {
-            if !client.manages_host(&core.home) {
-                return Err(AgentError::new(
-                    ErrorCode::Unauthorized,
-                    "Host management permission required",
-                ));
-            }
             let params: TerminalCloseParams = parse(params)?;
             state
                 .terminals
@@ -992,102 +873,88 @@ async fn call(
             empty()
         }
         "lsp.servers" => {
-            if !client.manages_host(&core.home) {
-                return Err(AgentError::new(
-                    ErrorCode::Unauthorized,
-                    "Host management permission required",
-                ));
-            }
-            let params: LspServersParams = parse(params)?;
-            let _cwd = workspace_cwd(state, client, &params.cwd)?;
-            output(crate::lsp::LspManager::servers())
+            let _: LspServersParams = parse(params)?;
+            output(state.lsp.servers())
+        }
+        "lsp.install" => {
+            let params: LspInstallParams = parse(params)?;
+            let lsp = state.lsp.clone();
+            let language = params.language;
+            output(
+                tokio::spawn(async move { lsp.install(&language).await })
+                    .await
+                    .map_err(internal)??,
+            )
+        }
+        "lsp.uninstall" => {
+            let params: LspUninstallParams = parse(params)?;
+            let lsp = state.lsp.clone();
+            let language = params.language;
+            output(
+                tokio::spawn(async move { lsp.uninstall(&language).await })
+                    .await
+                    .map_err(internal)??,
+            )
         }
         "lsp.start" => {
-            if !client.manages_host(&core.home) {
-                return Err(AgentError::new(
-                    ErrorCode::Unauthorized,
-                    "Host management permission required",
-                ));
-            }
             let params: LspStartParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             let events = core.events.clone();
             output(state.lsp.start(&cwd, &params.language, events)?)
         }
         "lsp.send" => {
-            if !client.manages_host(&core.home) {
-                return Err(AgentError::new(
-                    ErrorCode::Unauthorized,
-                    "Host management permission required",
-                ));
-            }
             let params: LspSendParams = parse(params)?;
             state.lsp.send(&params.id, &params.message)?;
             empty()
         }
         "lsp.close" => {
-            if !client.manages_host(&core.home) {
-                return Err(AgentError::new(
-                    ErrorCode::Unauthorized,
-                    "Host management permission required",
-                ));
-            }
             let params: LspCloseParams = parse(params)?;
             state.lsp.close(&params.id);
             empty()
         }
-        "workspace.readFile" => output(
-            core.read_workspace_file(parse(params)?, client.remote())
-                .await?,
-        ),
+        "workspace.readFile" => output(core.read_workspace_file(parse(params)?).await?),
         "workspace.worktrees" => {
             let params: WorkspacePathParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
-            output(core.worktrees(&cwd, client.remote()).await?)
+            let cwd = PathBuf::from(&params.cwd);
+            output(core.worktrees(&cwd).await?)
         }
         "workspace.createWorktree" => {
             let params: CreateWorktreeParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(
-                core.create_worktree(&cwd, params.branch, params.base_ref, client.remote())
+                core.create_worktree(&cwd, params.branch, params.base_ref)
                     .await?,
             )
         }
         "workspace.branches" => {
             let params: WorkspacePathParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
-            output(core.branches(&cwd, client.remote()).await?)
+            let cwd = PathBuf::from(&params.cwd);
+            output(core.branches(&cwd).await?)
         }
         "workspace.switchBranch" => {
             let params: SwitchBranchParams = parse(params)?;
-            let cwd = workspace_cwd(state, client, &params.cwd)?;
+            let cwd = PathBuf::from(&params.cwd);
             output(
-                core.switch_branch(&cwd, params.branch, params.create, client.remote())
+                core.switch_branch(&cwd, params.branch, params.create)
                     .await?,
             )
         }
         "workspace.openExternal" => {
-            client.desktop()?;
             core.open_external(parse(params)?).await?;
             empty()
         }
         "app.notify" => {
-            client.desktop()?;
             core.notify(parse(params)?);
             empty()
         }
         "app.setBadge" => {
-            client.desktop()?;
             let params: BadgeParams = parse(params)?;
             core.set_badge(params);
             empty()
         }
         "app.checkUpdate" => output(core.check_update(client.remote()).await?),
-        "app.installUpdate" => {
-            client.desktop()?;
-            output(core.install_update(parse(params)?).await?)
-        }
-        "settings.get" => output(settings_for(client, core.home.settings())),
+        "app.installUpdate" => output(core.install_update(parse(params)?).await?),
+        "settings.get" => output(core.home.settings()),
         "prefs.get" => output(Prefs {
             prefs: core.home.prefs(client.device_key()),
         }),
@@ -1121,24 +988,18 @@ async fn call(
         }
         "settings.update" => {
             let params: SettingsUpdateParams = parse(params)?;
-            if !client.manages_host(&core.home) || !management_patch(&params.patch) {
-                client.desktop()?;
-            }
             let resume_changed = params.patch.get("remoteResume").is_some();
             let settings = core.update_settings(params).await?;
             if resume_changed {
                 state.auth.changed();
             }
-            output(settings_for(client, settings))
+            output(settings)
         }
         "remote.status" => {
-            if !client.remote() {
-                state.auth.refresh(state).await;
-            }
+            state.auth.refresh(state).await;
             output(auth::status(state, Some(client)))
         }
         "remote.set" => {
-            client.desktop()?;
             state.auth.change(state, parse(params)?).await?;
             let status = auth::status(state, Some(client));
             core.publish(ServerEvent::RemoteUpdated {
@@ -1147,7 +1008,6 @@ async fn call(
             output(status)
         }
         "remote.createPairing" => {
-            client.desktop()?;
             let params: PairingParams = parse(params)?;
             let pairing = state
                 .auth
@@ -1163,14 +1023,8 @@ async fn call(
         }
         "usage.stats" => output(core.usage_stats()?),
         "voice.status" => output(core.voice_status()?),
-        "voice.install" => {
-            client.desktop()?;
-            output(core.voice_install(parse(params)?).await?)
-        }
-        "voice.uninstall" => {
-            client.desktop()?;
-            output(core.voice_uninstall(parse(params)?).await?)
-        }
+        "voice.install" => output(core.voice_install(parse(params)?).await?),
+        "voice.uninstall" => output(core.voice_uninstall(parse(params)?).await?),
         "voice.transcribe" => output(core.voice_transcribe(parse(params)?).await?),
         "voice.cleanup" => output(core.voice_cleanup(parse(params)?).await?),
         "voice.warmup" => {
@@ -1184,12 +1038,8 @@ async fn call(
         }
         "system.metrics" => output(core.system_metrics()),
         "storage.status" => output(core.storage_status().await?),
-        "storage.clearDiagnostics" => {
-            client.desktop()?;
-            output(core.clear_diagnostics().await?)
-        }
+        "storage.clearDiagnostics" => output(core.clear_diagnostics().await?),
         "storage.set" => {
-            client.desktop()?;
             let params: StorageSetParams = parse(params)?;
             let core = core.clone();
             // Finishes even if this connection drops, so a move is never left half recorded.
@@ -1204,80 +1054,6 @@ async fn call(
             format!("Unknown RPC method: {method}"),
         )),
     }
-}
-
-fn settings_for(client: &Client, mut settings: Settings) -> Settings {
-    if client.remote() {
-        for env in settings
-            .agents
-            .values_mut()
-            .map(|a| &mut a.env)
-            .chain(settings.custom_acp_agents.iter_mut().map(|a| &mut a.env))
-        {
-            env.values_mut().for_each(|value| *value = "***".into());
-        }
-    }
-    settings
-}
-
-fn management_patch(patch: &Value) -> bool {
-    patch.as_object().is_some_and(|fields| {
-        fields.iter().all(|(key, value)| match key.as_str() {
-            "idleReleaseMinutes" => value.is_u64(),
-            "notifications" => value.is_object(),
-            "systemPrompt" => value.is_string() || value.is_null(),
-            "commitMessageAgent" => value.is_string() || value.is_null(),
-            "agents" => value.as_object().is_some_and(|agents| {
-                agents.values().all(|agent| {
-                    agent
-                        .as_object()
-                        .is_some_and(|options| options.len() == 1 && agent["enabled"].is_boolean())
-                })
-            }),
-            _ => false,
-        })
-    })
-}
-
-#[test]
-fn management_never_accepts_launch_configuration() {
-    use serde_json::json;
-    assert!(management_patch(
-        &json!({"agents":{"test":{"enabled":true}}})
-    ));
-    assert!(!management_patch(
-        &json!({"agents":{"test":{"enabled":true,"env":{}}}})
-    ));
-    assert!(!management_patch(&json!({"agents":{"test":null}})));
-    assert!(!management_patch(&json!({"customAcpAgents":[]})));
-    assert!(management_patch(&json!({"systemPrompt":"be concise"})));
-    assert!(management_patch(&json!({"systemPrompt":null})));
-    assert!(!management_patch(&json!({"systemPrompt":123})));
-    assert!(management_patch(&json!({"commitMessageAgent":"qoder-cn"})));
-    assert!(management_patch(&json!({"commitMessageAgent":null})));
-    assert!(!management_patch(&json!({"commitMessageAgent":123})));
-    assert!(!management_patch(
-        &json!({"idleReleaseMinutes":5, "port":5})
-    ));
-}
-
-fn checked_cwd(state: &HttpState, cwd: &str) -> Result<String> {
-    Ok(remote_path(state, Path::new(cwd))?
-        .to_string_lossy()
-        .into_owned())
-}
-
-fn workspace_cwd(state: &HttpState, client: &Client, cwd: &str) -> Result<PathBuf> {
-    let path = Path::new(cwd);
-    if client.remote() {
-        remote_path(state, path)
-    } else {
-        Ok(path.to_owned())
-    }
-}
-
-fn remote_path(state: &HttpState, path: &Path) -> Result<PathBuf> {
-    project_directory(path, &state.core.remote_allowed_projects()?)
 }
 
 fn parse<T: DeserializeOwned>(params: Value) -> Result<T> {

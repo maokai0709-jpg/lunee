@@ -41,22 +41,7 @@ pub fn strip_handoff_summary(text: &str) -> &str {
 
 pub fn prompt_title(text: &str) -> String {
     let text = strip_handoff_summary(text);
-    let mut in_fence = false;
-    let mut candidate = None;
-    for raw in text.lines() {
-        let trimmed = raw.trim();
-        if trimmed.starts_with("```") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence || trimmed.is_empty() || trimmed.starts_with('>') {
-            continue;
-        }
-        candidate = Some(trimmed);
-        break;
-    }
-    let line = candidate.unwrap_or_else(|| text.trim().lines().next().unwrap_or_default());
-    let line = line.trim_start_matches('#').trim_start();
+    let line = plain_title(title_line(text));
     let mut title = String::new();
     let mut chars = 0usize;
     for word in line.split_whitespace() {
@@ -83,6 +68,233 @@ pub fn prompt_title(text: &str) -> String {
     } else {
         title
     }
+}
+
+/// The first line of a message as a title of at most `max_chars`, without its Markdown marks.
+pub fn derived_title(text: &str, max_chars: usize) -> String {
+    let text = strip_handoff_summary(text);
+    let title: String = plain_title(title_line(text))
+        .chars()
+        .take(max_chars)
+        .collect();
+    if title.is_empty() {
+        text.trim().chars().take(max_chars).collect()
+    } else {
+        title
+    }
+}
+
+/// The first line that says something: not quoted and not inside a code block.
+fn title_line(text: &str) -> &str {
+    let mut in_fence = false;
+    for raw in text.lines() {
+        let trimmed = raw.trim();
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence || trimmed.is_empty() || trimmed.starts_with('>') {
+            continue;
+        }
+        return trimmed;
+    }
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("```"))
+        .unwrap_or_default()
+}
+
+/// `line` without the Markdown marks a title would show as symbols.
+fn plain_title(line: &str) -> String {
+    let mut line = line.trim();
+    while let Some(rest) = strip_block_mark(line) {
+        line = rest.trim_start();
+    }
+    let mut code = Vec::new();
+    let mut text = String::new();
+    let mut parts = line.split('`').peekable();
+    let mut inside = false;
+    while let Some(part) = parts.next() {
+        if inside && parts.peek().is_some() {
+            text.push('\u{1}');
+            code.push(part);
+        } else {
+            if inside {
+                text.push('`');
+            }
+            text.push_str(part);
+        }
+        inside = !inside;
+    }
+    let text = strip_links(&text);
+    let text = strip_pairs(&text, "**");
+    let text = strip_pairs(&text, "~~");
+    let text = strip_emphasis(&text);
+    let mut code = code.into_iter();
+    let mut plain = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\u{1}' => plain.push_str(code.next().unwrap_or_default()),
+            c => plain.push(c),
+        }
+    }
+    plain
+}
+
+fn strip_block_mark(line: &str) -> Option<&str> {
+    let marked = |rest: &'_ str| rest.starts_with(char::is_whitespace);
+    let hashes = line.len() - line.trim_start_matches('#').len();
+    if (1..=6).contains(&hashes) && marked(&line[hashes..]) {
+        return Some(&line[hashes..]);
+    }
+    if let Some(rest) = line.strip_prefix('>') {
+        return Some(rest);
+    }
+    if let Some(rest) = line
+        .strip_prefix(['-', '*', '+'])
+        .filter(|rest| marked(rest))
+    {
+        return Some(rest);
+    }
+    let digits = line.len() - line.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    if (1..=9).contains(&digits) {
+        if let Some(rest) = line[digits..]
+            .strip_prefix(['.', ')'])
+            .filter(|rest| marked(rest))
+        {
+            return Some(rest);
+        }
+    }
+    ["[ ]", "[x]", "[X]"]
+        .iter()
+        .find_map(|task| line.strip_prefix(task).filter(|rest| marked(rest)))
+}
+
+fn strip_links(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(close) = rest.find("](") {
+        let link = opening_bracket(&rest[..close]).zip(rest[close + 2..].find(')'));
+        let Some((open, end)) = link else {
+            plain.push_str(&rest[..close + 2]);
+            rest = &rest[close + 2..];
+            continue;
+        };
+        let before = &rest[..open];
+        plain.push_str(before.strip_suffix('!').unwrap_or(before));
+        plain.push_str(&rest[open + 1..close]);
+        rest = &rest[close + 3 + end..];
+    }
+    plain.push_str(rest);
+    plain
+}
+
+fn opening_bracket(head: &str) -> Option<usize> {
+    let mut depth = 0;
+    for (at, c) in head.char_indices().rev() {
+        match c {
+            ']' => depth += 1,
+            '[' if depth > 0 => depth -= 1,
+            '[' => {
+                let indexes = head[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+                return (!indexes).then_some(at);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn strip_pairs(text: &str, mark: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find(mark) {
+        let body = &rest[open + mark.len()..];
+        let Some(close) = body.find(mark).filter(|&at| {
+            at > 0
+                && !body.starts_with(char::is_whitespace)
+                && !body[..at].ends_with(char::is_whitespace)
+        }) else {
+            break;
+        };
+        plain.push_str(&rest[..open]);
+        plain.push_str(&body[..close]);
+        rest = &body[close + mark.len()..];
+    }
+    plain.push_str(rest);
+    plain
+}
+
+fn strip_emphasis(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let word = |at: Option<&char>| at.is_some_and(char::is_ascii_alphanumeric);
+    let space = |at: Option<&char>| at.is_none_or(|c| c.is_whitespace());
+    let mut drop = vec![false; chars.len()];
+    let mut at = 0;
+    while at < chars.len() {
+        let opens = chars[at] == '*'
+            && !word(at.checked_sub(1).and_then(|before| chars.get(before)))
+            && !space(chars.get(at + 1))
+            && chars.get(at + 1) != Some(&'*');
+        let close = opens
+            .then(|| {
+                (at + 2..chars.len()).find(|&end| {
+                    chars[end] == '*' && !space(chars.get(end - 1)) && !word(chars.get(end + 1))
+                })
+            })
+            .flatten();
+        match close {
+            Some(end) => {
+                drop[at] = true;
+                drop[end] = true;
+                at = end + 1;
+            }
+            None => at += 1,
+        }
+    }
+    chars
+        .into_iter()
+        .zip(drop)
+        .filter_map(|(c, drop)| (!drop).then_some(c))
+        .collect()
+}
+
+#[test]
+fn titles_drop_markdown_marks() {
+    for (message, title) in [
+        (
+            "- [ ] **Fix** the `login_flow` bug",
+            "Fix the login_flow bug",
+        ),
+        ("1. ~~old~~ *new* plan", "old new plan"),
+        (
+            "See [the docs](https://x.test/a) and ![shot](a.png)",
+            "See the docs and shot",
+        ),
+        ("### 修复**导出**按钮", "修复导出按钮"),
+        (
+            "[Bug] crash, see [log](x) and [see [1]](y)",
+            "[Bug] crash, see log and see [1]",
+        ),
+        (
+            "Fix handlers[name](event) in [1] ](2)",
+            "Fix handlers[name](event) in [1] ](2)",
+        ),
+        ("请看[文档](https://x.test)和 [a](b", "请看文档和 [a](b"),
+        (
+            "Lint *.rs and *.ts files, 2 * 3",
+            "Lint *.rs and *.ts files, 2 * 3",
+        ),
+        (
+            "Why does `a ** b` fail for #123?",
+            "Why does a ** b fail for #123?",
+        ),
+        ("#123 is broken", "#123 is broken"),
+        ("unclosed `tick and **bold", "unclosed `tick and **bold"),
+    ] {
+        assert_eq!(derived_title(message, 100), title, "{message}");
+    }
+    assert_eq!(derived_title("```\ncode\n```", 100), "code");
 }
 
 #[test]
@@ -605,6 +817,10 @@ pub trait Agent: Send + Sync + 'static {
     async fn list_without_runtime(&self) -> Result<Option<SessionPage>> {
         Ok(None)
     }
+    /// Whether a background indexer may use read() without changing the session lifecycle.
+    fn background_replay(&self) -> bool {
+        true
+    }
     /// Read stored items without creating a live Lunee session.
     async fn read(&self, native_id: &str, cwd: Option<&Path>) -> Result<Transcript>;
     async fn read_without_runtime(&self, _native_id: &str) -> Result<Option<Transcript>> {
@@ -899,7 +1115,8 @@ pub fn clean_title(text: &str) -> Option<String> {
         .or_else(|| line.strip_prefix("标题："))
         .unwrap_or(line)
         .trim();
-    let mut line = line;
+    let line = plain_title(line);
+    let mut line = line.as_str();
     loop {
         let next = line
             .trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '*' | '“' | '”' | '「' | '」'))
@@ -931,6 +1148,11 @@ pub trait Session: Send + Sync + 'static {
     }
     fn can_send_during_turn(&self, _content: &[ContentBlock], awaiting_input: bool) -> bool {
         !awaiting_input
+    }
+    /// Whether the agent can attach this session again once it is released. A session that cannot
+    /// is only ever released by the user.
+    fn resumable(&self) -> bool {
+        true
     }
     async fn send(&self, content: Vec<ContentBlock>) -> Result<()>;
     async fn interrupt(&self) -> Result<()>;

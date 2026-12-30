@@ -3,4 +3,4 @@
 /**
  * A user-defined ACP agent: any command that speaks ACP on stdio.
  */
-export type CustomAcpAgent = { id: string, name: string, command: string, args: Array<string>, env: { [key in string]: string }, };
+export type CustomAcpAgent = { id: string, name: string, command: string, args: Array<string>, env: { [key in string]: string }, icon?: string | null, };

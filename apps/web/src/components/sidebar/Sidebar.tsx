@@ -421,9 +421,113 @@ function moveProjectBy(key: string, delta: -1 | 1) {
   moveProjectTo(key, neighbor, delta === 1);
 }
 
-let draggedProjectKey: string | null = null;
+interface ProjectDragState {
+  key: string;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  active: boolean;
+  target: string | null;
+  after: boolean;
+}
+
+type ProjectDragListener = (state: { dragged: string | null; target: string | null; after: boolean }) => void;
+
+let projectDrag: ProjectDragState | null = null;
+let suppressProjectClick = false;
+const projectDragListeners = new Set<ProjectDragListener>();
 /** Project folders currently listed in the sidebar, in display order (kept by VirtualRows). */
 let visibleProjectKeys: string[] = [];
+
+function notifyProjectDrag() {
+  const snapshot =
+    projectDrag && projectDrag.active
+      ? { dragged: projectDrag.key, target: projectDrag.target, after: projectDrag.after }
+      : { dragged: null, target: null, after: false };
+  for (const listener of projectDragListeners) listener(snapshot);
+}
+
+function findProjectDropTarget(clientY: number, draggedKey: string): { target: string; after: boolean } | null {
+  const nodes = [...document.querySelectorAll<HTMLElement>("[data-project-key]")].filter(
+    (node) => node.dataset.projectKey,
+  );
+  if (nodes.length === 0) return null;
+  const rects = nodes
+    .map((node) => ({ key: node.dataset.projectKey!, rect: node.getBoundingClientRect() }))
+    .sort((a, b) => a.rect.top - b.rect.top);
+  let pick: { target: string; after: boolean } | null = null;
+  for (const item of rects) {
+    const mid = item.rect.top + item.rect.height / 2;
+    if (clientY < mid) {
+      pick = { target: item.key, after: false };
+      break;
+    }
+    pick = { target: item.key, after: true };
+  }
+  if (!pick || pick.target === draggedKey) return null;
+  return pick;
+}
+
+function finishProjectDrag(commit: boolean) {
+  const current = projectDrag;
+  projectDrag = null;
+  window.removeEventListener("pointermove", handleProjectPointerMove);
+  window.removeEventListener("pointerup", handleProjectPointerUp);
+  window.removeEventListener("pointercancel", handleProjectPointerCancel);
+  if (current?.active) {
+    document.body.style.userSelect = "";
+    suppressProjectClick = true;
+    setTimeout(() => {
+      suppressProjectClick = false;
+    }, 0);
+    if (commit && current.target && current.target !== current.key) {
+      moveProjectTo(current.key, current.target, current.after);
+    }
+  }
+  notifyProjectDrag();
+}
+
+function handleProjectPointerMove(event: PointerEvent) {
+  if (!projectDrag || event.pointerId !== projectDrag.pointerId) return;
+  const dx = event.clientX - projectDrag.startX;
+  const dy = event.clientY - projectDrag.startY;
+  if (!projectDrag.active) {
+    if (Math.hypot(dx, dy) < 5) return;
+    projectDrag.active = true;
+    document.body.style.userSelect = "none";
+  }
+  const hit = findProjectDropTarget(event.clientY, projectDrag.key);
+  projectDrag.target = hit?.target ?? null;
+  projectDrag.after = hit?.after ?? false;
+  notifyProjectDrag();
+}
+
+function handleProjectPointerUp(event: PointerEvent) {
+  if (!projectDrag || event.pointerId !== projectDrag.pointerId) return;
+  finishProjectDrag(true);
+}
+
+function handleProjectPointerCancel(event: PointerEvent) {
+  if (!projectDrag || event.pointerId !== projectDrag.pointerId) return;
+  finishProjectDrag(false);
+}
+
+function startProjectPointerDrag(key: string, event: React.PointerEvent) {
+  if (event.button !== 0 || !event.isPrimary) return;
+  if (projectDrag) finishProjectDrag(false);
+  projectDrag = {
+    key,
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    active: false,
+    target: null,
+    after: false,
+  };
+  window.addEventListener("pointermove", handleProjectPointerMove);
+  window.addEventListener("pointerup", handleProjectPointerUp);
+  window.addEventListener("pointercancel", handleProjectPointerCancel);
+}
 
 function ProjectMenuItems({ project, onArchive, onRemove, onScripts }: { project: Pick<Project, "path" | "name" | "exists" | "pinned" | "hidden" | "scripts">; onArchive: () => void; onRemove: () => void; onScripts: () => void }) {
   const projectKey = normalize(project.path);
@@ -512,6 +616,17 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
   const [dropEdge, setDropEdge] = useState<"before" | "after" | null>(null);
   const [dragging, setDragging] = useState(false);
   const projectKey = normalize(project.path);
+  useEffect(() => {
+    if (!project.path) return;
+    const listener: ProjectDragListener = (state) => {
+      setDragging(state.dragged === projectKey);
+      setDropEdge(state.target === projectKey ? (state.after ? "after" : "before") : null);
+    };
+    projectDragListeners.add(listener);
+    return () => {
+      projectDragListeners.delete(listener);
+    };
+  }, [project.path, projectKey]);
   const archive = async (threadIds?: string[]) => {
     if (archiving) return;
     setArchiving(true);
@@ -564,24 +679,6 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
     <div
       className={cn("group/project-folder relative pt-2", dragging && "opacity-50")}
       data-project-key={real ? projectKey : undefined}
-      onDragOver={(event) => {
-        if (!real || !draggedProjectKey || draggedProjectKey === projectKey) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "move";
-        const rect = event.currentTarget.getBoundingClientRect();
-        setDropEdge(event.clientY < rect.top + rect.height / 2 ? "before" : "after");
-      }}
-      onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropEdge(null);
-      }}
-      onDrop={(event) => {
-        if (!real || !draggedProjectKey) return;
-        event.preventDefault();
-        const rect = event.currentTarget.getBoundingClientRect();
-        moveProjectTo(draggedProjectKey, projectKey, event.clientY >= rect.top + rect.height / 2);
-        draggedProjectKey = null;
-        setDropEdge(null);
-      }}
     >
       {dropEdge ? (
         <span
@@ -596,18 +693,14 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
         <button
           type="button"
           aria-expanded={!collapsed}
-          draggable={real}
-          onDragStart={(event) => {
-            draggedProjectKey = projectKey;
-            event.dataTransfer.effectAllowed = "move";
-            event.dataTransfer.setData("text/plain", project.path);
-            setDragging(true);
+          onPointerDown={real ? (event) => startProjectPointerDrag(projectKey, event) : undefined}
+          onClick={() => {
+            if (suppressProjectClick) {
+              suppressProjectClick = false;
+              return;
+            }
+            actions.toggleProject(project.path, collapsed);
           }}
-          onDragEnd={() => {
-            draggedProjectKey = null;
-            setDragging(false);
-          }}
-          onClick={() => actions.toggleProject(project.path, collapsed)}
           title={project.path || undefined}
           className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-sidebar-row-hover"
         >
@@ -1432,7 +1525,7 @@ export function SidebarContent() {
     if (groups.pinnedThreads.length > 0) {
       out.push({ kind: "heading", key: "h:pinned", heading: "pinned", count: groups.pinnedThreads.length });
       for (const thread of groups.pinnedThreads) {
-        pushThread(thread, "pinned", isQuickChatFolder(thread.cwd, projects, app) ? t("sidebar.quickChats") : basename(thread.cwd) || undefined);
+        pushThread(thread, "pinned", isQuickChatFolder(thread.cwd, projects, app) ? undefined : basename(thread.cwd) || undefined);
       }
     }
 
@@ -1586,7 +1679,7 @@ export function SidebarContent() {
         const expanded = !!expandedMore["\u0000archived"];
         const limit = expanded ? groups.archivedShelf.length : Math.max(PAGE * 2, groups.archivedShelf.findIndex((th) => th.id === activeId) + 1);
         for (const thread of groups.archivedShelf.slice(0, limit)) {
-          pushThread(thread, "archived", isQuickChatFolder(thread.cwd, projects, app) ? t("sidebar.quickChats") : basename(thread.cwd) || undefined);
+          pushThread(thread, "archived", isQuickChatFolder(thread.cwd, projects, app) ? undefined : basename(thread.cwd) || undefined);
         }
         const hidden = groups.archivedShelf.length - Math.min(limit, groups.archivedShelf.length);
         if (hidden > 0 || expanded) out.push({ kind: "more", key: "m:archived", path: "\u0000archived", hidden, remote: 0, expanded, flat: true });

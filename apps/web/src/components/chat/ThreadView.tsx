@@ -603,6 +603,7 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
         <AgentModelPicker
           agents={pickerAgents.length > 0 ? pickerAgents : agents}
           activeAgentId={activeAgentId}
+          activeOptions={activeOptions}
           activeModelOption={activeModelOption}
           activeModelValue={pendingSwitch ? pendingSwitch.modelValue : activeModelOption?.currentValue}
           activeModelLabel={pendingSwitch?.modelLabel}
@@ -610,14 +611,38 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
           disabled={running}
           switchedBadge={!!pendingSwitch}
           onSelect={(selection) => {
+            const changes = selection.optionChanges;
             if (selection.agentId === summary.agentId) {
               setPendingSwitch(null);
               const modelOpt = thread.options.find((o) => o.category === "model" || o.id === selection.modelOptionId);
+              const applyChanges = () => {
+                if (!changes) return;
+                for (const [optId, optVal] of Object.entries(changes)) {
+                  const targetOpt = thread.options.find((o) => o.id === optId);
+                  if (targetOpt && optVal !== targetOpt.currentValue) {
+                    void actions.setOption(summary.id, targetOpt.id, optVal).then((applied) => {
+                      if (!applied) return;
+                      rememberAgentOption(
+                        summary.agentId,
+                        realProjectCwd,
+                        targetOpt,
+                        optVal,
+                        undefined,
+                        selection.modelValue ?? modelOpt?.currentValue,
+                        bypassMemoryScope,
+                      );
+                    });
+                  }
+                }
+              };
               if (modelOpt && selection.modelValue && selection.modelValue !== modelOpt.currentValue) {
                 void actions.setOption(summary.id, modelOpt.id, selection.modelValue).then((applied) => {
                   if (!applied) return;
                   rememberAgentOption(summary.agentId, realProjectCwd, modelOpt, selection.modelValue!, undefined, selection.modelValue, bypassMemoryScope);
+                  applyChanges();
                 });
+              } else {
+                applyChanges();
               }
               return;
             }
@@ -626,7 +651,7 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
               modelOptionId: selection.modelOptionId,
               modelValue: selection.modelValue,
               modelLabel: selection.modelLabel,
-              overrides: {},
+              overrides: changes ? { ...changes } : {},
             });
             void loadAgentOptions(selection.agentId, summary.cwd, { revision: optionsRevision[selection.agentId] ?? 0 });
           }}
@@ -648,7 +673,7 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
       }}
       onSideQuestion={sideQuestion ? (question) => {
         actions.openSideDrawer();
-        if (question) actions.askSide(summary.id, question);
+        return !question || actions.askSide(summary.id, question);
       } : undefined}
       onSubmit={async (content) => {
         if (pendingSwitch) {

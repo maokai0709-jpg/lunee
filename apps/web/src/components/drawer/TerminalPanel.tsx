@@ -6,10 +6,46 @@ import { useEffect, useRef, useState } from "react";
 import { client } from "~/api/client";
 import type { TerminalCreateResult } from "~/api/types";
 import { useT } from "~/i18n";
+import { preferredMode, usePrefs } from "~/state/prefs";
 import { subscribeTerminal } from "~/state/terminalBus";
 import { errorMessage, toast } from "~/state/toast";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger, Tip } from "../ui/overlay";
+
+function terminalTheme(isDark: boolean) {
+  if (isDark) {
+    return {
+      background: "rgba(0, 0, 0, 0)",
+      foreground: "#e4e4e7",
+      cursor: "#e4e4e7",
+      cursorAccent: "#18181b",
+      selectionBackground: "rgba(99, 160, 255, 0.28)",
+    };
+  }
+  return {
+    background: "rgba(0, 0, 0, 0)",
+    foreground: "#18181b",
+    cursor: "#18181b",
+    cursorAccent: "#ffffff",
+    selectionBackground: "rgba(37, 99, 235, 0.18)",
+    black: "#18181b",
+    red: "#cf222e",
+    green: "#116329",
+    yellow: "#9a6700",
+    blue: "#0969da",
+    magenta: "#8250df",
+    cyan: "#1b7c83",
+    white: "#6e7781",
+    brightBlack: "#57606a",
+    brightRed: "#a40e26",
+    brightGreen: "#1a7f37",
+    brightYellow: "#bf8700",
+    brightBlue: "#218bff",
+    brightMagenta: "#a475f9",
+    brightCyan: "#3192aa",
+    brightWhite: "#8c959f",
+  };
+}
 
 export function TerminalPanel({
   cwd,
@@ -29,6 +65,12 @@ export function TerminalPanel({
   onTitleChange?: (title: string) => void;
 }) {
   const t = useT();
+  const theme = usePrefs((s) => s.theme);
+  const systemDark = usePrefs((s) => s.systemDark);
+  const isDark = preferredMode(theme, systemDark) === "dark";
+  const isDarkRef = useRef(isDark);
+  isDarkRef.current = isDark;
+  const termRef = useRef<Terminal | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [shells, setShells] = useState<string[]>([]);
   const [selectedShell, setSelectedShell] = useState<string>(initialShell ?? "");
@@ -58,15 +100,13 @@ export function TerminalPanel({
   useEffect(() => {
     if (!cwd || !containerRef.current) return;
     const term = new Terminal({
+      allowTransparency: true,
       cursorBlink: true,
       fontSize: 12.5,
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-      theme: {
-        background: "#111214",
-        foreground: "#e4e4e7",
-        cursor: "#e4e4e7",
-      },
+      theme: terminalTheme(isDarkRef.current),
     });
+    termRef.current = term;
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(containerRef.current);
@@ -161,16 +201,21 @@ export function TerminalPanel({
           .catch(() => undefined);
       }
       term.dispose();
+      if (termRef.current === term) termRef.current = null;
     };
   }, [cwd, selectedShell, restartKey]);
+
+  useEffect(() => {
+    if (termRef.current) termRef.current.options.theme = terminalTheme(isDark);
+  }, [isDark]);
 
   if (!cwd) {
     return <p className="px-4 py-8 text-center text-sm text-muted-foreground">{t("changes.noFolder")}</p>;
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-[#111214] text-zinc-200">
-      <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-background px-2.5 py-1 text-foreground">
+    <div className="flex min-h-0 flex-1 flex-col bg-transparent text-foreground">
+      <div className="flex items-center justify-between gap-2 border-b bg-muted/20 px-2.5 py-1 text-foreground">
         <div className="flex min-w-0 items-center gap-1.5 text-xs">
           <TerminalSquareIcon className="size-3.5 text-muted-foreground" />
           <span className="truncate font-mono text-[11px]">{info?.shell || selectedShell || "Shell"}</span>
@@ -217,7 +262,7 @@ export function TerminalPanel({
           </Tip>
         </div>
       </div>
-      <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden p-1.5" />
+      <div ref={containerRef} className="lunee-term-host min-h-0 flex-1 overflow-hidden p-1.5" />
     </div>
   );
 }

@@ -1,8 +1,8 @@
 # Remote access
 
-The computer running Lunee hosts every agent session. Open **Settings → Remote access** on the host and pick a connection method. Paired browsers can browse threads, send or steer prompts, answer approval requests, view read-only diffs and files inside known project folders, and remove a manually added project that has no sessions.
+The computer running Lunee hosts every agent session. Open **Settings → Remote access** on the host and pick a connection method. A paired device is fully trusted: it has the same access to the host as the local desktop, including every file, terminals, settings and saved agent environment variables.
 
-Agent sign-in, launch configuration, external apps, voice model setup and managing pairings stay on the host. On a headless host, do them [through an SSH tunnel](#managing-a-headless-host). See [SECURITY.md](../SECURITY.md) for the full boundary list.
+Actions that open something, such as external apps, happen on the host's own screen. See [SECURITY.md](../SECURITY.md) for the full scope.
 
 ## Basics
 
@@ -64,11 +64,11 @@ To keep the desktop app on a fixed loopback port across restarts, set `"port": 4
 
 In **Settings → Remote access → Connect to another Lunee host**, enter the trusted host's HTTPS address, including its port. Omit the pairing code, URL path and any credentials. Click **Connect** and enter the pairing code in the separate window. Your local window stays open. Recent addresses are suggested on this device. The remote page has no access to the local desktop commands.
 
-For regular chat, use **Pair a device**. To allow more access, on the host expand **Host management** under pairing and deliberately generate a management code. Give it only to a trusted device. It can browse host directories, add projects, enable or disable agents and change idle time and notifications. Adding a project makes it available to **all** paired devices. Management requires HTTPS. Existing pairings keep their original permissions. To change permissions, revoke the pairing and pair again with a new code.
+Use **Pair a device** on the host to create a code. Every pairing grants full access, including those made before this applied, so give codes only to devices you trust and revoke any you no longer use.
 
 ## Managing a headless host
 
-A browser on the host's own loopback address counts as the computer running Lunee, so an SSH tunnel to the port given to `lunee serve --port` gives a laptop the host-only actions as well:
+A browser on the host's own loopback address counts as the computer running Lunee, so an SSH tunnel to the port given to `lunee serve --port` gives a laptop the same access without pairing:
 
 ```sh
 ssh -L 47600:127.0.0.1:47600 you@host

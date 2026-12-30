@@ -30,16 +30,12 @@ export function formatContextCompact(tokens: number): string {
   return String(tokens);
 }
 
-export function inferDefaultContextWindow(modelValue?: string | null, agentId?: string | null): number {
+export function inferDefaultContextWindow(modelValue?: string | null, _agentId?: string | null): number {
   const m = (modelValue ?? "").toLowerCase();
-  const a = (agentId ?? "").toLowerCase();
-  if (m.includes("[1m]") || m.includes("1m") || m.includes("gemini") || m.includes("minimax")) {
+  if (m.includes("[1m]")) {
     return 1_000_000;
   }
-  if (m.includes("gpt-5") || m.includes("codex") || a === "codex") {
-    return 400_000;
-  }
-  return 200_000;
+  return 0;
 }
 
 export function useEffectiveContextWindow({
@@ -146,7 +142,7 @@ export function ContextWindowPicker({
       <MenuPopup side="top" align="start" className="w-52">
         {CONTEXT_WINDOW_PRESETS.map((preset) => {
           const active = selectedOverride === preset.value;
-          const title = preset.value === 0 ? `${t("context.auto")} (${buttonLabel})` : preset.label;
+          const title = preset.value === 0 ? (effectiveWindow > 0 ? `${t("context.auto")} (${buttonLabel})` : t("context.auto")) : preset.label;
           return (
             <MenuItem
               key={preset.value}

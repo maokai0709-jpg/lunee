@@ -211,6 +211,194 @@ fn shared_tab_groups(state: &State) -> Option<serde_json::Value> {
         .or_else(|| first_non_empty_tab_groups(&state.prefs))
 }
 
+fn tab_groups_has_inactive(
+    value: &serde_json::Value,
+    existing: Option<&serde_json::Value>,
+    threads: &BTreeMap<String, ThreadOverlay>,
+) -> bool {
+    let is_inactive = |id: &str| {
+        threads
+            .get(id)
+            .is_some_and(|overlay| overlay.archived == Some(true) || overlay.deleted)
+    };
+    let in_existing = |id: &str| {
+        existing
+            .and_then(serde_json::Value::as_object)
+            .is_some_and(|map| {
+                map.iter().any(|(root, group)| {
+                    root == id
+                        || group
+                            .get("tabs")
+                            .and_then(serde_json::Value::as_array)
+                            .is_some_and(|tabs| tabs.iter().any(|t| t.as_str() == Some(id)))
+                })
+            })
+    };
+    let Some(map) = value.as_object() else {
+        return false;
+    };
+    for (root, group) in map {
+        if is_inactive(root) && !in_existing(root) {
+            return true;
+        }
+        if let Some(tabs) = group.get("tabs").and_then(serde_json::Value::as_array) {
+            if tabs
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .any(|id| is_inactive(id) && !in_existing(id))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn prune_inactive_tab_groups(
+    value: &mut serde_json::Value,
+    threads: &BTreeMap<String, ThreadOverlay>,
+) -> bool {
+    let is_inactive = |id: &str| {
+        threads
+            .get(id)
+            .is_some_and(|overlay| overlay.archived == Some(true) || overlay.deleted)
+    };
+    let Some(map) = value.as_object_mut() else {
+        return false;
+    };
+    let mut changed = false;
+    let mut next = serde_json::Map::with_capacity(map.len());
+    for (root, mut group) in std::mem::take(map) {
+        if is_inactive(&root) {
+            changed = true;
+            continue;
+        }
+        if let Some(obj) = group.as_object_mut() {
+            if let Some(tabs) = obj
+                .get_mut("tabs")
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                let before = tabs.len();
+                tabs.retain(|tab| tab.as_str().is_some_and(|id| !is_inactive(id)));
+                if tabs.len() != before {
+                    changed = true;
+                }
+            }
+            if obj
+                .get("activeId")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(is_inactive)
+            {
+                obj.insert("activeId".into(), serde_json::Value::String(root.clone()));
+                changed = true;
+            }
+        }
+        let tab_len = group
+            .get("tabs")
+            .and_then(serde_json::Value::as_array)
+            .map_or(0, Vec::len);
+        if tab_len <= 1 {
+            changed = true;
+            continue;
+        }
+        next.insert(root, group);
+    }
+    *map = next;
+    changed
+}
+
+fn sync_tab_groups_to_prefs(state: &mut State, shared: &serde_json::Value) {
+    for entry in state.prefs.values_mut() {
+        if let Some(map) = entry.as_object_mut() {
+            map.insert("tabGroups".into(), shared.clone());
+        }
+    }
+}
+
+fn replace_thread_in_tab_groups_value(
+    value: &mut serde_json::Value,
+    old_id: &str,
+    new_id: &str,
+) -> bool {
+    let Some(map) = value.as_object_mut() else {
+        return false;
+    };
+    let mut changed = false;
+    let mut next = serde_json::Map::with_capacity(map.len());
+    for (root_key, mut group) in std::mem::take(map) {
+        let mut target_root = root_key;
+        if target_root == old_id {
+            target_root = new_id.to_owned();
+            changed = true;
+        }
+        if let Some(group_obj) = group.as_object_mut() {
+            if let Some(tabs) = group_obj
+                .get_mut("tabs")
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                let mut deduped = Vec::with_capacity(tabs.len());
+                for tab in tabs.drain(..) {
+                    let mapped = if tab.as_str() == Some(old_id) {
+                        changed = true;
+                        serde_json::Value::String(new_id.to_owned())
+                    } else {
+                        tab
+                    };
+                    if !deduped.contains(&mapped) {
+                        deduped.push(mapped);
+                    } else {
+                        changed = true;
+                    }
+                }
+                *tabs = deduped;
+            }
+            if group_obj
+                .get("activeId")
+                .and_then(serde_json::Value::as_str)
+                == Some(old_id)
+            {
+                group_obj.insert(
+                    "activeId".into(),
+                    serde_json::Value::String(new_id.to_owned()),
+                );
+                changed = true;
+            }
+        }
+        let tab_len = group
+            .get("tabs")
+            .and_then(serde_json::Value::as_array)
+            .map_or(0, Vec::len);
+        if tab_len <= 1 {
+            if tab_len > 0 || changed {
+                changed = true;
+            }
+            continue;
+        }
+        if let Some(existing) = next
+            .get_mut(&target_root)
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            if let (Some(dst_tabs), Some(src_tabs)) = (
+                existing
+                    .get_mut("tabs")
+                    .and_then(serde_json::Value::as_array_mut),
+                group.get("tabs").and_then(serde_json::Value::as_array),
+            ) {
+                for tab in src_tabs {
+                    if !dst_tabs.contains(tab) {
+                        dst_tabs.push(tab.clone());
+                    }
+                }
+            }
+            changed = true;
+        } else {
+            next.insert(target_root, group);
+        }
+    }
+    *map = next;
+    changed
+}
+
 impl Home {
     pub fn discover() -> Result<Self> {
         let user_home =
@@ -227,7 +415,7 @@ impl Home {
         let actual_root = fs::canonicalize(&root).map_err(internal)?;
         let directory_lock = directory_lock(&actual_root)?;
         #[cfg(unix)]
-        tighten(&actual_root).map_err(internal)?;
+        tighten_root(&actual_root).map_err(internal)?;
         for name in ["raw", "logs", "side"] {
             let path = root.join(name);
             private_dir(&path).map_err(internal)?;
@@ -268,6 +456,9 @@ impl Home {
                 device.token_hash = device_token_hash(&device.token_hash);
                 changed = true;
             }
+        }
+        if let Some(groups) = state.tab_groups.as_mut() {
+            changed |= prune_inactive_tab_groups(groups, &state.threads);
         }
         if changed {
             write(&state_path, &state)?;
@@ -588,7 +779,8 @@ impl Home {
             if state.tab_groups.is_none() {
                 state.tab_groups = existing_shared.clone();
             }
-            if let Some(next_groups) = prefs.get("tabGroups").cloned() {
+            let mut shared_changed = false;
+            if let Some(mut next_groups) = prefs.get("tabGroups").cloned() {
                 let next_is_empty = next_groups.as_object().is_some_and(|map| map.is_empty());
                 let keep_shared = prev_groups.is_none()
                     && next_is_empty
@@ -596,12 +788,24 @@ impl Home {
                         .as_ref()
                         .and_then(serde_json::Value::as_object)
                         .is_some_and(|map| !map.is_empty());
-                if !keep_shared && prev_groups.as_ref() != Some(&next_groups) {
+                let stale_inactive = tab_groups_has_inactive(
+                    &next_groups,
+                    state.tab_groups.as_ref(),
+                    &state.threads,
+                );
+                if !keep_shared && !stale_inactive && prev_groups.as_ref() != Some(&next_groups) {
+                    prune_inactive_tab_groups(&mut next_groups, &state.threads);
                     state.tab_groups = Some(next_groups);
+                    shared_changed = true;
                 }
             }
-            if let (Some(shared), Some(map)) = (state.tab_groups.clone(), prefs.as_object_mut()) {
-                map.insert("tabGroups".into(), shared);
+            if let Some(shared) = state.tab_groups.clone() {
+                if shared_changed {
+                    sync_tab_groups_to_prefs(state, &shared);
+                }
+                if let Some(map) = prefs.as_object_mut() {
+                    map.insert("tabGroups".into(), shared);
+                }
             }
             state.prefs.insert(device_id.into(), prefs);
         })
@@ -764,6 +968,52 @@ impl Home {
         Ok(())
     }
 
+    /// Migrates thread overlay and shared tab groups from an ephemeral local session id to its
+    /// canonical id returned by the agent's session list. Returns true when tab groups changed.
+    pub(crate) fn rekey_thread(&self, old_id: &str, new_id: &str) -> Result<bool> {
+        if old_id == new_id {
+            return Ok(false);
+        }
+        self.change_state(|state| {
+            if let Some(src) = state.threads.remove(old_id) {
+                let dst = state.threads.entry(new_id.to_owned()).or_default();
+                if dst.title.is_none() {
+                    dst.title = src.title;
+                }
+                if dst.title_base.is_none() {
+                    dst.title_base = src.title_base;
+                }
+                if dst.archived.is_none() {
+                    dst.archived = src.archived;
+                }
+                if dst.archived_at.is_none() {
+                    dst.archived_at = src.archived_at;
+                }
+                if dst.pinned.is_none() {
+                    dst.pinned = src.pinned;
+                }
+                dst.auto_deny |= src.auto_deny;
+                dst.history_rolled_back |= src.history_rolled_back;
+                dst.created_here |= src.created_here;
+                dst.deleted |= src.deleted;
+                for (key, value) in src.options {
+                    dst.options.entry(key).or_insert(value);
+                }
+            }
+            let mut tab_groups_changed = false;
+            if let Some(groups) = state.tab_groups.as_mut() {
+                tab_groups_changed |= replace_thread_in_tab_groups_value(groups, old_id, new_id);
+            }
+            for prefs in state.prefs.values_mut() {
+                if let Some(groups) = prefs.get_mut("tabGroups") {
+                    tab_groups_changed |=
+                        replace_thread_in_tab_groups_value(groups, old_id, new_id);
+                }
+            }
+            tab_groups_changed
+        })
+    }
+
     /// Drops what Lunee kept about sessions that no longer exist in their agent's own store.
     pub(crate) fn forget_threads(&self, ids: &[String]) -> Result<()> {
         crate::attachments::forget_threads(self, ids);
@@ -777,11 +1027,21 @@ impl Home {
                 Err(error) => self.log(&format!("Could not remove a wire log: {error}")),
             }
         }
-        if !self.read_state(|state| ids.iter().any(|id| state.threads.contains_key(id))) {
+        if !self.read_state(|state| {
+            ids.iter().any(|id| {
+                state
+                    .threads
+                    .get(id)
+                    .is_some_and(|overlay| !overlay.deleted)
+            })
+        }) {
             return Ok(());
         }
         self.change_state(|state| {
             for id in ids {
+                if state.threads.get(id).is_some_and(|overlay| overlay.deleted) {
+                    continue;
+                }
                 state.threads.remove(id);
             }
         })
@@ -929,6 +1189,30 @@ fn private_dir(path: &Path) -> io::Result<()> {
         builder.mode(0o700);
     }
     builder.create(path)
+}
+
+#[cfg(unix)]
+fn tighten_root(root: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let metadata = fs::symlink_metadata(root)?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Ok(());
+    }
+    fs::set_permissions(root, fs::Permissions::from_mode(0o700))?;
+    let lsp_dir = root.join("lsp-servers");
+    for entry in fs::read_dir(root)? {
+        let path = entry?.path();
+        if path == lsp_dir {
+            let lsp_meta = fs::symlink_metadata(&path)?;
+            if !lsp_meta.file_type().is_symlink() && lsp_meta.is_dir() {
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+            }
+            continue;
+        }
+        tighten(&path)?;
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -1131,6 +1415,49 @@ fn tightens_existing_directory_and_creates_private_files() {
     }
 }
 
+#[cfg(all(test, unix))]
+#[test]
+fn tighten_root_preserves_executable_bits_under_lsp_servers() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().join(".lunee");
+    let bin_dir = root
+        .join("lsp-servers")
+        .join("kotlin")
+        .join("server")
+        .join("bin");
+    fs::create_dir_all(&bin_dir).unwrap();
+    let bin = bin_dir.join("kotlin-language-server");
+    fs::write(&bin, b"#!/bin/sh\n").unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(root.join("config.json"), "{}").unwrap();
+    fs::set_permissions(root.join("config.json"), fs::Permissions::from_mode(0o644)).unwrap();
+
+    let _home = Home::open(root.clone(), parent.path().into()).unwrap();
+
+    assert_eq!(
+        fs::metadata(root.join("config.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    assert_eq!(
+        fs::metadata(root.join("lsp-servers"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(&bin).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
+}
+
 #[test]
 fn log_appends_and_keeps_two_windows() {
     let parent = tempfile::tempdir().unwrap();
@@ -1280,15 +1607,16 @@ fn wire_logs_keep_the_last_week_within_their_total_and_go_with_their_session() {
     home.change_state(|state| {
         state.threads.entry("fresh".into()).or_default().title = Some("Kept".into());
         state.threads.entry("other".into()).or_default().pinned = Some(true);
+        state.threads.entry("removed".into()).or_default().deleted = true;
     })
     .unwrap();
-    home.forget_threads(&["fresh".into(), "unknown".into()])
+    home.forget_threads(&["fresh".into(), "unknown".into(), "removed".into()])
         .unwrap();
     assert!(home.read_raw("fresh").unwrap().is_empty());
     assert!(!home.side_path("fresh").exists());
-    assert!(home
-        .read_state(|state| !state.threads.contains_key("fresh")
-            && state.threads["other"].pinned == Some(true)));
+    assert!(home.read_state(|state| !state.threads.contains_key("fresh")
+        && state.threads["other"].pinned == Some(true)
+        && state.threads["removed"].deleted));
 
     home.log("test");
     let root = home.root();
@@ -1385,4 +1713,109 @@ fn tab_groups_sync_across_devices_and_migrate_without_clobber() {
     .unwrap();
     assert_eq!(home.prefs("device-a")["tabGroups"], serde_json::json!({}));
     assert_eq!(home.prefs("device-b")["tabGroups"], serde_json::json!({}));
+}
+
+#[test]
+fn stale_prefs_with_archived_tab_cannot_clobber_shared_tab_groups() {
+    let parent = tempfile::tempdir().unwrap();
+    let home = Home::open(parent.path().join(".lunee"), parent.path().into()).unwrap();
+    let current = serde_json::json!({
+        "a:root": { "tabs": ["a:root", "p:real"], "activeId": "a:root" }
+    });
+    let stale_with_archived = serde_json::json!({
+        "a:root": { "tabs": ["a:root", "cb:archived"], "activeId": "a:root" }
+    });
+
+    home.change_state(|state| {
+        state.threads.insert(
+            "cb:archived".into(),
+            ThreadOverlay {
+                archived: Some(true),
+                ..ThreadOverlay::default()
+            },
+        );
+        state.tab_groups = Some(current.clone());
+        state.prefs.insert(
+            "mac-old".into(),
+            serde_json::json!({ "tabGroups": stale_with_archived }),
+        );
+        state.prefs.insert(
+            "mac-now".into(),
+            serde_json::json!({ "tabGroups": current }),
+        );
+    })
+    .unwrap();
+
+    // Even if mac-old changes theme and sends its stale tabGroups with an archived tab,
+    // shared tab_groups must remain untouched.
+    home.set_prefs(
+        "mac-old",
+        serde_json::json!({ "theme": "dark", "tabGroups": stale_with_archived }),
+    )
+    .unwrap();
+    assert_eq!(home.prefs("mac-now")["tabGroups"], current);
+    assert_eq!(home.prefs("mac-old")["tabGroups"], current);
+    assert_eq!(home.prefs("mac-old")["theme"], "dark");
+
+    // A prefs update that omits tabGroups also leaves shared tab_groups untouched.
+    home.set_prefs("mac-old", serde_json::json!({ "theme": "light" }))
+        .unwrap();
+    assert_eq!(home.prefs("mac-now")["tabGroups"], current);
+    assert_eq!(home.prefs("mac-old")["theme"], "light");
+}
+
+#[test]
+fn rekey_thread_updates_tab_groups_prefs_and_overlay() {
+    let parent = tempfile::tempdir().unwrap();
+    let home = Home::open(parent.path().join(".lunee"), parent.path().into()).unwrap();
+    home.change_state(|state| {
+        let mut overlay = ThreadOverlay {
+            created_here: true,
+            pinned: Some(true),
+            ..ThreadOverlay::default()
+        };
+        overlay.options.insert("model".into(), "opus".into());
+        state.threads.insert("pplx:temp".into(), overlay);
+        let groups = serde_json::json!({
+            "antigravity:root": {
+                "tabs": ["antigravity:root", "pplx:temp"],
+                "activeId": "pplx:temp"
+            },
+            "pplx:temp": {
+                "tabs": ["pplx:temp", "codex:child"],
+                "activeId": "pplx:temp"
+            }
+        });
+        state.tab_groups = Some(groups.clone());
+        state.prefs.insert(
+            "device-a".into(),
+            serde_json::json!({ "tabGroups": groups }),
+        );
+    })
+    .unwrap();
+
+    let changed = home.rekey_thread("pplx:temp", "pplx:real").unwrap();
+    assert!(changed);
+    let expected = serde_json::json!({
+        "antigravity:root": {
+            "tabs": ["antigravity:root", "pplx:real"],
+            "activeId": "pplx:real"
+        },
+        "pplx:real": {
+            "tabs": ["pplx:real", "codex:child"],
+            "activeId": "pplx:real"
+        }
+    });
+    assert_eq!(home.prefs("device-a")["tabGroups"], expected);
+    assert_eq!(home.prefs("device-b")["tabGroups"], expected);
+    home.read_state(|state| {
+        assert!(!state.threads.contains_key("pplx:temp"));
+        let migrated = state.threads.get("pplx:real").unwrap();
+        assert!(migrated.created_here);
+        assert_eq!(migrated.pinned, Some(true));
+        assert_eq!(
+            migrated.options.get("model").map(String::as_str),
+            Some("opus")
+        );
+    });
 }

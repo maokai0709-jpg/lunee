@@ -67,6 +67,7 @@ pub struct AcpAgent {
     name: String,
     spec: SpawnSpec,
     runtime_scope: RuntimeScope,
+    background_replay: bool,
     steering: bool,
     version: OnceCell<Option<String>>,
     runtimes: Mutex<HashMap<RuntimeKey, RuntimeSlot>>,
@@ -90,6 +91,8 @@ pub struct AcpAgent {
     /// Unused sessions Lunee opened to read options, deleted with `delete_command` once the
     /// agent process that holds them has stopped.
     unused: Arc<Mutex<Vec<String>>>,
+    /// Started by a command the user wrote, whose program need not be the agent itself.
+    custom_command: bool,
     /// Active sessions Lunee opened solely to read options via `prepare_options`.
     prepared_ids: Arc<Mutex<HashSet<String>>>,
 }
@@ -147,6 +150,13 @@ pub(crate) struct Capabilities {
     quota: Option<(Arc<quota::QuotaReader>, SpawnSpec)>,
 }
 
+impl Capabilities {
+    /// Whether an earlier session can be attached again.
+    pub(crate) fn attachable(&self) -> bool {
+        (self.resume && !self.kiro_presets) || self.load
+    }
+}
+
 impl AcpAgent {
     pub fn new(id: impl Into<String>, name: impl Into<String>, spec: SpawnSpec) -> Self {
         let id = id.into();
@@ -157,6 +167,7 @@ impl AcpAgent {
             name: name.into(),
             spec,
             runtime_scope: RuntimeScope::Shared,
+            background_replay: false,
             version: OnceCell::new(),
             runtimes: Mutex::new(HashMap::new()),
             directories: Mutex::new(HashMap::new()),
@@ -171,6 +182,7 @@ impl AcpAgent {
             text_gen_args: None,
             per_model_options: false,
             unused: Arc::default(),
+            custom_command: false,
             prepared_ids: Arc::default(),
         }
     }
@@ -187,6 +199,23 @@ impl AcpAgent {
 
     pub fn with_per_model_options(mut self, enabled: bool) -> Self {
         self.per_model_options = enabled;
+        self
+    }
+
+    pub fn with_custom_command(mut self) -> Self {
+        self.custom_command = true;
+        self
+    }
+
+    /// A custom command with arguments may run an interpreter or launcher (`python3 agent.py`,
+    /// `npx agent`), whose `--version` is not the agent's. Only the version the agent itself
+    /// reports is shown then.
+    fn launched_by_arguments(&self) -> bool {
+        self.custom_command && !self.spec.args.is_empty()
+    }
+
+    pub fn with_background_replay(mut self) -> Self {
+        self.background_replay = true;
         self
     }
 
@@ -390,6 +419,11 @@ impl AcpAgent {
                 "Agent did not negotiate ACP v1",
             ));
         }
+        if self.launched_by_arguments() {
+            if let Some(version) = initial["agentInfo"]["version"].as_str() {
+                let _ = self.version.set(Some(version.to_owned()));
+            }
+        }
         let agent = &initial["agentCapabilities"];
         let session = &agent["sessionCapabilities"];
         let supports = |key: &str| session[key].is_object() || session[key].as_bool() == Some(true);
@@ -461,8 +495,7 @@ impl AcpAgent {
                 })
                 .collect(),
         });
-        *self.resumes.lock().unwrap() =
-            Some(runtime.capabilities.load || runtime.capabilities.resume);
+        *self.resumes.lock().unwrap() = Some(runtime.capabilities.attachable());
         *self.deletes.lock().unwrap() = Some(runtime.capabilities.delete);
         self.record_connection(&runtime.connection);
         *current = Some(Arc::clone(&runtime));
@@ -719,11 +752,7 @@ impl AcpAgent {
                 session["sessionId"].as_str() != prepared.as_deref() || prepared.is_none()
             })
             .filter_map(|session| {
-                mapping::record(
-                    &self.id,
-                    session,
-                    runtime.capabilities.load || runtime.capabilities.resume,
-                )
+                mapping::record(&self.id, session, runtime.capabilities.attachable())
             })
             .collect::<Vec<_>>();
         if self.id == "kiro" {
@@ -1245,6 +1274,9 @@ impl Agent for AcpAgent {
 
     async fn version(&self) -> Option<String> {
         let spec = self.resolved_spec().ok()?;
+        if self.launched_by_arguments() {
+            return self.version.get().cloned().flatten();
+        }
         self.version.get_or_init(|| version(spec)).await.clone()
     }
 
@@ -1345,12 +1377,12 @@ impl Agent for AcpAgent {
             .ok()
             .map(|spec| spec.program.to_string_lossy().into_owned());
         let version = match &spec {
-            Ok(spec) => self
+            Ok(spec) if !self.launched_by_arguments() => self
                 .version
                 .get_or_init(|| version(spec.clone()))
                 .await
                 .clone(),
-            Err(_) => None,
+            _ => None,
         };
         let (auth_state, account) = match &spec {
             Ok(spec) if self.id == "devin" => devin_auth_status(spec).await,
@@ -1400,13 +1432,16 @@ impl Agent for AcpAgent {
         };
         match runtime {
             Ok((runtime, live)) => {
+                if self.launched_by_arguments() {
+                    info.version = self.version.get().cloned().flatten();
+                }
                 let caps = &runtime.capabilities;
                 info.capabilities = AgentCapabilities {
                     auto_deny: true,
                     commit_message: self.text_gen_args.is_some(),
                     image_input: caps.image,
                     mid_turn_input: caps.steering || caps.kiro_steering,
-                    resume: caps.load || caps.resume,
+                    resume: caps.attachable(),
                     list_sessions: caps.list,
                     fork: lunee_proto::ForkCapabilities {
                         whole: caps.fork,
@@ -1789,6 +1824,10 @@ impl Agent for AcpAgent {
         Ok(page)
     }
 
+    fn background_replay(&self) -> bool {
+        self.background_replay
+    }
+
     async fn read_without_runtime(&self, native_id: &str) -> Result<Option<Transcript>> {
         if self.id == "devin" {
             return devin_history::read(&self.spec, native_id).await;
@@ -1879,7 +1918,7 @@ impl Agent for AcpAgent {
     ) -> Result<Arc<dyn Session>> {
         let (runtime, cwd) = self
             .runtime_for_session(native_id, cwd, |caps| {
-                if (caps.resume && !caps.kiro_presets) || caps.load {
+                if caps.attachable() {
                     Ok(())
                 } else {
                     Err(AgentError::new(

@@ -108,6 +108,9 @@ impl Server {
         let listener = bind_loopback(configured).await.map_err(internal)?;
         let address = listener.local_addr().map_err(internal)?;
         let (stop, stopping) = watch::channel(false);
+        let lsp = Arc::new(crate::lsp::LspManager::new(
+            core.home.root().join("lsp-servers"),
+        ));
         let state = Arc::new(HttpState {
             core,
             auth: auth::Auth::new(),
@@ -120,7 +123,7 @@ impl Server {
             pdf_streams: Arc::new(Semaphore::new(MAX_CONCURRENT_PDF_STREAMS)),
             download_streams: Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOAD_STREAMS)),
             terminals: Arc::new(crate::terminal::TerminalManager::default()),
-            lsp: Arc::new(crate::lsp::LspManager::default()),
+            lsp,
             uploads: Semaphore::new(MAX_CONCURRENT_UPLOADS),
             lan_router: Mutex::new(None),
         });
@@ -677,15 +680,6 @@ async fn websocket(mut socket: WebSocket, state: Arc<HttpState>, host: RequestHo
                 }
                 match event {
                     Ok(event) if !connection.accepts(&event) => continue,
-                    Ok(event)
-                        if matches!(
-                            &*event,
-                            lunee_proto::rpc::ServerEvent::LspMessage { .. }
-                                | lunee_proto::rpc::ServerEvent::LspExit { .. }
-                        ) && !client.manages_host(&state.core.home) =>
-                    {
-                        continue;
-                    }
                     Ok(event) if matches!(&*event, lunee_proto::rpc::ServerEvent::AppResync {}) => {
                         if !resync_queued.load(Ordering::Acquire) {
                             resync_pending = true;
@@ -977,9 +971,9 @@ async fn workspace_file(
     headers: HeaderMap,
     Query(query): Query<WorkspaceFileQuery>,
 ) -> Response {
-    let Some(client) = auth::bearer_client(&state, &host, &headers) else {
+    if auth::bearer_client(&state, &host, &headers).is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
-    };
+    }
     let Ok(permit) = Arc::clone(&state.pdf_streams).try_acquire_owned() else {
         return (
             StatusCode::TOO_MANY_REQUESTS,
@@ -992,7 +986,7 @@ async fn workspace_file(
         path: query.path,
         workspace_only: None,
     };
-    match state.core.open_workspace_pdf(params, client.remote()).await {
+    match state.core.open_workspace_pdf(params).await {
         Ok((file, size, name)) => {
             let safe_name: String = name
                 .chars()

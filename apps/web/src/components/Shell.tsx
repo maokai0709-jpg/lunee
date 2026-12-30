@@ -99,9 +99,10 @@ function DetachConfirm() {
   const t = useT();
   const prompt = useStore((s) => s.detachPrompt);
   if (!prompt) return null;
+  const reload = prompt.kind === "reload";
   const release = () => {
-    actions.dismissDetachPrompt();
-    void actions.detach(prompt.threadId, true).then((done) => done && toast.info(t("thread.detached")));
+    actions.dismissDetachPrompt(true);
+    if (!reload) void actions.detach(prompt.threadId, true).then((done) => done && toast.info(t("thread.detached")));
   };
   return (
     <Dialog open onOpenChange={(open) => !open && actions.dismissDetachPrompt()}>
@@ -109,14 +110,18 @@ function DetachConfirm() {
         <div className="flex flex-col gap-4 p-5">
           <div className="flex flex-col gap-1.5 pe-8">
             <DialogTitle>{t("thread.detachBackgroundTitle")}</DialogTitle>
-            <DialogDescription>{t("thread.detachBackgroundBody")}</DialogDescription>
+            <DialogDescription>
+              {reload
+                ? t("thread.reloadBackgroundBody")
+                : `${prompt.message} ${t("thread.detachBackgroundBody")}`}
+            </DialogDescription>
           </div>
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => actions.dismissDetachPrompt()}>
               {t("common.cancel")}
             </Button>
             <Button variant="destructive" onClick={release}>
-              {t("thread.detachBackgroundConfirm")}
+              {t(reload ? "thread.reloadBackgroundConfirm" : "thread.detachBackgroundConfirm")}
             </Button>
           </div>
         </div>
@@ -128,7 +133,8 @@ function DetachConfirm() {
 function Toasts() {
   const toasts = useToasts((s) => s.toasts);
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+1rem)] z-[150] flex flex-col items-center gap-2 px-4 sm:right-4 sm:left-auto sm:items-end">
+    // Top right below the header, as in T3 Code, so a notice never covers send or stop.
+    <div className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+var(--workspace-topbar-height)+0.5rem)] z-[150] flex flex-col items-center gap-2 px-4 sm:right-4 sm:left-auto sm:items-end sm:px-0">
       {toasts.map((toast) => {
         const Icon = toast.kind === "error" ? CircleAlertIcon : toast.kind === "success" ? CircleCheckIcon : InfoIcon;
         return (

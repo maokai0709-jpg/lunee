@@ -17,11 +17,12 @@ export const useToasts = create<{ toasts: Toast[] }>(() => ({ toasts: [] }));
 
 let nextId = 1;
 
-function push(kind: Toast["kind"], text: string, action?: ToastAction) {
+function push(kind: Toast["kind"], text: string, action?: ToastAction): number | undefined {
   if (kind === "error" && !action && useToasts.getState().toasts.some((toast) => toast.kind === kind && toast.text === text)) return;
   const id = nextId++;
   useToasts.setState((state) => ({ toasts: [...state.toasts.slice(-3), { id, kind, text, action }] }));
   setTimeout(() => dismiss(id), action ? 5500 : kind === "error" ? 6000 : 3000);
+  return id;
 }
 
 export function dismiss(id: number) {
@@ -37,5 +38,8 @@ export const toast = {
 export function errorMessage(error: unknown) {
   if (error instanceof RpcFailure) return error.message;
   if (error instanceof Error) return error.message;
+  if (typeof error === "object" && error !== null && "message" in error && typeof error.message === "string" && error.message.trim()) {
+    return error.message;
+  }
   return String(error);
 }

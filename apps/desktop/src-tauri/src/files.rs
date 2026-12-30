@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use base64::{prelude::BASE64_STANDARD, Engine};
 use tauri::{
     ipc::{InvokeBody, Request, Response},
     Manager, WebviewWindow,
@@ -58,30 +59,63 @@ fn validate_download_name(
     }
 }
 
-#[tauri::command]
-pub async fn save_download(window: WebviewWindow, request: Request<'_>) -> Result<bool, String> {
-    require_allowed_window(&window)?;
-    let InvokeBody::Raw(body) = request.body() else {
-        return Err("Expected a binary download".into());
-    };
-    let end = body
+fn split_download(raw: &[u8]) -> Result<(String, Vec<u8>), String> {
+    let end = raw
         .iter()
         .position(|b| *b == 0)
         .ok_or("Missing file name")?;
-    if body.len().saturating_sub(end + 1) > MAX_DOWNLOAD_BYTES {
+    let bytes = &raw[end + 1..];
+    if bytes.len() > MAX_DOWNLOAD_BYTES {
         return Err("File is too large to save".into());
     }
-    let name = std::str::from_utf8(&body[..end]).map_err(|e| e.to_string())?;
-    let filter = validate_download_name(name)?;
+    let name = std::str::from_utf8(&raw[..end]).map_err(|e| e.to_string())?;
+    Ok((name.to_owned(), bytes.to_vec()))
+}
+
+fn parse_download_payload(body: &InvokeBody) -> Result<(String, Vec<u8>), String> {
+    let value = match body {
+        InvokeBody::Raw(raw) => return split_download(raw),
+        InvokeBody::Json(value) => value,
+    };
+    // Where Tauri's IPC falls back to postMessage it turns a binary body into an array of
+    // numbers. Pages from older remote hosts always send a binary body.
+    if let Some(items) = value.as_array() {
+        let raw = items
+            .iter()
+            .map(|item| item.as_u64().and_then(|n| u8::try_from(n).ok()))
+            .collect::<Option<Vec<u8>>>()
+            .ok_or("Expected a binary download")?;
+        return split_download(&raw);
+    }
+    let name = value["name"].as_str().ok_or("Missing file name")?;
+    let data = value["dataBase64"]
+        .as_str()
+        .ok_or("Expected a binary download")?;
+    if data.len() > MAX_DOWNLOAD_BYTES.div_ceil(3) * 4 {
+        return Err("File is too large to save".into());
+    }
+    let bytes = BASE64_STANDARD
+        .decode(data)
+        .map_err(|_| "Invalid base64 download payload")?;
+    if bytes.len() > MAX_DOWNLOAD_BYTES {
+        return Err("File is too large to save".into());
+    }
+    Ok((name.to_owned(), bytes))
+}
+
+#[tauri::command]
+pub async fn save_download(window: WebviewWindow, request: Request<'_>) -> Result<bool, String> {
+    require_allowed_window(&window)?;
+    let (name, bytes) = parse_download_payload(request.body())?;
+    let filter = validate_download_name(&name)?;
     let mut dialog = window
         .dialog()
         .file()
         .set_parent(&window)
-        .set_file_name(name);
+        .set_file_name(&name);
     if let Some((filter_label, extensions)) = filter {
         dialog = dialog.add_filter(filter_label, extensions);
     }
-    let bytes = body[end + 1..].to_vec();
     tauri::async_runtime::spawn_blocking(move || {
         let Some(path) = dialog.blocking_save_file() else {
             return Ok(false);
@@ -330,5 +364,34 @@ mod tests {
         assert!(validate_download_name("../escape.zip").is_err());
         assert!(validate_download_name("bad\nname.zip").is_err());
         assert!(validate_download_name(".hidden").is_err());
+    }
+
+    #[test]
+    fn parse_download_payload_supports_raw_and_json_fallback() {
+        let raw = InvokeBody::Raw(b"demo.zip\0PK\x03\x04".to_vec());
+        let (name, bytes) = parse_download_payload(&raw).unwrap();
+        assert_eq!(name, "demo.zip");
+        assert_eq!(bytes, b"PK\x03\x04");
+
+        let json_b64 = InvokeBody::Json(serde_json::json!({
+            "name": "demo.zip",
+            "dataBase64": "UEsDBA=="
+        }));
+        let (name, bytes) = parse_download_payload(&json_b64).unwrap();
+        assert_eq!(name, "demo.zip");
+        assert_eq!(bytes, b"PK\x03\x04");
+
+        let mut raw_arr = b"a.bin\0".to_vec();
+        raw_arr.extend_from_slice(&[0u8, 0xff, 0x10]);
+        let json_arr = InvokeBody::Json(serde_json::json!(raw_arr));
+        let (name, bytes) = parse_download_payload(&json_arr).unwrap();
+        assert_eq!(name, "a.bin");
+        assert_eq!(bytes, [0u8, 0xff, 0x10]);
+
+        let bad_b64 = InvokeBody::Json(serde_json::json!({
+            "name": "demo.zip",
+            "dataBase64": "???"
+        }));
+        assert!(parse_download_payload(&bad_b64).is_err());
     }
 }

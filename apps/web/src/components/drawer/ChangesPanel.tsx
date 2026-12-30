@@ -267,14 +267,14 @@ function buildSplitRows(diff: string): SplitRow[] {
   return rows;
 }
 
-function SplitDiffView({
+export function SplitDiffView({
   diff,
   wrap,
   onAddComment,
 }: {
   diff: string;
   wrap: boolean;
-  onAddComment: (line: number) => void;
+  onAddComment?: (line: number) => void;
 }) {
   const t = useT();
   const rows = useMemo(() => buildSplitRows(diff), [diff]);
@@ -298,12 +298,13 @@ function SplitDiffView({
                 {r.left || " "}
               </td>
               <td
-                onClick={() => r.rightNum && onAddComment(r.rightNum)}
+                onClick={() => r.rightNum && onAddComment?.(r.rightNum)}
                 className={cn(
-                  "w-9 cursor-pointer select-none border-r px-1.5 text-right text-muted-foreground/60 tabular-nums hover:text-foreground",
+                  "w-9 select-none border-r px-1.5 text-right text-muted-foreground/60 tabular-nums",
+                  onAddComment && "cursor-pointer hover:text-foreground",
                   r.rightKind === "add" && "bg-diff-addition/20",
                 )}
-                title={t("changes.addReviewHint")}
+                title={onAddComment ? t("changes.addReviewHint") : undefined}
               >
                 {r.rightNum ?? ""}
               </td>

@@ -1011,3 +1011,10 @@ html[data-code-wrap="true"] .code-wrap-line {
   background-color: color-mix(in srgb, var(--warning) 70%, transparent);
   color: var(--foreground);
 }
+
+/* Override xterm.css hardcoded black viewport so the terminal blends with Lunee's pane surface */
+.lunee-term-host .xterm,
+.lunee-term-host .xterm-viewport,
+.lunee-term-host .xterm-screen {
+  background-color: transparent !important;
+}

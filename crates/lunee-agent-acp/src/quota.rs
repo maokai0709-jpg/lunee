@@ -58,6 +58,16 @@ impl QuotaCommand {
         #[cfg(windows)]
         windows_env: &[],
     };
+
+    /// `perplexity --json computer usage`: account credit balance and included/engineering pools.
+    pub const PERPLEXITY: Self = Self {
+        args: &["--json", "computer", "usage"],
+        parse: perplexity_usage,
+        protocol: QuotaProtocol::StdoutJson,
+        extra_env: &[],
+        #[cfg(windows)]
+        windows_env: &[],
+    };
 }
 
 const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
@@ -330,6 +340,87 @@ fn qoder_usage(value: &Value) -> Vec<RateLimit> {
     limits
 }
 
+/// Reads `perplexity --json computer usage`: weekly included pool, standalone credit balance,
+/// and engineering credit pool.
+fn perplexity_usage(value: &Value) -> Vec<RateLimit> {
+    let mut limits = Vec::new();
+    let included = &value["included"];
+    if included.is_object() {
+        let used = included["percent_used"]
+            .as_f64()
+            .or_else(|| included["percent_left"].as_f64().map(|left| 100.0 - left));
+        if let Some(used_percent) = used.filter(|v| v.is_finite()) {
+            let label = match included["kind"].as_str() {
+                Some("weekly") => "Included (7d)",
+                Some("daily") => "Included (1d)",
+                _ => "Included",
+            };
+            limits.push(RateLimit {
+                label: label.to_owned(),
+                used_percent: used_percent.clamp(0.0, 100.0),
+                resets_at: timestamp(&included["resets_at"]).filter(|&at| at > 0),
+                detail: None,
+            });
+        }
+    }
+    let balance = &value["balance"];
+    if balance.is_object() {
+        let credits = balance["credits"]
+            .as_f64()
+            .filter(|c| c.is_finite() && *c >= 0.0);
+        let depleted = balance["pool_depleted"].as_bool();
+        if credits.is_some() || depleted.is_some() {
+            limits.push(RateLimit {
+                label: "Credits".to_owned(),
+                used_percent: if depleted == Some(true) || credits == Some(0.0) {
+                    100.0
+                } else {
+                    0.0
+                },
+                resets_at: None,
+                detail: credits.map(|c| format!("{} credits", format_credit_number(c))),
+            });
+        }
+    }
+    let engineering = &value["engineering"];
+    if engineering.is_object() {
+        let credits_used = engineering["credits_used"]
+            .as_f64()
+            .filter(|v| v.is_finite() && *v >= 0.0);
+        let credits_total = engineering["credits_total"]
+            .as_f64()
+            .filter(|v| v.is_finite() && *v > 0.0);
+        let used = engineering["percent_used"]
+            .as_f64()
+            .or_else(|| {
+                engineering["percent_left"]
+                    .as_f64()
+                    .map(|left| 100.0 - left)
+            })
+            .or_else(|| match (credits_used, credits_total) {
+                (Some(u), Some(t)) => Some((u / t) * 100.0),
+                _ => None,
+            });
+        if let Some(used_percent) = used.filter(|v| v.is_finite()) {
+            let detail = match (credits_used, credits_total) {
+                (Some(u), Some(t)) => Some(format!(
+                    "{} / {} credits",
+                    format_credit_number(u),
+                    format_credit_number(t)
+                )),
+                _ => None,
+            };
+            limits.push(RateLimit {
+                label: "Engineering".to_owned(),
+                used_percent: used_percent.clamp(0.0, 100.0),
+                resets_at: timestamp(&engineering["resets_at"]).filter(|&at| at > 0),
+                detail,
+            });
+        }
+    }
+    limits
+}
+
 /// Reads `agy usage --json`: model groups, each with a 5-hour and a weekly bucket reporting the
 /// remaining fraction. A reset time at the Unix epoch means the bucket has not been used.
 fn antigravity_usage(value: &Value) -> Vec<RateLimit> {
@@ -401,6 +492,29 @@ mod tests {
         assert_eq!(limits[2].resets_at, None);
         assert!(antigravity_usage(&json!({"status": "ERROR"})).is_empty());
         assert!(antigravity_usage(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn reads_perplexity_usage_pools_and_balance() {
+        let output = json!({
+            "balance": {"kind": "credits", "credits": 4000.0, "pool_depleted": false},
+            "included": {"kind": "weekly", "percent_used": 12.5, "percent_left": 87.5, "resets_at": "2026-12-31T00:00:00Z"},
+            "engineering": {"percent_used": 25, "percent_left": 75, "resets_at": null, "credits_used": 26250.0, "credits_total": 105000.0, "credits_left": 78750.0},
+            "usage_url": "https://www.perplexity.ai/account/usage"
+        });
+        let limits = perplexity_usage(&output);
+        assert_eq!(limits.len(), 3);
+        assert_eq!(limits[0].label, "Included (7d)");
+        assert!((limits[0].used_percent - 12.5).abs() < 1e-9);
+        assert_eq!(limits[0].resets_at, Some(1_798_675_200_000));
+        assert_eq!(limits[0].detail, None);
+        assert_eq!(limits[1].label, "Credits");
+        assert_eq!(limits[1].used_percent, 0.0);
+        assert_eq!(limits[1].detail.as_deref(), Some("4000 credits"));
+        assert_eq!(limits[2].label, "Engineering");
+        assert!((limits[2].used_percent - 25.0).abs() < 1e-9);
+        assert_eq!(limits[2].detail.as_deref(), Some("26250 / 105000 credits"));
+        assert!(perplexity_usage(&json!({})).is_empty());
     }
 
     #[test]

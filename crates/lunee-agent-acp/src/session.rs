@@ -18,9 +18,11 @@ use lunee_agent_api::{
 use lunee_proto::{
     rpc::ErrorCode, ConfigCategory, ConfigChoice, ConfigOption, ContentBlock, InteractionRequest,
     ItemKind, NoticeLevel, PermissionOptionKind, PlanEntry, PlanStatus, RequestBody,
-    RequestResolution, SlashCommand, StopReason, ThreadStatus, ThreadUsage, TokenUsage, ToolStatus,
-    TurnRun,
+    RequestResolution, SlashCommand, StopReason, ThreadStatus, ThreadUsage, TokenUsage, ToolKind,
+    ToolStatus, TurnRun,
 };
+mod subtasks;
+
 use serde_json::{json, Value};
 use tokio::sync::Mutex as AsyncMutex;
 
@@ -30,6 +32,7 @@ use crate::{
     wire::{agent_error, Connection, Reply},
     ForkPointProtocol,
 };
+use subtasks::Subtask;
 
 static NEXT_LIVE_INSTANCE: AtomicU64 = AtomicU64::new(1);
 const AUTONOMOUS_REPLY_CLOSED_DELAY: Duration = Duration::from_millis(2500);
@@ -61,6 +64,7 @@ pub(crate) struct AcpSession {
     steering: bool,
     kiro_steering: bool,
     pub can_close: bool,
+    resumable: bool,
     spec: Option<SpawnSpec>,
     /// The agent's own quota command, read again after each turn.
     quota: Option<(Arc<crate::quota::QuotaReader>, SpawnSpec)>,
@@ -93,6 +97,11 @@ struct State {
     open: Option<Message>,
     ended_messages: HashMap<String, ItemDraft>,
     tools: HashMap<String, ItemDraft>,
+    subtasks: HashMap<String, Subtask>,
+    /// The card of a subagent's call, by its native call id.
+    subtask_calls: HashMap<String, String>,
+    /// Kiro closes a steered reply with a receipt that its own UI hides.
+    hide_steering_receipts: bool,
     interactions: HashMap<String, PendingInteraction>,
     turn: Option<Turn>,
     timings: SettleTimings,
@@ -183,6 +192,7 @@ impl AcpSession {
             steering: capabilities.steering,
             kiro_steering: capabilities.kiro_steering,
             can_close: capabilities.close,
+            resumable: capabilities.attachable(),
             spec: capabilities.spec.clone(),
             quota: capabilities.quota.clone(),
             outbound: AsyncMutex::new(()),
@@ -193,6 +203,7 @@ impl AcpSession {
                 sink,
                 replay: capture_replay.then(Replay::default),
                 antigravity,
+                hide_steering_receipts: capabilities.kiro_steering,
                 fork_point: capabilities.fork_point,
                 omp_approval,
                 instance: if capture_replay {
@@ -324,6 +335,7 @@ impl AcpSession {
     pub fn take_replay(&self) -> Transcript {
         let mut state = self.state.lock().unwrap();
         state.end_message();
+        state.finish_subtasks();
         let require_native = state.fork_point.is_some();
         state
             .replay
@@ -341,6 +353,7 @@ impl AcpSession {
         if !state.closed {
             state.flush_user();
             state.end_message();
+            state.finish_subtasks();
             state.interactions.clear();
             state.clear_steering();
             state.turn.take();
@@ -383,6 +396,7 @@ impl AcpSession {
                 state.start_autonomous_turn();
             }
             match update {
+                _ if state.subtask_step(value, &self.connection.agent_id) => {}
                 Some("user_message_chunk") => {
                     state.message(Role::User, value, &self.connection.agent_id)
                 }
@@ -394,6 +408,7 @@ impl AcpSession {
                 }
                 Some("tool_call" | "tool_call_update") => {
                     state.flush_user();
+                    state.link_subtask(value);
                     state.tool(
                         value,
                         update == Some("tool_call"),
@@ -402,26 +417,7 @@ impl AcpSession {
                 }
                 Some("plan") => {
                     state.flush_user();
-                    state.end_message();
-                    let entries = array(&value["entries"])
-                        .filter_map(|entry| {
-                            Some(PlanEntry {
-                                content: string(entry, "content")?,
-                                status: match entry["status"].as_str()? {
-                                    "pending" => PlanStatus::Pending,
-                                    "in_progress" => PlanStatus::InProgress,
-                                    "completed" => PlanStatus::Completed,
-                                    _ => return None,
-                                },
-                            })
-                        })
-                        .collect();
-                    let id = match &state.turn {
-                        Some(turn) => format!("plan:{}", turn.id),
-                        None => format!("plan:{}:{}", state.instance, state.replay_turn),
-                    };
-                    let draft = state.draft(id, ItemKind::Plan { entries });
-                    state.upsert(draft);
+                    state.plan(value);
                 }
                 Some("available_commands_update") => {
                     state.set_commands(&value["availableCommands"])
@@ -754,6 +750,7 @@ impl AcpSession {
     fn finish_prompt(state: &mut State, reason: StopReason) -> ItemDraft {
         state.flush_user();
         state.end_message();
+        state.finish_subtasks();
         state.clear_steering();
         let turn = state.turn.as_ref().unwrap();
         let duration_ms = u64::try_from(turn.since.elapsed().as_millis()).ok();
@@ -925,6 +922,10 @@ impl Session for AcpSession {
 
     fn current_options(&self) -> Option<Vec<ConfigOption>> {
         Some(self.options().options)
+    }
+
+    fn resumable(&self) -> bool {
+        self.resumable
     }
 
     fn can_send_during_turn(&self, content: &[ContentBlock], awaiting_input: bool) -> bool {
@@ -1288,7 +1289,10 @@ impl State {
         let Some(call_id) = string(value, "toolCallId") else {
             return false;
         };
-        let Some(draft) = self.tools.get(&format!("tool:{call_id}")) else {
+        let Some(draft) = self
+            .tools_of(value)
+            .and_then(|tools| tools.get(&self.card_id(&call_id)))
+        else {
             return false;
         };
         let prev_active = matches!(
@@ -1482,7 +1486,8 @@ impl State {
         }
     }
 
-    fn upsert(&mut self, draft: ItemDraft) {
+    fn upsert(&mut self, mut draft: ItemDraft) {
+        self.nest_steps(&mut draft);
         if let Some(replay) = &mut self.replay {
             if let Some(index) = replay.index.get(&draft.id) {
                 replay.transcript.items[*index] = draft.clone();
@@ -1699,6 +1704,11 @@ impl State {
         let Some(mut message) = self.open.take() else {
             return;
         };
+        if let ItemKind::AgentMessage { text, .. } = &mut message.draft.kind {
+            if self.hide_steering_receipts {
+                mapping::strip_steering_receipts(text);
+            }
+        }
         if let ItemKind::AgentMessage { streaming, .. } | ItemKind::Reasoning { streaming, .. } =
             &mut message.draft.kind
         {
@@ -1720,18 +1730,28 @@ impl State {
             );
             return;
         };
-        let id = format!("tool:{call_id}");
+        let id = self.card_id(&call_id);
         let previous = self.tools.remove(&id);
         if announced || previous.is_none() {
             self.end_message();
         }
         self.clear_fork_point();
         let mut draft = previous.unwrap_or_else(|| {
-            self.draft(id.clone(), ItemKind::ToolCall(mapping::new_tool(call_id)))
+            self.draft(
+                id.clone(),
+                ItemKind::ToolCall(mapping::new_tool(call_id.clone())),
+            )
         });
         draft.ts = draft.ts.or_else(|| mapping::update_timestamp(value));
+        let mut ended = false;
         if let ItemKind::ToolCall(tool) = &mut draft.kind {
+            // A card made before the call was reported has no native call id yet.
+            tool.call_id = call_id;
             mapping::patch_tool(tool, value);
+            if value["_meta"]["kiro"]["kind"] == "agent-subtask" {
+                mapping::name_subagent(tool);
+                ended = !matches!(tool.status, ToolStatus::Pending | ToolStatus::InProgress);
+            }
             if let Some(turn) = &mut self.turn {
                 if matches!(tool.status, ToolStatus::Pending | ToolStatus::InProgress) {
                     turn.active_tools.insert(id.clone());
@@ -1740,7 +1760,33 @@ impl State {
                 }
             }
         }
+        if ended {
+            self.finish_subtask(&id);
+        }
         self.tools.insert(id, draft.clone());
+        self.upsert(draft);
+    }
+
+    fn plan(&mut self, value: &Value) {
+        self.end_message();
+        let entries = array(&value["entries"])
+            .filter_map(|entry| {
+                Some(PlanEntry {
+                    content: string(entry, "content")?,
+                    status: match entry["status"].as_str()? {
+                        "pending" => PlanStatus::Pending,
+                        "in_progress" => PlanStatus::InProgress,
+                        "completed" => PlanStatus::Completed,
+                        _ => return None,
+                    },
+                })
+            })
+            .collect();
+        let id = match &self.turn {
+            Some(turn) => format!("plan:{}", turn.id),
+            None => format!("plan:{}:{}", self.instance, self.replay_turn),
+        };
+        let draft = self.draft(id, ItemKind::Plan { entries });
         self.upsert(draft);
     }
 

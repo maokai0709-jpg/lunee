@@ -226,48 +226,18 @@ impl Core {
         }
     }
 
-    pub(crate) async fn git_status(&self, cwd: &Path, remote: bool) -> Result<GitStatusResult> {
-        if remote {
-            // Confirm the repository stays within the allowed remote project scope.
-            if self.remote_repository(cwd).await?.is_none() {
-                return Ok(GitStatusResult::default());
-            }
-        }
+    pub(crate) async fn git_status(&self, cwd: &Path) -> Result<GitStatusResult> {
         crate::workspace_git::status_rich(cwd).await
     }
 
-    pub(crate) async fn git_diff(
-        &self,
-        cwd: &Path,
-        path: &str,
-        remote: bool,
-    ) -> Result<GitDiffResult> {
-        if !remote {
-            return workspace::git_diff(cwd, path).await;
-        }
-        self.remote_repository(cwd)
-            .await?
-            .ok_or_else(|| bad_request("Workspace is not inside a Git work tree"))?
-            .diff(path)
-            .await
+    pub(crate) async fn git_diff(&self, cwd: &Path, path: &str) -> Result<GitDiffResult> {
+        workspace::git_diff(cwd, path).await
     }
 
-    pub(crate) fn remote_allowed_projects(&self) -> Result<Vec<Project>> {
-        let mut projects = self.projects()?;
-        let worktrees_dir = self.home.worktrees_root();
-        if worktrees_dir.is_dir() {
-            projects.push(project_at(worktrees_dir.to_string_lossy().into_owned()));
-        }
-        Ok(projects)
-    }
-
-    pub(crate) async fn worktrees(&self, cwd: &Path, remote: bool) -> Result<WorktreesResult> {
+    pub(crate) async fn worktrees(&self, cwd: &Path) -> Result<WorktreesResult> {
         let Some(repo) = workspace::Repository::discover_worktrees(cwd).await? else {
             return Ok(WorktreesResult::default());
         };
-        if remote {
-            check_project_path(repo.root(), &self.remote_allowed_projects()?)?;
-        }
         repo.worktrees().await
     }
 
@@ -276,14 +246,10 @@ impl Core {
         cwd: &Path,
         branch: Option<String>,
         base_ref: Option<String>,
-        remote: bool,
     ) -> Result<CreateWorktreeResult> {
         let Some(repo) = workspace::Repository::discover_worktrees(cwd).await? else {
             return Err(bad_request("Workspace is not inside a Git repository"));
         };
-        if remote {
-            check_project_path(repo.root(), &self.remote_allowed_projects()?)?;
-        }
         repo.create_worktree(
             &self.home.worktrees_root(),
             branch.as_deref(),
@@ -292,13 +258,10 @@ impl Core {
         .await
     }
 
-    pub(crate) async fn branches(&self, cwd: &Path, remote: bool) -> Result<BranchesResult> {
+    pub(crate) async fn branches(&self, cwd: &Path) -> Result<BranchesResult> {
         let Some(repo) = workspace::Repository::discover(cwd).await? else {
             return Err(bad_request("Workspace is not inside a Git work tree"));
         };
-        if remote {
-            check_project_path(repo.root(), &self.remote_allowed_projects()?)?;
-        }
         repo.branches().await
     }
 
@@ -307,28 +270,20 @@ impl Core {
         cwd: &Path,
         branch: String,
         create: bool,
-        remote: bool,
     ) -> Result<SwitchBranchResult> {
         let Some(repo) = workspace::Repository::discover(cwd).await? else {
             return Err(bad_request("Workspace is not inside a Git work tree"));
         };
-        if remote {
-            check_project_path(repo.root(), &self.remote_allowed_projects()?)?;
-        }
         repo.switch_branch(&branch, create).await
     }
 
     pub(crate) async fn read_workspace_file(
         &self,
         params: WorkspaceFileParams,
-        remote: bool,
     ) -> Result<WorkspaceFileResult> {
-        let projects = remote.then(|| self.remote_allowed_projects()).transpose()?;
         tokio::task::spawn_blocking(move || {
             let raw_cwd = params.cwd.trim();
-            let cwd = if let Some(projects) = projects {
-                Some(project_directory(Path::new(raw_cwd), &projects)?)
-            } else if raw_cwd.is_empty() {
+            let cwd = if raw_cwd.is_empty() {
                 None
             } else {
                 Some(files::directory(Path::new(raw_cwd))?)
@@ -336,7 +291,7 @@ impl Core {
             workspace::read_file(
                 cwd.as_deref(),
                 &params.path,
-                remote || params.workspace_only == Some(true),
+                params.workspace_only == Some(true),
             )
         })
         .await
@@ -346,19 +301,15 @@ impl Core {
     pub(crate) async fn open_workspace_pdf(
         &self,
         params: WorkspaceFileParams,
-        remote: bool,
     ) -> Result<(std::fs::File, u64, String)> {
-        let projects = remote.then(|| self.remote_allowed_projects()).transpose()?;
         tokio::task::spawn_blocking(move || {
             let raw_cwd = params.cwd.trim();
-            let cwd = if let Some(projects) = projects {
-                Some(project_directory(Path::new(raw_cwd), &projects)?)
-            } else if raw_cwd.is_empty() {
+            let cwd = if raw_cwd.is_empty() {
                 None
             } else {
                 Some(files::directory(Path::new(raw_cwd))?)
             };
-            workspace::open_pdf(cwd.as_deref(), &params.path, remote)
+            workspace::open_pdf(cwd.as_deref(), &params.path)
         })
         .await
         .map_err(internal)?
@@ -432,14 +383,6 @@ impl Core {
         })
         .await
         .map_err(internal)?
-    }
-
-    async fn remote_repository(&self, cwd: &Path) -> Result<Option<workspace::Repository>> {
-        let repo = workspace::Repository::discover(cwd).await?;
-        if let Some(repo) = &repo {
-            check_project_path(repo.root(), &self.remote_allowed_projects()?)?;
-        }
-        Ok(repo)
     }
 
     pub(crate) async fn open_external(&self, params: OpenExternalParams) -> Result<()> {
@@ -1768,6 +1711,7 @@ impl Core {
         let (updated, (voice_changed, replacement, reconfigured)) =
             self.home
                 .update_settings(params.patch, |previous, current| {
+                    validate_custom_agents(&current.custom_acp_agents)?;
                     crate::voice::validate_settings(&previous.voice, &current.voice)?;
                     let voice_changed =
                         crate::voice::engine_changed(&previous.voice, &current.voice);
@@ -2957,6 +2901,29 @@ fn option_key_agent(key: &str) -> Option<String> {
     parts.first()?.as_str().map(str::to_owned)
 }
 
+const MAX_AGENT_ICON_CHARS: usize = 96 * 1024;
+const ALLOWED_AGENT_ICON_PREFIXES: &[&str] = &[
+    "data:image/png;base64,",
+    "data:image/jpeg;base64,",
+    "data:image/webp;base64,",
+    "data:image/svg+xml;base64,",
+];
+
+fn validate_custom_agents(agents: &[lunee_proto::rpc::CustomAcpAgent]) -> Result<()> {
+    for agent in agents {
+        if let Some(icon) = agent.icon.as_deref() {
+            if icon.len() > MAX_AGENT_ICON_CHARS
+                || !ALLOWED_AGENT_ICON_PREFIXES
+                    .iter()
+                    .any(|prefix| icon.starts_with(prefix))
+            {
+                return Err(bad_request("Invalid custom agent icon"));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Agents whose launch settings differ between the two, built in or custom.
 fn reconfigured_agents(previous: &Settings, current: &Settings) -> BTreeSet<String> {
     let mut changed: BTreeSet<String> = previous
@@ -3070,53 +3037,6 @@ fn project_at(path: String) -> Project {
         last_root_activity_at: None,
         scripts: Vec::new(),
     }
-}
-
-pub(crate) fn in_project(path: &Path, projects: &[Project]) -> bool {
-    let Ok(path) = std::fs::canonicalize(path) else {
-        return false;
-    };
-    projects.iter().any(|project| {
-        let root_path = Path::new(&project.path);
-        !files::is_link_or_reparse(root_path).unwrap_or(true)
-            && std::fs::canonicalize(root_path).is_ok_and(|root| path.starts_with(root))
-    })
-}
-
-pub(crate) fn check_project_path(path: &Path, projects: &[Project]) -> Result<()> {
-    if in_project(path, projects) {
-        return Ok(());
-    }
-    Err(outside_projects())
-}
-
-fn outside_projects() -> AgentError {
-    AgentError::new(
-        ErrorCode::Unauthorized,
-        "Path is outside known project roots",
-    )
-}
-
-/// The existing directory `path` names inside a known project root, for a paired device. The path
-/// as written must already be inside a root, so a request for anything else, such as a network
-/// share, never touches the file system; links are then resolved and checked again.
-pub(crate) fn project_directory(path: &Path, projects: &[Project]) -> Result<std::path::PathBuf> {
-    let written = files::lexical(path).ok_or_else(outside_projects)?;
-    let root = projects
-        .iter()
-        .filter_map(|project| {
-            let root_parts = files::lexical(Path::new(&project.path))?;
-            written
-                .starts_with(&root_parts)
-                .then_some((root_parts.len(), Path::new(&project.path)))
-        })
-        .max_by_key(|(len, _)| *len)
-        .map(|(_, root)| root)
-        .ok_or_else(outside_projects)?;
-    let safe_path = files::reject_links_under(root, path).map_err(|_| outside_projects())?;
-    let path = files::directory(&safe_path).map_err(|_| outside_projects())?;
-    check_project_path(&path, projects)?;
-    Ok(path)
 }
 
 fn window_language(prefs: &Value) -> Option<String> {

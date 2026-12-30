@@ -107,7 +107,12 @@ export function NewThread({
   const [presetOpen, setPresetOpen] = useState(false);
   const [presetName, setPresetName] = useState("");
   const reqSeqRef = useRef(0);
-  const pendingModelRef = useRef<{ agentId: string; optionId?: string; value: string } | null>(null);
+  const pendingModelRef = useRef<{
+    agentId: string;
+    optionId?: string;
+    value?: string;
+    options?: Record<string, string>;
+  } | null>(null);
 
   const selectCwd = (next: string | null) => {
     actions.retargetNewDraft(projectPath, next);
@@ -182,10 +187,23 @@ export function NewThread({
     setNeedsSession(!!result.needsSession);
     const saved = resolveSavedAgentOptions(targetAgentId, targetRealCwd, result.options, bypassMemoryScope);
     if (pendingModelRef.current && pendingModelRef.current.agentId === targetAgentId) {
-      const mOpt = result.options.find((o) => o.category === "model" || o.id === pendingModelRef.current?.optionId);
-      if (mOpt && mOpt.choices.some((c) => c.value === pendingModelRef.current?.value)) {
-        saved[mOpt.id] = pendingModelRef.current.value;
-        rememberAgentOption(targetAgentId, targetRealCwd, mOpt, pendingModelRef.current.value, baseDefaults[mOpt.id], pendingModelRef.current.value, bypassMemoryScope);
+      const pending = pendingModelRef.current;
+      const mOpt = pending.value
+        ? result.options.find((o) => o.category === "model" || o.id === pending.optionId)
+        : undefined;
+      if (mOpt && pending.value && mOpt.choices.some((c) => c.value === pending.value)) {
+        saved[mOpt.id] = pending.value;
+        rememberAgentOption(targetAgentId, targetRealCwd, mOpt, pending.value, baseDefaults[mOpt.id], pending.value, bypassMemoryScope);
+      }
+      if (pending.options) {
+        const currentModelVal = saved[mOpt?.id ?? ""] ?? result.options.find((option) => option.category === "model")?.currentValue;
+        for (const [optId, optVal] of Object.entries(pending.options)) {
+          const targetOpt = result.options.find((o) => o.id === optId);
+          if (targetOpt && targetOpt.choices.some((c) => c.value === optVal)) {
+            saved[targetOpt.id] = optVal;
+            rememberAgentOption(targetAgentId, targetRealCwd, targetOpt, optVal, baseDefaults[targetOpt.id], currentModelVal, bypassMemoryScope);
+          }
+        }
       }
       pendingModelRef.current = null;
     }
@@ -195,13 +213,20 @@ export function NewThread({
     const savedModel = modelOption ? saved[modelOption.id] : undefined;
     if (!modelOption || !savedModel || savedModel === modelOption.currentValue) return;
 
-    return client()
-      .request("agents.options", {
+    const requestModelOptions = (prepare: boolean) =>
+      client().request("agents.options", {
         agentId: targetAgentId,
         ...(targetCwd ? { cwd: targetCwd } : {}),
         selected: { [modelOption.id]: savedModel },
-        ...(prepareModel ? { prepare: true } : {}),
-      })
+        ...(prepare ? { prepare: true } : {}),
+      });
+
+    return requestModelOptions(prepareModel)
+      .then((modelResult) =>
+        reqSeqRef.current === seq && modelResult.needsSession && !prepareModel
+          ? requestModelOptions(true)
+          : modelResult,
+      )
       .then((modelResult) => {
         if (reqSeqRef.current !== seq) return;
         if (modelResult.needsSession) {
@@ -333,7 +358,7 @@ export function NewThread({
       });
   };
 
-  const changeOption = (optionId: string, value: string) => {
+  const changeOption = (optionId: string, value: string, pendingOptions?: Record<string, string>) => {
     const changed = baseOptions.find((option) => option.id === optionId);
     if (!agent || !changed) return;
     if (changed.category !== "model") {
@@ -384,6 +409,15 @@ export function NewThread({
               const savedLevel = rememberedForModel[option.id];
               if (savedLevel) kept[option.id] = savedLevel;
               else delete kept[option.id];
+            }
+          }
+          if (pendingOptions) {
+            for (const [optId, optVal] of Object.entries(pendingOptions)) {
+              const targetOpt = result.options.find((option) => option.id === optId);
+              if (targetOpt && targetOpt.choices.some((choice) => choice.value === optVal)) {
+                kept[targetOpt.id] = optVal;
+                rememberAgentOption(agent.id, realProjectCwd, targetOpt, optVal, targetOpt.currentValue, value, bypassMemoryScope);
+              }
             }
           }
           kept[optionId] = value;
@@ -687,22 +721,33 @@ export function NewThread({
               <AgentModelPicker
                 agents={pickerAgents}
                 activeAgentId={agent?.id ?? null}
+                activeOptions={options}
                 activeModelOption={model}
                 activeModelValue={model?.currentValue}
                 cwd={effectiveCwd}
                 disabled={agentsLoading && agents.length === 0}
                 onSelect={(selection) => {
+                  const changes = selection.optionChanges;
                   if (selection.agentId === agent?.id) {
-                    if (selection.modelOptionId && selection.modelValue) {
-                      changeOption(selection.modelOptionId, selection.modelValue);
+                    const modelChanged =
+                      !!selection.modelOptionId &&
+                      !!selection.modelValue &&
+                      selection.modelValue !== model?.currentValue;
+                    if (modelChanged && selection.modelOptionId && selection.modelValue) {
+                      changeOption(selection.modelOptionId, selection.modelValue, changes);
+                    } else if (changes) {
+                      for (const [optId, optVal] of Object.entries(changes)) {
+                        changeOption(optId, optVal);
+                      }
                     }
                     return;
                   }
-                  if (selection.modelValue) {
+                  if (selection.modelValue || (changes && Object.keys(changes).length > 0)) {
                     pendingModelRef.current = {
                       agentId: selection.agentId,
                       optionId: selection.modelOptionId,
                       value: selection.modelValue,
+                      options: changes,
                     };
                   } else {
                     pendingModelRef.current = null;

@@ -1,599 +1,562 @@
-import type * as Monaco from "monaco-editor";
+import {
+  LSPClient,
+  LSPPlugin,
+  Workspace,
+  findReferencesKeymap,
+  formatKeymap,
+  hoverTooltips,
+  jumpToDefinitionKeymap,
+  renameKeymap,
+  serverDiagnostics,
+  signatureHelp,
+  signatureKeymap,
+  type Transport,
+  type WorkspaceFile,
+} from "@codemirror/lsp-client";
+import { Text, type ChangeSet, type Extension, type TransactionSpec } from "@codemirror/state";
+import { keymap, type EditorView } from "@codemirror/view";
+import { lintGutter } from "@codemirror/lint";
 import { client } from "~/api/client";
 import { subscribeLsp } from "~/state/lspBus";
 import { fileUriToRelativePath, pathToFileUri } from "./languages";
+import { applyTextEditsToString, editsToChanges, type TextEdit } from "./lspTextEdits";
 
-type JsonRpcId = number | string;
-
-interface LspDiagnostic {
-  range: { start: { line: number; character: number }; end: { line: number; character: number } };
-  severity?: number;
-  message: string;
-  source?: string;
-}
-
-interface PendingRequest {
-  resolve: (value: unknown) => void;
-  reject: (reason: Error) => void;
-}
+export { offsetAtLspPosition, applyTextEditsToString } from "./lspTextEdits";
+export type { TextEdit } from "./lspTextEdits";
 
 export type LspStatus = "idle" | "starting" | "ready" | "unavailable" | "error";
 
-interface Session {
-  id: string;
-  language: string;
-  command: string;
-  nextId: number;
-  pending: Map<JsonRpcId, PendingRequest>;
-  openVersions: Map<string, number>;
-  disposables: Monaco.IDisposable[];
-  unsub: () => void;
-  ready: Promise<void>;
-  closed: boolean;
+export interface WorkspaceEditHost {
+  cwd: string;
+  getViewByUri: (uri: string) => EditorView | null;
+  openFileAt: (relPath: string, line?: number, col?: number) => Promise<EditorView | null>;
 }
 
-function toMarkerSeverity(monaco: typeof Monaco, severity?: number): Monaco.MarkerSeverity {
-  if (severity === 1) return monaco.MarkerSeverity.Error;
-  if (severity === 2) return monaco.MarkerSeverity.Warning;
-  if (severity === 3) return monaco.MarkerSeverity.Info;
-  return monaco.MarkerSeverity.Hint;
+interface WorkspaceEditShape {
+  changes?: Record<string, TextEdit[]>;
+  documentChanges?: unknown[];
 }
 
-function formatHoverContents(contents: unknown): Monaco.IMarkdownString[] {
-  if (!contents) return [];
-  if (typeof contents === "string") return [{ value: contents }];
-  if (Array.isArray(contents)) return contents.flatMap(formatHoverContents);
-  if (typeof contents === "object") {
-    const obj = contents as { value?: unknown; language?: unknown; kind?: unknown };
-    if (typeof obj.value === "string") {
-      if (typeof obj.language === "string") {
-        return [{ value: `\`\`\`${obj.language}\n${obj.value}\n\`\`\`` }];
-      }
-      return [{ value: obj.value }];
-    }
-  }
-  return [];
+interface MutableWorkspaceFile extends WorkspaceFile {
+  version: number;
+  doc: Text;
 }
 
-function mapCompletionKind(monaco: typeof Monaco, kind?: number): Monaco.languages.CompletionItemKind {
-  switch (kind) {
-    case 2:
-      return monaco.languages.CompletionItemKind.Method;
-    case 3:
-      return monaco.languages.CompletionItemKind.Function;
-    case 4:
-      return monaco.languages.CompletionItemKind.Constructor;
-    case 5:
-      return monaco.languages.CompletionItemKind.Field;
-    case 6:
-      return monaco.languages.CompletionItemKind.Variable;
-    case 7:
-      return monaco.languages.CompletionItemKind.Class;
-    case 8:
-      return monaco.languages.CompletionItemKind.Interface;
-    case 9:
-      return monaco.languages.CompletionItemKind.Module;
-    case 10:
-      return monaco.languages.CompletionItemKind.Property;
-    case 14:
-      return monaco.languages.CompletionItemKind.Keyword;
-    case 15:
-      return monaco.languages.CompletionItemKind.Snippet;
-    case 22:
-      return monaco.languages.CompletionItemKind.Struct;
-    default:
-      return monaco.languages.CompletionItemKind.Text;
+interface TrackedFile {
+  file: MutableWorkspaceFile;
+  view: EditorView;
+}
+
+function normalizeUri(uri: string): string {
+  try {
+    return decodeURIComponent(uri).replace(/\\/g, "/");
+  } catch {
+    return uri.replace(/\\/g, "/");
   }
 }
 
-export class EditorLspBridge {
-  private sessions = new Map<string, Session>();
-  private starting = new Map<string, Promise<Session | null>>();
-  private pendingOpen = new Map<string, string>();
-  private statusListeners = new Set<(language: string, status: LspStatus, detail?: string) => void>();
+export function uriToFsPath(uri: string): string {
+  const stripped = uri.replace(/^file:\/\//i, "");
+  let raw = stripped;
+  try {
+    raw = decodeURIComponent(stripped);
+  } catch {
+    // Keep raw path when a filename contains a literal '%' sequence.
+  }
+  return /^\/[a-zA-Z]:\//.test(raw) ? raw.slice(1) : raw;
+}
+
+class LuneeWorkspace extends Workspace {
+  private byUri = new Map<string, TrackedFile>();
+  private versions = new Map<string, number>();
 
   constructor(
-    private monaco: typeof Monaco,
-    private cwd: string,
-    private onOpenLocation: (relPath: string, line: number, col: number) => void,
-  ) {}
-
-  onStatus(listener: (language: string, status: LspStatus, detail?: string) => void): () => void {
-    this.statusListeners.add(listener);
-    return () => this.statusListeners.delete(listener);
+    clientInstance: LSPClient,
+    private manager: CmLspManager,
+  ) {
+    super(clientInstance);
   }
 
-  private emitStatus(language: string, status: LspStatus, detail?: string) {
-    for (const fn of this.statusListeners) fn(language, status, detail);
+  get files(): WorkspaceFile[] {
+    return [...this.byUri.values()].map((entry) => entry.file);
   }
 
-  async ensureSession(language: string): Promise<Session | null> {
-    const existing = this.sessions.get(language);
-    if (existing && !existing.closed) return existing;
-    const inflight = this.starting.get(language);
-    if (inflight) return inflight;
-
-    const promise = this.startSession(language).finally(() => {
-      this.starting.delete(language);
-    });
-    this.starting.set(language, promise);
-    return promise;
-  }
-
-  private async startSession(language: string): Promise<Session | null> {
-    this.emitStatus(language, "starting");
-    try {
-      const started = await client().request("lsp.start", { cwd: this.cwd, language });
-      const pending = new Map<JsonRpcId, PendingRequest>();
-      const session: Session = {
-        id: started.id,
-        language: started.language,
-        command: started.command,
-        nextId: 1,
-        pending,
-        openVersions: new Map(),
-        disposables: [],
-        unsub: () => undefined,
-        ready: Promise.resolve(),
-        closed: false,
-      };
-
-      session.unsub = subscribeLsp(
-        started.id,
-        (raw) => this.handleMessage(session, raw),
-        () => {
-          session.closed = true;
-          for (const req of session.pending.values()) req.reject(new Error("LSP exited"));
-          session.pending.clear();
-          this.disposeSessionProviders(session);
-          this.sessions.delete(language);
-          this.emitStatus(language, "error", `${started.command} exited`);
-        },
-      );
-
-      this.sessions.set(language, session);
-      const rootUri = pathToFileUri(this.cwd, "");
-      session.ready = this.request(session, "initialize", {
-        processId: null,
-        rootUri,
-        workspaceFolders: [{ uri: rootUri, name: this.cwd.split(/[\\/]/).pop() || "workspace" }],
-        capabilities: {
-          window: { workDoneProgress: false },
-          textDocument: {
-            hover: { contentFormat: ["markdown", "plaintext"] },
-            completion: { completionItem: { snippetSupport: false } },
-            definition: {},
-            references: {},
-            documentSymbol: { hierarchicalDocumentSymbolSupport: true },
-            rename: { prepareSupport: false },
-            signatureHelp: { signatureInformation: { documentationFormat: ["markdown", "plaintext"] } },
-            formatting: {},
-            publishDiagnostics: {},
-          },
-        },
-      }).then(() => {
-        this.notify(session, "initialized", {});
-        this.registerProviders(session);
-        this.emitStatus(language, "ready", started.command);
-      });
-      await session.ready;
-      return session;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      const unavailable = /no language server installed/i.test(msg);
-      this.emitStatus(language, unavailable ? "unavailable" : "error", msg);
-      return null;
-    }
-  }
-
-  private handleMessage(session: Session, raw: string) {
-    let msg: { id?: JsonRpcId; method?: string; result?: unknown; error?: { message?: string }; params?: unknown };
-    try {
-      msg = JSON.parse(raw);
-    } catch {
-      return;
-    }
-    if (msg.id !== undefined && !msg.method) {
-      const pending = session.pending.get(msg.id);
-      if (!pending) return;
-      session.pending.delete(msg.id);
-      if (msg.error) pending.reject(new Error(msg.error.message || "LSP error"));
-      else pending.resolve(msg.result);
-      return;
-    }
-    if (msg.id !== undefined && msg.method) {
-      // Acknowledge server-initiated requests (e.g. window/workDoneProgress/create) so servers never stall.
-      this.sendRaw(session, { jsonrpc: "2.0", id: msg.id, result: null });
-      return;
-    }
-    if (msg.method === "textDocument/publishDiagnostics" && msg.params && typeof msg.params === "object") {
-      const params = msg.params as { uri?: string; diagnostics?: LspDiagnostic[] };
-      if (!params.uri || !Array.isArray(params.diagnostics)) return;
-      const model = this.findModelByUri(params.uri);
-      if (!model) return;
-      const markers: Monaco.editor.IMarkerData[] = params.diagnostics.map((d) => ({
-        severity: toMarkerSeverity(this.monaco, d.severity),
-        message: d.source ? `[${d.source}] ${d.message}` : d.message,
-        startLineNumber: d.range.start.line + 1,
-        startColumn: d.range.start.character + 1,
-        endLineNumber: d.range.end.line + 1,
-        endColumn: d.range.end.character + 1,
-      }));
-      this.monaco.editor.setModelMarkers(model, `lsp-${session.language}`, markers);
-    }
-  }
-
-  private findModelByUri(uri: string): Monaco.editor.ITextModel | null {
-    const normalize = (u: string) => {
-      try {
-        return decodeURIComponent(u).toLowerCase();
-      } catch {
-        return u.toLowerCase();
-      }
-    };
-    const target = normalize(uri);
-    for (const model of this.monaco.editor.getModels()) {
-      if (normalize(model.uri.toString()) === target) return model;
+  getFile(uri: string): WorkspaceFile | null {
+    const key = normalizeUri(uri);
+    for (const [k, entry] of this.byUri) {
+      if (normalizeUri(k) === key) return entry.file;
     }
     return null;
   }
 
-  private sendRaw(session: Session, payload: unknown, onError?: (err: unknown) => void) {
-    if (session.closed) {
-      onError?.(new Error("LSP closed"));
-      return;
+  private nextVersion(uri: string): number {
+    const next = (this.versions.get(uri) ?? 0) + 1;
+    this.versions.set(uri, next);
+    return next;
+  }
+
+  openFile(uri: string, languageId: string, view: EditorView): void {
+    const key = normalizeUri(uri);
+    const existing = this.byUri.get(key);
+    if (existing && existing.view === view) return;
+    const file: MutableWorkspaceFile = {
+      uri,
+      languageId,
+      version: this.nextVersion(uri),
+      doc: view.state.doc,
+      getView: () => view,
+    };
+    this.byUri.set(key, { file, view });
+    this.client.didOpen(file);
+  }
+
+  closeFile(uri: string, view: EditorView): void {
+    const key = normalizeUri(uri);
+    const entry = this.byUri.get(key);
+    if (!entry || entry.view !== view) return;
+    this.byUri.delete(key);
+    this.client.didClose(uri);
+  }
+
+  syncFiles(): { changes: ChangeSet; file: WorkspaceFile; prevDoc: Text }[] {
+    const updates: { changes: ChangeSet; file: WorkspaceFile; prevDoc: Text }[] = [];
+    for (const { file, view } of this.byUri.values()) {
+      const plugin = LSPPlugin.get(view);
+      if (!plugin) continue;
+      const changes = plugin.unsyncedChanges;
+      if (!changes.empty) {
+        updates.push({ changes, file, prevDoc: file.doc });
+        file.doc = view.state.doc;
+        file.version = this.nextVersion(file.uri);
+        plugin.clear();
+      }
     }
-    void client()
-      .request("lsp.send", { id: session.id, message: JSON.stringify(payload) })
-      .catch((err: unknown) => onError?.(err));
+    return updates;
   }
 
-  private notify(session: Session, method: string, params: unknown) {
-    this.sendRaw(session, { jsonrpc: "2.0", method, params });
+  connected(): void {
+    for (const { file } of this.byUri.values()) this.client.didOpen(file);
   }
 
-  private request(session: Session, method: string, params: unknown): Promise<unknown> {
-    if (session.closed) return Promise.reject(new Error("LSP closed"));
-    const id = session.nextId++;
-    return new Promise((resolve, reject) => {
-      session.pending.set(id, { resolve, reject });
-      this.sendRaw(session, { jsonrpc: "2.0", id, method, params }, (err) => {
-        const entry = session.pending.get(id);
-        if (!entry) return;
-        session.pending.delete(id);
-        entry.reject(err instanceof Error ? err : new Error(String(err)));
-      });
-    });
-  }
-
-  private docKey(language: string, relPath: string) {
-    return `${language}\0${relPath}`;
-  }
-
-  async didOpen(language: string, relPath: string, text: string) {
-    const key = this.docKey(language, relPath);
-    this.pendingOpen.set(key, text);
-    const session = await this.ensureSession(language);
-    const latest = this.pendingOpen.get(key);
-    this.pendingOpen.delete(key);
-    if (!session || session.closed || latest === undefined) return;
-    const uri = pathToFileUri(this.cwd, relPath);
-    if (session.openVersions.has(uri)) return;
-    session.openVersions.set(uri, 1);
-    this.notify(session, "textDocument/didOpen", {
-      textDocument: { uri, languageId: language, version: 1, text: latest },
-    });
-  }
-
-  didChange(language: string, relPath: string, text: string) {
-    const key = this.docKey(language, relPath);
-    if (this.pendingOpen.has(key)) {
-      this.pendingOpen.set(key, text);
-      return;
-    }
-    const session = this.sessions.get(language);
-    if (!session || session.closed) return;
-    const uri = pathToFileUri(this.cwd, relPath);
-    const prev = session.openVersions.get(uri) ?? 0;
-    const next = prev + 1;
-    session.openVersions.set(uri, next);
-    if (prev === 0) {
-      this.notify(session, "textDocument/didOpen", {
-        textDocument: { uri, languageId: language, version: next, text },
-      });
-    } else {
-      this.notify(session, "textDocument/didChange", {
-        textDocument: { uri, version: next },
-        contentChanges: [{ text }],
-      });
+  async requestFile(uri: string): Promise<WorkspaceFile | null> {
+    const open = this.getFile(uri);
+    if (open) return open;
+    const cwd = this.manager.host.cwd;
+    const fsPath = fileUriToRelativePath(uri, cwd) ?? uriToFsPath(uri);
+    try {
+      const res = await client().request("workspace.readFile", { cwd, path: fsPath, workspaceOnly: false });
+      if (res.content.kind !== "text") return null;
+      const editorText = Text.of(res.content.text.replace(/\r\n/g, "\n").split("\n"));
+      return {
+        uri,
+        languageId: this.manager.languageIdForUri(uri),
+        version: 1,
+        doc: editorText,
+        getView: () => null,
+      };
+    } catch {
+      return null;
     }
   }
 
-  didSave(language: string, relPath: string, text: string) {
-    const session = this.sessions.get(language);
-    if (!session || session.closed) return;
-    this.notify(session, "textDocument/didSave", {
-      textDocument: { uri: pathToFileUri(this.cwd, relPath) },
-      text,
-    });
+  updateFile(uri: string, update: TransactionSpec): void {
+    const file = this.getFile(uri);
+    const view = file?.getView() ?? this.manager.host.getViewByUri(normalizeUri(uri));
+    if (view) view.dispatch(update);
   }
 
-  didClose(language: string, relPath: string) {
-    this.pendingOpen.delete(this.docKey(language, relPath));
-    const session = this.sessions.get(language);
-    if (!session || session.closed) return;
-    const uri = pathToFileUri(this.cwd, relPath);
-    if (!session.openVersions.delete(uri)) return;
-    this.notify(session, "textDocument/didClose", { textDocument: { uri } });
+  displayFile(uri: string): Promise<EditorView | null> {
+    const rel = fileUriToRelativePath(uri, this.manager.host.cwd) ?? uriToFsPath(uri);
+    return this.manager.host.openFileAt(rel);
   }
+}
 
-  private registerProviders(session: Session) {
-    const lang = session.language;
-    const monaco = this.monaco;
-
-    session.disposables.push(
-      monaco.languages.registerHoverProvider(lang, {
-        provideHover: async (model, position) => {
-          if (session.closed) return null;
-          try {
-            const res = (await this.request(session, "textDocument/hover", {
-              textDocument: { uri: model.uri.toString() },
-              position: { line: position.lineNumber - 1, character: position.column - 1 },
-            })) as { contents?: unknown } | null;
-            if (!res?.contents) return null;
-            return { contents: formatHoverContents(res.contents) };
-          } catch {
-            return null;
-          }
+const EXTRA_CAPABILITIES = {
+  workspace: {
+    applyEdit: true,
+    configuration: true,
+    workspaceEdit: { documentChanges: true, failureHandling: "abort" },
+  },
+  window: { workDoneProgress: true, showDocument: { support: true } },
+  textDocument: {
+    completion: {
+      completionItem: {
+        resolveSupport: { properties: ["documentation", "detail", "additionalTextEdits"] },
+      },
+    },
+    codeAction: {
+      codeActionLiteralSupport: {
+        codeActionKind: {
+          valueSet: ["quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite", "source", "source.organizeImports", "source.fixAll"],
         },
-      }),
-    );
+      },
+      isPreferredSupport: true,
+      resolveSupport: { properties: ["edit"] },
+    },
+    inlayHint: { resolveSupport: { properties: ["label", "tooltip"] } },
+  },
+};
 
-    session.disposables.push(
-      monaco.languages.registerCompletionItemProvider(lang, {
-        triggerCharacters: [".", ":", "/", "<"],
-        provideCompletionItems: async (model, position) => {
-          if (session.closed) return { suggestions: [] };
-          try {
-            const res = (await this.request(session, "textDocument/completion", {
-              textDocument: { uri: model.uri.toString() },
-              position: { line: position.lineNumber - 1, character: position.column - 1 },
-            })) as { items?: unknown[] } | unknown[] | null;
-            const rawItems = Array.isArray(res) ? res : (res?.items ?? []);
-            const word = model.getWordUntilPosition(position);
-            const range = {
-              startLineNumber: position.lineNumber,
-              endLineNumber: position.lineNumber,
-              startColumn: word.startColumn,
-              endColumn: word.endColumn,
-            };
-            const suggestions: Monaco.languages.CompletionItem[] = rawItems.slice(0, 100).map((item) => {
-              const obj = item as { label: string; kind?: number; detail?: string; insertText?: string };
-              return {
-                label: obj.label,
-                kind: mapCompletionKind(monaco, obj.kind),
-                detail: obj.detail,
-                insertText: obj.insertText ?? obj.label,
-                range,
-              };
-            });
-            return { suggestions };
-          } catch {
-            return { suggestions: [] };
-          }
+interface Session {
+  serverKey: string;
+  id: string;
+  command: string;
+  client: LSPClient;
+  sendNotification: (method: string, params: unknown) => void;
+  closed: boolean;
+  closeTransport: () => void;
+}
+
+const REQUEST_TIMEOUT_MS = 20_000;
+
+export class CmLspSessionHandle {
+  readonly client: LSPClient;
+  readonly serverKey: string;
+  private readonly notifyFn: (method: string, params: unknown) => void;
+
+  constructor(serverKey: string, clientInstance: LSPClient, notifyFn: (method: string, params: unknown) => void) {
+    this.serverKey = serverKey;
+    this.client = clientInstance;
+    this.notifyFn = notifyFn;
+  }
+
+  plugin(uri: string, languageId: string): Extension {
+    return this.client.plugin(uri, languageId);
+  }
+
+  didSave(uri: string, text: string): void {
+    this.notifyFn("textDocument/didSave", { textDocument: { uri }, text });
+  }
+}
+
+export class CmLspManager {
+  private sessions = new Map<string, Session>();
+  private starting = new Map<string, Promise<CmLspSessionHandle | null>>();
+  private sanitizers: ((html: string) => string) | null = null;
+  constructor(
+    public readonly host: WorkspaceEditHost,
+    private onStatusChange: (serverKey: string, status: LspStatus, detail?: string) => void,
+  ) {}
+
+  languageIdForUri(uri: string): string {
+    const rel = fileUriToRelativePath(uri, this.host.cwd) ?? uriToFsPath(uri);
+    const ext = rel.split(".").pop()?.toLowerCase();
+    const map: Record<string, string> = {
+      ts: "typescript", mts: "typescript", cts: "typescript", tsx: "typescriptreact",
+      js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascriptreact",
+      rs: "rust", py: "python", go: "go", json: "json", jsonc: "jsonc", css: "css", html: "html", yaml: "yaml", yml: "yaml",
+    };
+    return (ext && map[ext]) || "plaintext";
+  }
+
+  getSession(serverKey: string): CmLspSessionHandle | null {
+    const existing = this.sessions.get(serverKey);
+    if (existing && !existing.closed && existing.client.connected) {
+      return new CmLspSessionHandle(serverKey, existing.client, existing.sendNotification);
+    }
+    return null;
+  }
+
+  async ensureSession(serverKey: string): Promise<CmLspSessionHandle | null> {
+    const existing = this.sessions.get(serverKey);
+    if (existing && !existing.closed && existing.client.connected) {
+      return new CmLspSessionHandle(serverKey, existing.client, existing.sendNotification);
+    }
+    const inflight = this.starting.get(serverKey);
+    if (inflight) return inflight;
+    const promise = this.startSession(serverKey).finally(() => {
+      this.starting.delete(serverKey);
+    });
+    this.starting.set(serverKey, promise);
+    return promise;
+  }
+
+  private async startSession(serverKey: string): Promise<CmLspSessionHandle | null> {
+    this.onStatusChange(serverKey, "starting");
+    if (!this.sanitizers) {
+      try {
+        const { default: DOMPurify } = await import("dompurify");
+        this.sanitizers = (html: string) =>
+          DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ["script", "style", "iframe", "object", "embed"] });
+      } catch {
+        this.sanitizers = (html: string) => html.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      }
+    }
+    try {
+      const started = await client().request("lsp.start", { cwd: this.host.cwd, language: serverKey });
+      const handlers = new Set<(raw: string) => void>();
+      const manager = this;
+      let sendNotification: (method: string, params: unknown) => void = () => undefined;
+
+      const transport: Transport = {
+        send: (message: string) => {
+          sendQueue = sendQueue.then(async () => {
+            if (session.closed) return;
+            await client()
+              .request("lsp.send", { id: started.id, message })
+              .catch(() => undefined);
+          });
         },
-      }),
-    );
+        subscribe: (handler: (value: string) => void) => {
+          handlers.add(handler);
+        },
+        unsubscribe: (handler: (value: string) => void) => {
+          handlers.delete(handler);
+        },
+      };
+      let sendQueue: Promise<void> = Promise.resolve();
 
-    session.disposables.push(
-      monaco.languages.registerDefinitionProvider(lang, {
-        provideDefinition: async (model, position) => {
-          if (session.closed) return null;
-          try {
-            const res = await this.request(session, "textDocument/definition", {
-              textDocument: { uri: model.uri.toString() },
-              position: { line: position.lineNumber - 1, character: position.column - 1 },
-            });
-            const list = Array.isArray(res) ? res : res ? [res] : [];
-            const first = list[0] as
-              | { uri?: string; targetUri?: string; range?: { start: { line: number; character: number } }; targetSelectionRange?: { start: { line: number; character: number } } }
-              | undefined;
-            if (!first) return null;
-            const targetUri = first.targetUri ?? first.uri;
-            const start = first.targetSelectionRange?.start ?? first.range?.start;
-            if (!targetUri || !start) return null;
-            const rel = fileUriToRelativePath(targetUri, this.cwd);
-            if (rel && rel !== fileUriToRelativePath(model.uri.toString(), this.cwd)) {
-              this.onOpenLocation(rel, start.line + 1, start.character + 1);
-              return null;
+      const session: Session = {
+        serverKey,
+        id: started.id,
+        command: started.command,
+        client: null as unknown as LSPClient,
+        sendNotification: (method, params) => transport.send(JSON.stringify({ jsonrpc: "2.0", method, params })),
+        closed: false,
+        closeTransport: () => undefined,
+      };
+      sendNotification = session.sendNotification;
+
+      const respond = (id: string | number, result: unknown) => {
+        transport.send(JSON.stringify({ jsonrpc: "2.0", id, result }));
+      };
+
+      const handleServerRequest = async (msg: { id: string | number; method: string; params?: unknown }) => {
+        try {
+          switch (msg.method) {
+            case "window/workDoneProgress/create":
+            case "client/registerCapability":
+            case "client/unregisterCapability":
+              respond(msg.id, null);
+              return;
+            case "workspace/configuration": {
+              const items = (msg.params as { items?: unknown[] } | undefined)?.items ?? [];
+              respond(msg.id, items.map(() => ({})));
+              return;
             }
-            return {
-              uri: monaco.Uri.parse(targetUri),
-              range: new monaco.Range(start.line + 1, start.character + 1, start.line + 1, start.character + 1),
-            };
-          } catch {
-            return null;
-          }
-        },
-      }),
-    );
-
-    session.disposables.push(
-      monaco.languages.registerDocumentFormattingEditProvider(lang, {
-        provideDocumentFormattingEdits: async (model, options) => {
-          if (session.closed) return [];
-          try {
-            const edits = (await this.request(session, "textDocument/formatting", {
-              textDocument: { uri: model.uri.toString() },
-              options: { tabSize: options.tabSize, insertSpaces: options.insertSpaces },
-            })) as { range: { start: { line: number; character: number }; end: { line: number; character: number } }; newText: string }[] | null;
-            if (!Array.isArray(edits)) return [];
-            return edits.map((edit) => ({
-              range: new monaco.Range(
-                edit.range.start.line + 1,
-                edit.range.start.character + 1,
-                edit.range.end.line + 1,
-                edit.range.end.character + 1,
-              ),
-              text: edit.newText,
-            }));
-          } catch {
-            return [];
-          }
-        },
-      }),
-    );
-
-    session.disposables.push(
-      monaco.languages.registerReferenceProvider(lang, {
-        provideReferences: async (model, position, context) => {
-          if (session.closed) return [];
-          try {
-            const res = (await this.request(session, "textDocument/references", {
-              textDocument: { uri: model.uri.toString() },
-              position: { line: position.lineNumber - 1, character: position.column - 1 },
-              context: { includeDeclaration: context.includeDeclaration },
-            })) as { uri: string; range: { start: { line: number; character: number }; end: { line: number; character: number } } }[] | null;
-            if (!Array.isArray(res)) return [];
-            return res.map((loc) => ({
-              uri: monaco.Uri.parse(loc.uri),
-              range: new monaco.Range(
-                loc.range.start.line + 1,
-                loc.range.start.character + 1,
-                loc.range.end.line + 1,
-                loc.range.end.character + 1,
-              ),
-            }));
-          } catch {
-            return [];
-          }
-        },
-      }),
-    );
-
-    session.disposables.push(
-      monaco.languages.registerDocumentSymbolProvider(lang, {
-        provideDocumentSymbols: async (model) => {
-          if (session.closed) return [];
-          try {
-            const res = (await this.request(session, "textDocument/documentSymbol", {
-              textDocument: { uri: model.uri.toString() },
-            })) as Record<string, unknown>[] | null;
-            if (!Array.isArray(res)) return [];
-            const convertRange = (r: { start: { line: number; character: number }; end: { line: number; character: number } }) =>
-              new monaco.Range(r.start.line + 1, r.start.character + 1, r.end.line + 1, r.end.character + 1);
-            const mapSym = (sym: Record<string, unknown>): Monaco.languages.DocumentSymbol | null => {
-              if (typeof sym.name !== "string") return null;
-              const loc = sym.location as { range?: { start: { line: number; character: number }; end: { line: number; character: number } } } | undefined;
-              const rawRange = (sym.range ?? loc?.range) as { start: { line: number; character: number }; end: { line: number; character: number } } | undefined;
-              if (!rawRange) return null;
-              const rawSel = (sym.selectionRange ?? rawRange) as { start: { line: number; character: number }; end: { line: number; character: number } };
-              const children = Array.isArray(sym.children)
-                ? sym.children.map((c) => mapSym(c as Record<string, unknown>)).filter((c): c is Monaco.languages.DocumentSymbol => c !== null)
-                : [];
-              return {
-                name: sym.name,
-                detail: typeof sym.detail === "string" ? sym.detail : "",
-                kind: typeof sym.kind === "number" ? (sym.kind as Monaco.languages.SymbolKind) : monaco.languages.SymbolKind.Variable,
-                tags: [],
-                range: convertRange(rawRange),
-                selectionRange: convertRange(rawSel),
-                children,
-              };
-            };
-            return res.map(mapSym).filter((s): s is Monaco.languages.DocumentSymbol => s !== null);
-          } catch {
-            return [];
-          }
-        },
-      }),
-    );
-
-    session.disposables.push(
-      monaco.languages.registerRenameProvider(lang, {
-        provideRenameEdits: async (model, position, newName) => {
-          if (session.closed) return undefined;
-          try {
-            const res = (await this.request(session, "textDocument/rename", {
-              textDocument: { uri: model.uri.toString() },
-              position: { line: position.lineNumber - 1, character: position.column - 1 },
-              newName,
-            })) as { changes?: Record<string, { range: { start: { line: number; character: number }; end: { line: number; character: number } }; newText: string }[]> } | null;
-            if (!res?.changes) return undefined;
-            const edits: Monaco.languages.IWorkspaceTextEdit[] = [];
-            for (const [uri, list] of Object.entries(res.changes)) {
-              for (const edit of list) {
-                edits.push({
-                  resource: monaco.Uri.parse(uri),
-                  textEdit: {
-                    range: new monaco.Range(
-                      edit.range.start.line + 1,
-                      edit.range.start.character + 1,
-                      edit.range.end.line + 1,
-                      edit.range.end.character + 1,
-                    ),
-                    text: edit.newText,
-                  },
-                  versionId: undefined,
-                });
+            case "window/showMessageRequest":
+              respond(msg.id, null);
+              return;
+            case "workspace/applyEdit": {
+              const edit = (msg.params as { edit?: WorkspaceEditShape } | undefined)?.edit;
+              const applied = edit ? await this.applyWorkspaceEdit(edit) : false;
+              respond(msg.id, { applied });
+              return;
+            }
+            case "window/showDocument": {
+              const params = msg.params as { uri?: string; selection?: { start?: { line: number } } } | undefined;
+              if (params?.uri) {
+                const rel = fileUriToRelativePath(params.uri, this.host.cwd) ?? uriToFsPath(params.uri);
+                const line = params.selection?.start ? params.selection.start.line + 1 : undefined;
+                await this.host.openFileAt(rel, line);
+                respond(msg.id, { success: true });
+              } else {
+                respond(msg.id, { success: false });
               }
+              return;
             }
-            return { edits };
-          } catch {
-            return undefined;
+            default:
+              respond(msg.id, null);
           }
-        },
-      }),
-    );
+        } catch (err) {
+          transport.send(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: msg.id,
+              error: { code: -32603, message: err instanceof Error ? err.message : String(err) },
+            }),
+          );
+        }
+      };
 
-    session.disposables.push(
-      monaco.languages.registerSignatureHelpProvider(lang, {
-        signatureHelpTriggerCharacters: ["(", ","],
-        provideSignatureHelp: async (model, position) => {
-          if (session.closed) return null;
+      const unsub = subscribeLsp(
+        started.id,
+        (raw) => {
+          if (session.closed) return;
+          let msg: { id?: string | number; method?: string; params?: unknown };
           try {
-            const res = (await this.request(session, "textDocument/signatureHelp", {
-              textDocument: { uri: model.uri.toString() },
-              position: { line: position.lineNumber - 1, character: position.column - 1 },
-            })) as {
-              signatures?: { label: string; documentation?: unknown; parameters?: { label: string | [number, number]; documentation?: unknown }[] }[];
-              activeSignature?: number;
-              activeParameter?: number;
-            } | null;
-            if (!res?.signatures?.length) return null;
-            return {
-              value: {
-                signatures: res.signatures.map((sig) => ({
-                  label: sig.label,
-                  parameters: (sig.parameters ?? []).map((p) => ({ label: p.label })),
-                })),
-                activeSignature: res.activeSignature ?? 0,
-                activeParameter: res.activeParameter ?? 0,
-              },
-              dispose: () => undefined,
-            };
+            msg = JSON.parse(raw);
           } catch {
-            return null;
+            return;
           }
+          if (msg.id !== undefined && msg.method) {
+            void handleServerRequest({ id: msg.id, method: msg.method, params: msg.params });
+            return;
+          }
+          for (const h of handlers) h(raw);
         },
-      }),
-    );
+        () => {
+          if (session.closed) return;
+          session.closed = true;
+          this.sessions.delete(serverKey);
+          session.client.disconnect();
+          this.onStatusChange(serverKey, "error", `${started.command} exited`);
+        },
+      );
+
+      session.closeTransport = () => {
+        unsub();
+        handlers.clear();
+      };
+
+      const lspClient = new LSPClient({
+        rootUri: pathToFileUri(this.host.cwd, "").replace(/\/$/, ""),
+        timeout: REQUEST_TIMEOUT_MS,
+        workspace: (c) => new LuneeWorkspace(c, manager),
+        sanitizeHTML: (html) => this.sanitizers!(html),
+        extensions: [
+          serverDiagnostics(),
+          {
+            clientCapabilities: EXTRA_CAPABILITIES,
+            notificationHandlers: {
+              "$/progress": () => true,
+            },
+            editorExtension: [
+              hoverTooltips(),
+              signatureHelp(),
+              lintGutter(),
+              keymap.of([
+                ...signatureKeymap,
+                ...formatKeymap,
+                ...renameKeymap,
+                ...jumpToDefinitionKeymap,
+                ...findReferencesKeymap,
+              ]),
+            ],
+          },
+        ],
+      });
+      session.client = lspClient;
+      this.sessions.set(serverKey, session);
+
+      try {
+        lspClient.connect(transport);
+        await lspClient.initializing;
+      } catch (err) {
+        session.closed = true;
+        this.sessions.delete(serverKey);
+        session.closeTransport();
+        lspClient.disconnect();
+        void client().request("lsp.close", { id: started.id }).catch(() => undefined);
+        throw err;
+      }
+
+      if (session.closed) return null;
+      this.onStatusChange(serverKey, "ready", started.command);
+      return new CmLspSessionHandle(serverKey, lspClient, sendNotification);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const unavailable = /no language server installed/i.test(msg);
+      this.onStatusChange(serverKey, unavailable ? "unavailable" : "error", msg);
+      return null;
+    }
   }
 
-  private disposeSessionProviders(session: Session) {
-    for (const d of session.disposables) d.dispose();
-    session.disposables = [];
+  async applyWorkspaceEdit(edit: WorkspaceEditShape): Promise<boolean> {
+    const byUri = new Map<string, TextEdit[]>();
+    const pushEdits = (uri: string, edits: TextEdit[] | undefined) => {
+      if (!uri || !edits?.length) return;
+      const key = normalizeUri(uri);
+      byUri.set(key, [...(byUri.get(key) ?? []), ...edits]);
+    };
+    if (edit.changes) {
+      for (const [uri, edits] of Object.entries(edit.changes)) pushEdits(uri, edits);
+    }
+    for (const op of edit.documentChanges ?? []) {
+      if (!op || typeof op !== "object") continue;
+      const node = op as {
+        kind?: string;
+        uri?: string;
+        oldUri?: string;
+        newUri?: string;
+        textDocument?: { uri?: string };
+        edits?: TextEdit[];
+      };
+      if (node.textDocument?.uri && Array.isArray(node.edits)) {
+        pushEdits(node.textDocument.uri, node.edits);
+      } else if (node.kind === "create" && node.uri) {
+        const rel = fileUriToRelativePath(node.uri, this.host.cwd) ?? uriToFsPath(node.uri);
+        try {
+          await client().request("workspace.createEntry", { cwd: this.host.cwd, path: rel, isDir: false });
+        } catch {
+          return false;
+        }
+      } else if (node.kind === "delete" && node.uri) {
+        const rel = fileUriToRelativePath(node.uri, this.host.cwd) ?? uriToFsPath(node.uri);
+        try {
+          await client().request("workspace.deleteEntry", { cwd: this.host.cwd, path: rel });
+        } catch {
+          return false;
+        }
+      } else if (node.kind === "rename" && node.oldUri && node.newUri) {
+        const fromRel = fileUriToRelativePath(node.oldUri, this.host.cwd) ?? uriToFsPath(node.oldUri);
+        const toRel = fileUriToRelativePath(node.newUri, this.host.cwd) ?? uriToFsPath(node.newUri);
+        try {
+          await client().request("workspace.renameEntry", { cwd: this.host.cwd, from: fromRel, to: toRel });
+        } catch {
+          return false;
+        }
+      }
+    }
+
+    let allOk = true;
+    for (const [normUri, edits] of byUri) {
+      const view = this.host.getViewByUri(normUri);
+      if (view) {
+        const changes = editsToChanges(view.state.doc.toString(), edits);
+        if (changes.length) view.dispatch({ changes, userEvent: "change.lsp" });
+        continue;
+      }
+      const fsPath = fileUriToRelativePath(normUri, this.host.cwd) ?? uriToFsPath(normUri);
+      try {
+        const res = await client().request("workspace.readFile", { cwd: this.host.cwd, path: fsPath, workspaceOnly: false });
+        if (res.content.kind !== "text" || res.content.truncated) {
+          allOk = false;
+          continue;
+        }
+        const nextText = applyTextEditsToString(res.content.text, edits);
+        const wrote = await client().request("workspace.writeFile", {
+          cwd: this.host.cwd,
+          path: fsPath,
+          content: nextText,
+          expectedModifiedMs: res.modifiedMs ?? null,
+        });
+        if (wrote.conflict) allOk = false;
+      } catch {
+        allOk = false;
+      }
+    }
+    return allOk;
   }
 
-  dispose() {
-    for (const session of this.sessions.values()) {
+  closeByServerKey(serverKey: string): void {
+    for (const [key, session] of [...this.sessions.entries()]) {
+      if (key !== serverKey) continue;
       session.closed = true;
-      session.unsub();
-      this.disposeSessionProviders(session);
-      for (const req of session.pending.values()) req.reject(new Error("LSP disposed"));
-      session.pending.clear();
+      this.sessions.delete(key);
+      session.closeTransport();
+      try {
+        session.client.disconnect();
+      } catch {
+        // ignore teardown errors
+      }
+      void client().request("lsp.close", { id: session.id }).catch(() => undefined);
+      this.onStatusChange(serverKey, "idle");
+    }
+  }
+
+  closeAll(): void {
+    for (const session of [...this.sessions.values()]) {
+      session.closed = true;
+      session.closeTransport();
+      try {
+        session.client.disconnect();
+      } catch {
+        // ignore teardown disconnect errors
+      }
       void client().request("lsp.close", { id: session.id }).catch(() => undefined);
     }
     this.sessions.clear();
+    this.starting.clear();
   }
 }

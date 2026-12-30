@@ -99,7 +99,11 @@ export function collectFindRanges(root: ParentNode, query: string): FindRange[] 
         text += value;
         return;
       }
-      if (!(node instanceof Element) || node.matches("svg, button:not(.chat-file-ref), .katex-mathml, [aria-hidden='true']")) return;
+      if (!(node instanceof Element)) return;
+      if (node.matches("svg, button:not(.chat-file-ref), .katex, .katex-mathml, [aria-hidden='true']")) {
+        if (node.matches(".katex, .katex-mathml")) flush();
+        return;
+      }
       const block = BLOCK_TAGS.has(node.tagName.toLowerCase());
       if (block) flush();
       for (const child of node.childNodes) visit(child);

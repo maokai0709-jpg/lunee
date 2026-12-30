@@ -44,6 +44,8 @@ import type { TerminalListResult } from "./bindings/TerminalListResult";
 import type { TerminalProfilesResult } from "./bindings/TerminalProfilesResult";
 import type { TerminalResizeParams } from "./bindings/TerminalResizeParams";
 import type { LspCloseParams } from "./bindings/LspCloseParams";
+import type { LspInstallParams } from "./bindings/LspInstallParams";
+import type { LspUninstallParams } from "./bindings/LspUninstallParams";
 import type { LspSendParams } from "./bindings/LspSendParams";
 import type { LspServersParams } from "./bindings/LspServersParams";
 import type { LspServersResult } from "./bindings/LspServersResult";
@@ -241,6 +243,8 @@ export interface Methods {
   "terminal.resize": [TerminalResizeParams, Empty];
   "terminal.close": [TerminalCloseParams, Empty];
   "lsp.servers": [LspServersParams, LspServersResult];
+  "lsp.install": [LspInstallParams, LspServersResult];
+  "lsp.uninstall": [LspUninstallParams, LspServersResult];
   "lsp.start": [LspStartParams, LspStartResult];
   "lsp.send": [LspSendParams, Empty];
   "lsp.close": [LspCloseParams, Empty];

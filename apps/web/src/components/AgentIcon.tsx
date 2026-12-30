@@ -22,6 +22,7 @@ import rovoSvg from "~/assets/agents/rovo.svg";
 import traeSvg from "~/assets/agents/trae.svg";
 import vibeSvg from "~/assets/agents/vibe.svg";
 import { cn } from "~/lib/utils";
+import { useStore } from "~/state/store";
 
 function ColorMark({
   src,
@@ -201,6 +202,12 @@ const marks: Record<string, (props: { className?: string }) => ReactElement> = {
 
 export function AgentIcon({ agentId, className }: { agentId: string; className?: string }) {
   const Mark = marks[agentId];
-  if (!Mark) return <BotIcon aria-hidden className={cn("size-4 shrink-0 text-foreground/65", className)} />;
-  return <Mark className={className} />;
+  const customIcon = useStore((s) =>
+    Mark ? null : (s.settings?.customAcpAgents.find((agent) => agent.id === agentId)?.icon ?? null),
+  );
+  if (Mark) return <Mark className={className} />;
+  if (customIcon && customIcon.startsWith("data:image/")) {
+    return <ColorMark src={customIcon} rounded className={className} />;
+  }
+  return <BotIcon aria-hidden className={cn("size-4 shrink-0 text-foreground/65", className)} />;
 }

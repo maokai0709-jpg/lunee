@@ -1,7 +1,7 @@
 import { translate } from "~/i18n";
 import { resolvedLanguage, usePrefs } from "~/state/prefs";
 import { toast } from "~/state/toast";
-import { getDesktopChrome } from "./desktopChrome";
+import { getDesktopChrome, isLocalDesktopShell } from "./desktopChrome";
 
 function sanitizeFilename(filename: string) {
   const cleaned = filename.trim().replace(/[<>:"/\\|?*\x00-\x1f]+/g, "-").replace(/[. ]+$/, "");
@@ -17,12 +17,27 @@ function sanitizeFilename(filename: string) {
   return `${prefix}${safeStem.slice(0, 140)}.${ext}`;
 }
 
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const comma = result.indexOf(",");
+      resolve(comma >= 0 ? result.slice(comma + 1) : "");
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("Failed to read file"));
+    reader.readAsDataURL(blob);
+  });
+}
+
 export async function saveBlob(filename: string, blob: Blob) {
   const name = sanitizeFilename(filename);
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   if (invoke && getDesktopChrome().platform !== "web") {
-    const payload = await new Blob([name, "\0", blob]).arrayBuffer();
-    if (await invoke("save_download", payload)) {
+    const saved = isLocalDesktopShell()
+      ? await invoke("save_download", await new Blob([name, "\0", blob]).arrayBuffer())
+      : await invoke("save_download", { name, dataBase64: await blobToBase64(blob) });
+    if (saved) {
       toast.success(translate(resolvedLanguage(usePrefs.getState().language), "settings.saved"));
     }
     return;

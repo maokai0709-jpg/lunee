@@ -85,13 +85,13 @@ export function EmbeddedAgentPanel({ cwd, tabRoot }: { cwd: string | null; tabRo
         <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto no-scrollbar">
           {tabs.map((tab) => {
             const summary = tab.threadId ? threads[tab.threadId] : null;
-            const title = summary?.title?.trim() || "New Chat";
+            const title = summary?.title?.trim() || t("drawer.agent.newChat");
             const active = tab.key === activeTab.key;
             return (
               <div
                 key={tab.key}
                 className={cn(
-                  "group/ctab relative flex h-6 max-w-40 shrink-0 items-center rounded px-2 text-xs transition-colors",
+                  "group/ctab relative flex h-6 max-w-40 shrink-0 items-center rounded-full px-2.5 text-xs transition-colors",
                   active ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                 )}
               >
@@ -115,7 +115,7 @@ export function EmbeddedAgentPanel({ cwd, tabRoot }: { cwd: string | null; tabRo
                       event.stopPropagation();
                       closeTab(tab.key);
                     }}
-                    className="pointer-events-none absolute inset-y-0 end-0.5 my-auto inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 group-hover/ctab:pointer-events-auto group-hover/ctab:opacity-100 hover:bg-foreground/10 hover:text-foreground"
+                    className="pointer-events-none absolute inset-y-0 end-1 my-auto inline-flex size-4 cursor-pointer items-center justify-center rounded-full text-muted-foreground opacity-0 group-hover/ctab:pointer-events-auto group-hover/ctab:opacity-100 hover:bg-foreground/10 hover:text-foreground"
                   >
                     <XIcon className="size-3" />
                   </button>
@@ -156,7 +156,7 @@ export function EmbeddedAgentPanel({ cwd, tabRoot }: { cwd: string | null; tabRo
                 history.map((entry) => (
                   <MenuItem key={entry.id} onClick={() => openHistoryThread(entry.id)} className="gap-2">
                     <AgentIcon agentId={entry.agentId} className="size-3.5 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">{entry.title || "New Chat"}</span>
+                    <span className="min-w-0 flex-1 truncate">{entry.title || t("drawer.agent.newChat")}</span>
                     <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">{relativeTime(entry.updatedAt, t, now)}</span>
                   </MenuItem>
                 ))

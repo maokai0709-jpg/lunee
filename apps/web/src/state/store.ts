@@ -138,6 +138,7 @@ export interface TerminalTab {
   initialCommand?: string;
   persistent?: boolean;
   backend?: string;
+  createdAt?: number;
 }
 
 const TERMINAL_TABS_KEY = "lunee:terminal-tabs";
@@ -205,6 +206,7 @@ export interface EditorTab {
   jumpLine?: number;
   jumpCol?: number;
   jumpSeq?: number;
+  createdAt?: number;
 }
 
 const EDITOR_TABS_KEY = "lunee:editor-tabs";
@@ -292,8 +294,14 @@ export interface LightboxImage {
 
 interface State {
   connection: ConnectionStatus;
-  /** A release request the server refused because the thread still has background processes. */
-  detachPrompt: { threadId: string; message: string } | null;
+  /** A release or reload request that asks first when background processes are running. */
+  detachPrompt: {
+    threadId: string;
+    kind?: "background" | "reload";
+    message: string;
+    /** Set when something else than a release is waiting for the answer. */
+    answer?: (proceed: boolean) => void;
+  } | null;
   app: AppInfo | null;
   agents: AgentInfo[];
   agentsLoading: boolean;
@@ -394,7 +402,7 @@ function saveRecovery(immediate = false) {
     saveTimer = undefined;
     saving = saving.then(async () => {
       await window.__TAURI_INTERNALS__!.invoke!("desktop_recovery", { update: recovery });
-    }).catch((error) => toast.error(errorMessage(error)));
+    }).catch((error) => { toast.error(errorMessage(error)); });
   };
   if (immediate) flush();
   else saveTimer = setTimeout(flush, 350);
@@ -1010,7 +1018,7 @@ function fetchAgents(refresh: boolean): Promise<AgentInfo[]> {
   return promise;
 }
 
-async function loadLists() {
+async function loadLists(reloadPrefs = false) {
   const api = client();
   void fetchAgents(false).catch((error) => toast.error(errorMessage(error)));
   const meta = Promise.all([
@@ -1021,9 +1029,10 @@ async function loadLists() {
     set({ projects: projects.projects, ...(settings ? { settings } : {}), ...(voice ? { voice } : {}) });
   });
   meta.catch(() => undefined);
-  if (prefsLoaded) {
+  if (prefsLoaded && !reloadPrefs) {
     flushPrefs();
   } else {
+    if (prefsLoaded) flushPrefs();
     prefsLoading ??= loadPrefs().finally(() => { prefsLoading = undefined; });
     await prefsLoading;
   }
@@ -1186,9 +1195,9 @@ function waitForInitialLists(): Promise<void> {
   });
 }
 
-async function syncLists(): Promise<boolean> {
+async function syncLists(reloadPrefs = false): Promise<boolean> {
   if (get().connection !== "open") return false;
-  return loadLists();
+  return loadLists(reloadPrefs);
 }
 
 let started = false;
@@ -1252,7 +1261,7 @@ export function startSync() {
     if (info?.remoteClient) void syncPush(resolvedLanguage(usePrefs.getState().language)).catch(() => undefined);
     lastBadgeKey = null;
     syncBadge();
-    void syncLists()
+    void syncLists(reconnected)
       .then((completed) => {
         if (completed) markInitialListsSettled();
       })
@@ -1790,6 +1799,13 @@ function applyNavigatedRoute(route: Route) {
   if (route.view === "thread") clearUnread(route.threadId);
 }
 
+/** Only one prompt shows at a time, so a newer one answers the one it replaces with no. */
+function showDetachPrompt(prompt: NonNullable<State["detachPrompt"]>) {
+  const replaced = useStore.getState().detachPrompt;
+  useStore.setState({ detachPrompt: prompt });
+  replaced?.answer?.(false);
+}
+
 export const actions = {
   navigate(route: Route, replace = false) {
     const url = routeToUrl(route);
@@ -1884,11 +1900,13 @@ export const actions = {
     const used = new Set(existing.map((entry) => entry.title));
     let num = 1;
     while (used.has(translate(lang, "terminal.tabTitleN", { n: num }))) num += 1;
-    const id = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const now = Date.now();
+    const id = `pending-${now}-${Math.random().toString(36).slice(2, 6)}`;
     const tab: TerminalTab = {
       id,
       title: translate(lang, "terminal.tabTitleN", { n: num }),
       cwd,
+      createdAt: now,
       ...(shell ? { shell } : {}),
       ...(initialCommand ? { initialCommand } : {}),
     };
@@ -1901,7 +1919,17 @@ export const actions = {
   resolveTerminalTab(tabRoot: string, tempId: string, real: { id: string; shell: string; backend: string; persistent: boolean }) {
     const list = get().terminalTabs[tabRoot] ?? [];
     const updated = list.map((t) =>
-      t.id === tempId ? { id: real.id, title: t.title, cwd: t.cwd, shell: real.shell, backend: real.backend, persistent: real.persistent } : t,
+      t.id === tempId
+        ? {
+            id: real.id,
+            title: t.title,
+            cwd: t.cwd,
+            shell: real.shell,
+            backend: real.backend,
+            persistent: real.persistent,
+            ...(t.createdAt !== undefined ? { createdAt: t.createdAt } : {}),
+          }
+        : t,
     );
     const next = { ...get().terminalTabs, [tabRoot]: updated };
     saveTerminalTabs(next);
@@ -1955,13 +1983,15 @@ export const actions = {
     const used = new Set(existing.map((entry) => entry.title));
     let num = 1;
     while (used.has(defaultEditorTitle(lang, num))) num += 1;
-    const id = `editor-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const now = Date.now();
+    const id = `editor-${now}-${Math.random().toString(36).slice(2, 6)}`;
     const tab: EditorTab = {
       id,
       title: defaultEditorTitle(lang, num),
       cwd,
       files: initialFile ? [initialFile] : [],
       activeFile: initialFile ?? null,
+      createdAt: now,
     };
     const next = { ...get().editorTabs, [tabRoot]: [...existing, tab] };
     saveEditorTabs(next);
@@ -2541,18 +2571,29 @@ export const actions = {
       .catch((error) => toast.error(errorMessage(error)));
   },
 
-  async setOption(threadId: string, optionId: string, value: string) {
+  async setOption(threadId: string, optionId: string, value: string, allowBackgroundRelease = false): Promise<boolean> {
     patchOpen(threadId, (thread) => ({
       options: thread.options.map((option) => (option.id === optionId ? { ...option, currentValue: value } : option)),
     }));
     const submitted = get().open[threadId]?.options;
     try {
-      const { options } = await client().request("threads.setOption", { threadId, optionId, value });
+      const { options } = await client().request("threads.setOption", {
+        threadId,
+        optionId,
+        value,
+        ...(allowBackgroundRelease ? { allowBackgroundRelease } : {}),
+      });
       patchOpen(threadId, (thread) => thread.options === submitted ? { options } : {});
       return options.some((option) => option.id === optionId && option.currentValue === value);
     } catch (error) {
-      toast.error(errorMessage(error));
       if (get().open[threadId]?.options === submitted) void actions.openThread(threadId, true);
+      if (!allowBackgroundRelease && error instanceof RpcFailure && error.code === "background_work") {
+        return new Promise<boolean>((resolve) => {
+          const answer = (proceed: boolean) => resolve(proceed ? actions.setOption(threadId, optionId, value, true) : false);
+          showDetachPrompt({ threadId, kind: "reload", message: "", answer });
+        });
+      }
+      toast.error(errorMessage(error));
       return false;
     }
   },
@@ -2693,8 +2734,10 @@ export const actions = {
       .catch((error: unknown) => toast.error(errorMessage(error)));
   },
 
-  askSide(threadId: string, question: string) {
-    const earlier = get().sideQuestions[threadId] ?? [];
+  askSide(threadId: string, question: string): boolean {
+    const entries = get().sideQuestions[threadId] ?? [];
+    if (entries.some((entry) => entry.error === null)) return false;
+    const earlier = entries.filter((entry) => entry.question !== question).slice(-19);
     const id = ++sideQuestionSeq;
     set({ sideQuestions: { ...get().sideQuestions, [threadId]: [...earlier, { id, question, error: null }] } });
     const settle = (error: string | null) => {
@@ -2708,13 +2751,18 @@ export const actions = {
       .then(({ answer }) => {
         settle(null);
         // The core reports the answer it kept just before this. Older ones keep none.
-        patchOpen(threadId, ({ sideAnswers }) =>
-          sideAnswers.some((side) => side.question === question && side.answer === answer)
-            ? {}
-            : { sideAnswers: [...sideAnswers, { id: `local:${id}`, ts: Date.now(), question, answer }] },
-        );
+        if (get().open[threadId]?.sideAnswers.some((side) => side.question === question && side.answer === answer)) return;
+        patchOpen(threadId, ({ sideAnswers }) => ({
+          sideAnswers: [...sideAnswers, { id: `local:${id}`, ts: Date.now(), question, answer }],
+        }));
       })
-      .catch((error: unknown) => settle(errorMessage(error)));
+      .catch((error: unknown) => {
+        if (!get().sideQuestions[threadId]?.some((entry) => entry.id === id)) return;
+        if (!get().sideDrafts[threadId]) actions.setSideDraft(threadId, question);
+        const message = errorMessage(error);
+        settle(message.includes("sample timed out") ? translate(resolvedLanguage(usePrefs.getState().language), "side.timeout") : message);
+      });
+    return true;
   },
 
   async rewindFiles(threadId: string, userMessageId: string, dryRun: boolean): Promise<RewindFilesResult> {
@@ -2755,7 +2803,7 @@ export const actions = {
       return true;
     } catch (error) {
       if (!force && error instanceof RpcFailure && error.code === "background_work") {
-        useStore.setState({ detachPrompt: { threadId, message: error.message } });
+        showDetachPrompt({ threadId, message: error.message });
       } else {
         toast.error(errorMessage(error));
       }
@@ -2763,8 +2811,10 @@ export const actions = {
     }
   },
 
-  dismissDetachPrompt() {
+  dismissDetachPrompt(proceed = false) {
+    const prompt = get().detachPrompt;
     useStore.setState({ detachPrompt: null });
+    prompt?.answer?.(proceed);
   },
 
   async addProject(path: string) {
@@ -3163,7 +3213,7 @@ export function useHiddenFilter() {
 }
 
 export function useCanManageHost() {
-  return useStore((s) => !!s.app && (!s.app.remoteClient || s.app.manageHost));
+  return useStore((s) => !!s.app);
 }
 
 /** The desktop's own window, not a paired phone: only it may open folders, editors and terminals. */
