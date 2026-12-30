@@ -1599,8 +1599,11 @@ impl State {
                 self.record_fork_point(id.to_owned());
             }
         }
+        let omp_notice = role == Role::User && agent == OMP_AGENT && self.replay.is_none();
         if role == Role::User {
-            if let Some(turn) = &mut self.turn {
+            if omp_notice {
+                self.flush_user();
+            } else if let Some(turn) = &mut self.turn {
                 turn.user = None;
             }
         } else {
@@ -1629,15 +1632,11 @@ impl State {
             .is_some_and(|message| message.role == role && message.native_id == native_id);
         if !is_same_message {
             self.end_message();
-            let echoed_id = if role == Role::User && self.replay.is_none() {
+            let echoed_id = if role == Role::User && self.replay.is_none() && !omp_notice {
                 self.turn.as_mut().and_then(|turn| turn.user_item_id.take())
             } else {
                 None
             };
-            let omp_notice = role == Role::User
-                && agent == OMP_AGENT
-                && self.replay.is_none()
-                && echoed_id.is_none();
             let id = echoed_id.unwrap_or_else(|| {
                 native_id
                     .as_ref()
@@ -2449,44 +2448,80 @@ mod tests {
     }
 
     #[test]
-    fn omp_user_echo_and_mid_turn_input_stay_user_messages() {
+    fn omp_notification_before_a_reply_keeps_the_user_message() {
+        let (mut state, mut events) = autonomous_state();
+        state.turn = Some(omp_turn());
+        state.turn.as_mut().unwrap().user = Some(vec![ContentBlock::Text {
+            text: "my words".into(),
+        }]);
+        state.message(
+            Role::User,
+            &json!({"messageId": "note-1", "content": {"type": "text", "text": "Background job x finished"}}),
+            OMP_AGENT,
+        );
+        let sent = next_item(&mut events);
+        assert!(
+            matches!(
+                &sent.kind,
+                ItemKind::UserMessage { content }
+                    if matches!(
+                        content.as_slice(),
+                        [ContentBlock::Text { text }] if text.as_str() == "my words"
+                    )
+            ),
+            "{:?}",
+            sent.kind
+        );
+        let note = next_item(&mut events);
+        assert_ne!(note.id, sent.id);
+        assert!(
+            matches!(
+                &note.kind,
+                ItemKind::Notice { level: NoticeLevel::Info, text, .. }
+                    if text.as_str() == "Background job x finished"
+            ),
+            "{:?}",
+            note.kind
+        );
+        assert_eq!(
+            state.turn.as_ref().unwrap().user_item_id.as_deref(),
+            Some(sent.id.as_str())
+        );
+    }
+
+    #[test]
+    fn other_agent_user_echo_and_mid_turn_input_stay_user_messages() {
         let (mut state, mut events) = autonomous_state();
         state.turn = Some(omp_turn());
         state.turn.as_mut().unwrap().user = Some(vec![ContentBlock::Text {
             text: "hello".into(),
         }]);
         state.flush_user();
-        assert!(matches!(
-            next_item(&mut events).kind,
-            ItemKind::UserMessage { .. }
-        ));
+        let sent = next_item(&mut events);
+        assert!(matches!(&sent.kind, ItemKind::UserMessage { .. }));
         state.message(
             Role::User,
             &json!({"messageId": "echo-1", "content": {"type": "text", "text": "hello"}}),
-            OMP_AGENT,
+            "claude",
         );
-        assert!(matches!(
-            next_item(&mut events).kind,
-            ItemKind::UserMessage { .. }
-        ));
+        let echoed = next_item(&mut events);
+        assert_eq!(echoed.id, sent.id);
+        assert!(matches!(&echoed.kind, ItemKind::UserMessage { .. }));
 
         state.turn.as_mut().unwrap().user = Some(vec![ContentBlock::Text {
             text: "steer".into(),
         }]);
         state.flush_user();
-        assert!(matches!(
-            next_item(&mut events).kind,
-            ItemKind::UserMessage { .. }
-        ));
+        let sent = next_item(&mut events);
+        assert!(matches!(&sent.kind, ItemKind::UserMessage { .. }));
         state.message(
             Role::User,
             &json!({"messageId": "echo-2", "content": {"type": "text", "text": "steer"}}),
-            OMP_AGENT,
+            "claude",
         );
-        assert!(matches!(
-            next_item(&mut events).kind,
-            ItemKind::UserMessage { .. }
-        ));
+        let echoed = next_item(&mut events);
+        assert_eq!(echoed.id, sent.id);
+        assert!(matches!(&echoed.kind, ItemKind::UserMessage { .. }));
     }
 
     #[test]
