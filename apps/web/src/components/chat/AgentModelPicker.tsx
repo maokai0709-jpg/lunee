@@ -221,6 +221,7 @@ export function AgentModelPicker({
   agents,
   activeAgentId,
   activeOptions,
+  activeOptionsLoading,
   activeModelOption,
   activeModelValue,
   activeModelLabel,
@@ -232,6 +233,7 @@ export function AgentModelPicker({
   agents: AgentInfo[];
   activeAgentId: string | null;
   activeOptions?: ConfigOption[];
+  activeOptionsLoading?: boolean;
   activeModelOption?: ConfigOption;
   activeModelValue?: string;
   activeModelLabel?: string;
@@ -437,6 +439,7 @@ export function AgentModelPicker({
   const modeOptions = targetOptions.filter((o) => o.category === "mode" && o.choices.length > 0);
   const otherOptions = targetOptions.filter((o) => o.category === "other" && o.choices.length > 0);
   const isTargetCurrentAgent = targetAgentId === activeAgentId;
+  const showsActiveOptionsLoading = isTargetCurrentAgent && !!activeOptionsLoading;
   const isTargetCurrentModel =
     !!targetRow &&
     isTargetCurrentAgent &&
@@ -789,7 +792,12 @@ export function AgentModelPicker({
               ) : null}
             </div>
             <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-1.5">
-              {thoughtOption ? (
+              {showsActiveOptionsLoading || (!thoughtOption && targetCache?.loading) ? (
+                <div className="flex min-h-9 items-center gap-2 px-2.5 text-xs text-muted-foreground">
+                  <Spinner className="size-3.5" />
+                  <span>{t("common.loading")}</span>
+                </div>
+              ) : thoughtOption ? (
                 thoughtOption.choices.map((choice) => {
                   const selected = isTargetCurrentModel && thoughtOption.currentValue === choice.value;
                   return (
@@ -810,11 +818,6 @@ export function AgentModelPicker({
                     </button>
                   );
                 })
-              ) : targetCache?.loading ? (
-                <div className="flex min-h-9 items-center gap-2 px-2.5 text-xs text-muted-foreground">
-                  <Spinner className="size-3.5" />
-                  <span>{t("common.loading")}</span>
-                </div>
               ) : (
                 <div className="flex min-h-9 items-center px-2.5 text-xs text-muted-foreground">
                   {t("modelPicker.noEffort")}

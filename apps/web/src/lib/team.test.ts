@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConfigOption, Team, TeamMember } from "~/api/types";
 import { en, type MessageKey } from "~/i18n/en";
-import { isHandoffText, memberFor, mentionedMembers, nextMember, setupProblem, speakerOf, splitTeamText, withReadOnly, withRecipient, withRole } from "./team";
+import { isHandoffText, memberFor, mentionedMembers, mergeMemberOptions, nextMember, setupProblem, speakerOf, splitTeamText, withReadOnly, withRecipient, withRole } from "./team";
 
 const t = (key: MessageKey) => en[key];
 const named = (...roles: string[]) => roles.map((role) => ({ ...memberFor("test", "codex", t), role }));
@@ -85,5 +85,24 @@ describe("team", () => {
     expect(isHandoffText("Handoff from A:\n\n@B build it")).toBe(true);
     expect(isHandoffText("@B build it\n\n[Lunee team context]\nYou are B")).toBe(false);
     expect(isHandoffText("hello")).toBe(false);
+  });
+
+  it("merges a member's model picker choice", () => {
+    const option = (id: string, category: ConfigOption["category"], currentValue: string, values: string[]) =>
+      ({ id, name: id, category, currentValue, choices: values.map((value) => ({ value, name: value })) }) as unknown as ConfigOption;
+    const options = [option("model", "model", "auto", ["auto", "pro"]), option("effort", "thought_level", "low", ["low", "high"])];
+    const member = { agentId: "codex", options: { model: "auto", effort: "low", sandbox: "read-only" } };
+    expect(mergeMemberOptions(member, { agentId: "codex", modelOptionId: "model", modelValue: "pro" }, options)).toEqual({
+      model: "pro",
+      sandbox: "read-only",
+    });
+    expect(
+      mergeMemberOptions(member, { agentId: "codex", modelOptionId: "model", modelValue: "pro", optionChanges: { effort: "high" } }, options),
+    ).toEqual({ model: "pro", effort: "high", sandbox: "read-only" });
+    expect(
+      mergeMemberOptions(member, { agentId: "codex", modelOptionId: "model", modelValue: "auto", optionChanges: { effort: "high" } }, options),
+    ).toEqual({ model: "auto", effort: "high", sandbox: "read-only" });
+    expect(mergeMemberOptions(member, { agentId: "claude", modelOptionId: "model", modelValue: "pro" }, options)).toEqual({ model: "pro" });
+    expect(mergeMemberOptions(member, { agentId: "claude", optionChanges: { mode: "plan" } }, options)).toEqual({ mode: "plan" });
   });
 });

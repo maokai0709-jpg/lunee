@@ -1,7 +1,11 @@
 import { useSyncExternalStore } from "react";
 import { client } from "~/api/client";
 import type { AgentInfo, ConfigOption, SlashCommand } from "~/api/types";
+import { translate } from "~/i18n";
+import { resolvedLanguage, usePrefs } from "./prefs";
 import { errorMessage } from "./toast";
+
+export type AgentOptionSelection = { optionId: string; value: string };
 
 export type CachedAgentOptions = {
   options: ConfigOption[];
@@ -36,12 +40,21 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
-export function agentOptionsCacheKey(agentId: string, cwd: string | null | undefined) {
-  return agentId + "::" + (cwd?.trim() ?? "");
+export function agentOptionsCacheKey(
+  agentId: string,
+  cwd: string | null | undefined,
+  selected?: AgentOptionSelection | null,
+) {
+  const key = agentId + "::" + (cwd?.trim() ?? "");
+  return selected ? key + "::" + selected.optionId + "::" + selected.value : key;
 }
 
-export function getCachedAgentOptions(agentId: string, cwd?: string | null): CachedAgentOptions {
-  return snapshotMap[agentOptionsCacheKey(agentId, cwd)] ?? EMPTY;
+export function getCachedAgentOptions(
+  agentId: string,
+  cwd?: string | null,
+  selected?: AgentOptionSelection | null,
+): CachedAgentOptions {
+  return snapshotMap[agentOptionsCacheKey(agentId, cwd, selected)] ?? EMPTY;
 }
 
 export function useAllCachedAgentOptions(): Record<string, CachedAgentOptions> {
@@ -67,9 +80,9 @@ export function setCachedAgentOptions(
 export function loadAgentOptions(
   agentId: string,
   cwd?: string | null,
-  opts?: { prepare?: boolean; force?: boolean; revision?: number },
+  opts?: { prepare?: boolean; force?: boolean; revision?: number; selected?: AgentOptionSelection | null; agentName?: string },
 ): Promise<CachedAgentOptions> {
-  const key = agentOptionsCacheKey(agentId, cwd);
+  const key = agentOptionsCacheKey(agentId, cwd, opts?.selected);
   const rev = opts?.revision ?? 0;
   const existing = snapshotMap[key];
   if (!opts?.force && !opts?.prepare && existing && existing.loaded && !existing.error && existing.revision === rev) {
@@ -85,13 +98,30 @@ export function loadAgentOptions(
   };
   emit();
 
-  const task = client()
-    .request("agents.options", {
+  const request = (prepare: boolean) =>
+    client().request("agents.options", {
       agentId,
       ...(cwd?.trim() ? { cwd: cwd.trim() } : {}),
-      ...(opts?.prepare ? { prepare: true } : {}),
-    })
+      ...(opts?.selected ? { selected: { [opts.selected.optionId]: opts.selected.value } } : {}),
+      ...(prepare ? { prepare: true } : {}),
+    });
+  const selected = opts?.selected ?? null;
+  const initial = request(!!opts?.prepare);
+  const task = (selected && !opts?.prepare ? initial.then((result) => (result.needsSession ? request(true) : result)) : initial)
     .then((result) => {
+      if (selected) {
+        const applied = result.options.find((option) => option.id === selected.optionId);
+        if (result.needsSession || !applied) {
+          throw new Error(translate(resolvedLanguage(usePrefs.getState().language), "composer.modelUnavailable"));
+        }
+        if (applied.currentValue !== selected.value) {
+          throw new Error(
+            translate(resolvedLanguage(usePrefs.getState().language), "composer.modelWithdrawn", {
+              agent: opts?.agentName ?? agentId,
+            }),
+          );
+        }
+      }
       const next: CachedAgentOptions = {
         options: result.options,
         commands: result.commands,

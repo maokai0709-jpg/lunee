@@ -712,3 +712,65 @@ async fn a_short_follow_up_keeps_the_handoff() {
     assert_eq!(state.current, state.members[1].id);
     stop(server).await;
 }
+
+#[tokio::test]
+async fn a_member_switches_its_model_before_its_thinking_level() {
+    let _home = HOME.lock().await;
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let agent = |id: &str| {
+        json!({
+            "id": id, "name": id, "command": "python3",
+            "args": [concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_acp_options.py")],
+        })
+    };
+    let settings = json!({
+        "customAcpAgents": [agent("one"), agent("two")],
+        "agents": {"one": {"enabled": true}, "two": {"enabled": true}},
+    });
+    std::fs::write(home.join("config.json"), settings.to_string()).unwrap();
+    let server = serve(home).await;
+    std::env::set_var("LUNEE_HOME", home);
+    let mut client = LocalClient::connect().await.unwrap();
+    let client = &mut client;
+
+    let params = json!({
+        "team": {"members": [member("设计", "one"), member("开发", "two")], "rules": "RULES"},
+        "cwd": home, "content": says("say: plan"),
+    });
+    let ThreadResult { thread } = client.call("teams.start", &params).await.unwrap();
+    let id = thread.id;
+    rest(client, &id, 2).await;
+    let mut setup = team(client, &id).await;
+    let member_thread = setup.members[0].thread_id.clone().unwrap();
+    setup.members[0].options = [
+        ("model".to_owned(), "pro".to_owned()),
+        ("effortLevel".to_owned(), "high".to_owned()),
+    ]
+    .into_iter()
+    .collect();
+    let changed: Team = client
+        .call(
+            "teams.update",
+            json!({"threadId": id, "team": {
+                "members": setup.members, "rules": setup.rules, "askEach": setup.ask_each,
+            }}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(changed.members[0].options, setup.members[0].options);
+    let opened: ThreadOpenResult = client
+        .call("threads.open", json!({"threadId": member_thread}))
+        .await
+        .unwrap();
+    let value = |option_id: &str| {
+        opened
+            .options
+            .iter()
+            .find(|option| option.id == option_id)
+            .map(|option| option.current_value.as_str())
+    };
+    assert_eq!(value("model"), Some("pro"));
+    assert_eq!(value("effortLevel"), Some("high"));
+    stop(server).await;
+}

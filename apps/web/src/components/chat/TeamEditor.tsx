@@ -2,11 +2,12 @@ import { BookmarkIcon, ChevronDownIcon, PlusIcon, Trash2Icon, TriangleAlertIcon,
 import { useEffect, useMemo, useState } from "react";
 import type { AgentInfo, TeamMember, TeamSetup } from "~/api/types";
 import { useT } from "~/i18n";
-import { BUILT_IN_TEAMS, freeRoleName, MAX_MEMBERS, memberFor, MIN_MEMBERS, nextMember, readOnlyChoice, ROLES, setupProblem, withReadOnly, withRole } from "~/lib/team";
+import { BUILT_IN_TEAMS, freeRoleName, MAX_MEMBERS, memberFor, MIN_MEMBERS, mergeMemberOptions, nextMember, readOnlyChoice, ROLES, setupProblem, withReadOnly, withRole } from "~/lib/team";
 import { cn, randomId } from "~/lib/utils";
 import { agentOptionsCacheKey, getCachedAgentOptions, loadAgentOptions, useAllCachedAgentOptions } from "~/state/agentOptionsCache";
 import { removeTeamPreset, saveTeamPreset, usePrefs } from "~/state/prefs";
 import { useStore } from "~/state/store";
+import { toast } from "~/state/toast";
 import { AgentIcon } from "../AgentIcon";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger, Popover, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
@@ -45,6 +46,7 @@ export function TeamEditor({ setup, onChange, cwd, lockedAgent }: { setup: TeamS
   const t = useT();
   const agents = useTeamAgents();
   const revisions = useStore((s) => s.optionsRevision);
+  const cache = useAllCachedAgentOptions();
   const [showRules, setShowRules] = useState(false);
   const { members } = setup;
   const agentIds = [...new Set(members.map((member) => member.agentId))].join("\n");
@@ -55,6 +57,27 @@ export function TeamEditor({ setup, onChange, cwd, lockedAgent }: { setup: TeamS
       if (agent && agent.auth.state !== "required") void loadAgentOptions(id, cwd, { revision: revisions[id] ?? 0 });
     }
   }, [agentIds, agents, cwd, revisions]);
+
+  useEffect(() => {
+    const seen = new Set<string>();
+    for (const member of members) {
+      const agent = agents.find((entry) => entry.id === member.agentId);
+      if (!agent || agent.auth.state === "required") continue;
+      const model = cache[agentOptionsCacheKey(member.agentId, cwd)]?.options.find((option) => option.category === "model");
+      const value = model ? member.options[model.id] : undefined;
+      if (!model || !value || value === model.currentValue) continue;
+      const selected = { optionId: model.id, value };
+      const key = agentOptionsCacheKey(member.agentId, cwd, selected);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const rev = revisions[member.agentId] ?? 0;
+      const entry = cache[key];
+      if (entry?.loading || (entry?.loaded && entry.revision === rev)) continue;
+      void loadAgentOptions(member.agentId, cwd, { selected, revision: rev, agentName: agent.name }).then((loaded) => {
+        if (loaded.error) toast.error(loaded.error);
+      });
+    }
+  }, [members, agents, cwd, revisions, cache]);
 
   const change = (index: number, member: TeamMember) => onChange({ ...setup, members: members.map((entry, at) => (at === index ? member : entry)) });
   return (
@@ -129,15 +152,20 @@ function MemberRow({
   const t = useT();
   const cache = useAllCachedAgentOptions();
   const known = cache[agentOptionsCacheKey(member.agentId, cwd)]?.options;
+  const baseModel = known?.find((option) => option.category === "model");
+  const selectedModel = baseModel ? member.options[baseModel.id] : undefined;
+  const selected = baseModel && selectedModel && selectedModel !== baseModel.currentValue ? { optionId: baseModel.id, value: selectedModel } : null;
+  const selectedEntry = selected ? cache[agentOptionsCacheKey(member.agentId, cwd, selected)] : undefined;
+  const modelOptions = selectedEntry?.loaded && !selectedEntry.error ? selectedEntry.options : undefined;
+  const modelLoading = !!selected && !selectedEntry?.loaded;
   const effective = useMemo(() => withReadOnly(member, known ?? []), [member, known]);
-  const options = useMemo(
-    () =>
-      (known ?? []).map((option) => {
-        const value = effective.options[option.id];
-        return value && option.choices.some((choice) => choice.value === value) ? { ...option, currentValue: value } : option;
-      }),
-    [known, effective],
-  );
+  const options = useMemo(() => {
+    const shown = modelOptions ?? known ?? [];
+    return shown.map((option) => {
+      const value = effective.options[option.id];
+      return value && option.choices.some((choice) => choice.value === value) ? { ...option, currentValue: value } : option;
+    });
+  }, [modelOptions, known, effective]);
   const model = options.find((option) => option.category === "model");
   const agent = agents.find((entry) => entry.id === member.agentId);
   const signIn = agent?.auth.state === "required";
@@ -179,21 +207,15 @@ function MemberRow({
             agents={agents}
             activeAgentId={member.agentId}
             activeOptions={options}
+            activeOptionsLoading={modelLoading}
             activeModelOption={model}
             activeModelValue={effective.options[model?.id ?? ""] ?? undefined}
             cwd={cwd}
             onSelect={(selection) => {
-              const same = selection.agentId === member.agentId;
               onChange({
                 ...member,
                 agentId: selection.agentId,
-                options: {
-                  ...(same ? member.options : {}),
-                  ...(selection.modelOptionId && selection.modelValue && (!same || selection.modelValue !== model?.currentValue)
-                    ? { [selection.modelOptionId]: selection.modelValue }
-                    : {}),
-                  ...selection.optionChanges,
-                },
+                options: mergeMemberOptions(member, selection, options),
               });
             }}
           />

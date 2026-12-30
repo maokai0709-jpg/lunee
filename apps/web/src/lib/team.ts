@@ -171,6 +171,39 @@ export function withReadOnly(member: TeamMember, options: readonly ConfigOption[
   return { ...member, options: { ...member.options, [choice.optionId]: usual } };
 }
 
+export interface ModelChoice {
+  agentId: string;
+  modelOptionId?: string;
+  modelValue?: string;
+  optionChanges?: Record<string, string>;
+}
+
+/** The member's options after a choice in the model picker: another agent starts clean, another
+ * model drops the old model's thinking level, and the picker's changes are applied last. */
+export function mergeMemberOptions(
+  member: Pick<TeamMember, "agentId" | "options">,
+  choice: ModelChoice,
+  options: readonly ConfigOption[],
+): Record<string, string> {
+  const sameAgent = choice.agentId === member.agentId;
+  const model = options.find((option) => option.category === "model");
+  const modelChanged =
+    sameAgent &&
+    !!choice.modelOptionId &&
+    !!choice.modelValue &&
+    choice.modelValue !== model?.currentValue;
+  const next: Record<string, string> = sameAgent ? { ...member.options } : {};
+  if (modelChanged) {
+    for (const option of options) {
+      if (option.category === "thought_level") delete next[option.id];
+    }
+  }
+  if (choice.modelOptionId && choice.modelValue && (!sameAgent || modelChanged)) {
+    next[choice.modelOptionId] = choice.modelValue;
+  }
+  return Object.assign(next, choice.optionChanges);
+}
+
 export function setupOf(team: Team): TeamSetup {
   return { members: team.members, rules: team.rules, askEach: team.askEach };
 }

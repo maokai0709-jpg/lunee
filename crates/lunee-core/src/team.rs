@@ -393,16 +393,34 @@ impl Core {
                 "Wait for the current turn to finish",
             ));
         }
+        let mut pending: Vec<(String, Vec<(String, String)>)> = Vec::new();
         for (thread_id, option_id, value) in options {
-            self.thread(&thread_id)
-                .await?
-                .set_option(ThreadSetOptionParams {
-                    thread_id,
-                    option_id,
-                    value,
-                    allow_background_release: None,
-                })
-                .await?;
+            match pending.iter_mut().find(|(id, _)| *id == thread_id) {
+                Some((_, changes)) => changes.push((option_id, value)),
+                None => pending.push((thread_id, vec![(option_id, value)])),
+            }
+        }
+        for (thread_id, changes) in pending {
+            let thread = self.thread(&thread_id).await?;
+            let model = thread
+                .snapshot(Some(1), true)
+                .options
+                .iter()
+                .find(|option| option.category == ConfigCategory::Model)
+                .map(|option| option.id.clone());
+            let (models, rest): (Vec<_>, Vec<_>) = changes
+                .into_iter()
+                .partition(|(option_id, _)| model.as_deref() == Some(option_id.as_str()));
+            for (option_id, value) in models.into_iter().chain(rest) {
+                thread
+                    .set_option(ThreadSetOptionParams {
+                        thread_id: thread_id.clone(),
+                        option_id,
+                        value,
+                        allow_background_release: None,
+                    })
+                    .await?;
+            }
         }
         let told = |members: &[TeamMember], rules: &str| {
             let members: Vec<_> = members
