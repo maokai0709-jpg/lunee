@@ -237,6 +237,37 @@ impl Interaction {
             _ => Err(bad_answer()),
         }
     }
+
+    /// omp asks approval for tools it does not route through `session/request_permission` as a
+    /// form titled `Allow tool: ...`: one required single-choice question with `Approve` and
+    /// `Deny`. Returns the answer that approves it.
+    pub fn omp_approval(&self, title: &str) -> Option<BTreeMap<String, Vec<String>>> {
+        if !title.starts_with("Allow tool: ") {
+            return None;
+        }
+        let Self::Form(fields) = self else {
+            return None;
+        };
+        if fields.len() != 1 {
+            return None;
+        }
+        let (id, field) = fields.iter().next()?;
+        if !field.required || field.multiple || field.kind != "string" || field.choices.len() != 2 {
+            return None;
+        }
+        let mut values: Vec<&str> = field.choices.values().map(String::as_str).collect();
+        values.sort_unstable();
+        if values != ["Approve", "Deny"] {
+            return None;
+        }
+        let label = field
+            .choices
+            .iter()
+            .find(|(_, value)| value.as_str() == "Approve")?
+            .0
+            .clone();
+        Some(BTreeMap::from([(id.clone(), vec![label])]))
+    }
 }
 
 fn reject_once(options: &[PermissionOption]) -> Option<&str> {

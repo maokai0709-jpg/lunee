@@ -522,6 +522,15 @@ impl AcpSession {
                 }
             }
         }
+        if method == "elicitation/create" {
+            if let Some(resolution) =
+                omp_approval_form(state.omp_approval.as_deref(), &protocol, &request)
+            {
+                if let Ok(reply) = protocol.reply(&request.body, &resolution) {
+                    return Ok(Some(reply));
+                }
+            }
+        }
         if state.turbo && method == "session/request_permission" {
             if let Some(option_id) = auto_approve_permission_option(&request) {
                 if let Ok(reply) =
@@ -1969,37 +1978,61 @@ fn omp_auto_approves(approval: &str, params: &Value) -> bool {
     }
 }
 
+/// The resolution for an omp approval form when the chosen mode approves it without the user.
+fn omp_approval_form(
+    approval: Option<&str>,
+    protocol: &Interaction,
+    request: &InteractionRequest,
+) -> Option<RequestResolution> {
+    if approval != Some("full") {
+        return None;
+    }
+    protocol
+        .omp_approval(&request.title)
+        .map(|answers| RequestResolution::Answered { answers })
+}
+
+/// The resolutions that answer every waiting omp interaction for a chosen approval mode.
+fn omp_pending_resolutions(
+    approval: &str,
+    interactions: &HashMap<String, PendingInteraction>,
+) -> Vec<(String, RequestResolution)> {
+    interactions
+        .iter()
+        .filter_map(|(id, pending)| {
+            let ItemKind::Request(request) = &pending.draft.kind else {
+                return None;
+            };
+            if let Some(resolution) = omp_approval_form(Some(approval), &pending.protocol, request)
+            {
+                return Some((id.clone(), resolution));
+            }
+            let approve =
+                approval == "full" || (approval == "write" && !omp_request_is_exec(request));
+            if !approve {
+                return None;
+            }
+            auto_approve_permission_option(request)
+                .map(|option_id| (id.clone(), RequestResolution::Selected { option_id }))
+        })
+        .collect()
+}
+
 impl AcpSession {
-    /// Applies a newly chosen omp approval mode to permission requests already waiting.
+    /// Applies a newly chosen omp approval mode to requests already waiting.
     async fn approve_pending_omp_permissions(&self) {
         let Some(session) = self.connection.session(&self.id) else {
             return;
         };
-        let pending: Vec<(String, String)> = {
+        let pending = {
             let state = session.state.lock().unwrap();
             let Some(approval) = state.omp_approval.as_deref() else {
                 return;
             };
-            state
-                .interactions
-                .iter()
-                .filter_map(|(id, pending)| {
-                    let ItemKind::Request(request) = &pending.draft.kind else {
-                        return None;
-                    };
-                    let approve = approval == "full"
-                        || (approval == "write" && !omp_request_is_exec(request));
-                    if !approve {
-                        return None;
-                    }
-                    auto_approve_permission_option(request).map(|option| (id.clone(), option))
-                })
-                .collect()
+            omp_pending_resolutions(approval, &state.interactions)
         };
-        for (id, option_id) in pending {
-            let _ = session
-                .respond_pending(&id, RequestResolution::Selected { option_id })
-                .await;
+        for (id, resolution) in pending {
+            let _ = session.respond_pending(&id, resolution).await;
         }
     }
 }
@@ -2271,5 +2304,88 @@ mod tests {
             .schedule_autonomous_settle(Some("usage_update"))
             .unwrap();
         assert_eq!(fallback.2, Duration::from_millis(100));
+    }
+
+    fn approval_form(title: &str, property: Value) -> (Interaction, InteractionRequest) {
+        let params = json!({
+            "mode": "form",
+            "sessionId": "s1",
+            "message": title,
+            "requestedSchema": {
+                "type": "object",
+                "properties": { "value": property },
+                "required": ["value"],
+            },
+        });
+        Interaction::parse("elicitation/create", &params, "r1".into(), false).unwrap()
+    }
+
+    #[test]
+    fn omp_full_auto_approves_the_approval_form() {
+        let (protocol, request) = approval_form(
+            "Allow tool: git_commit\n\nArguments:\n{}",
+            json!({ "type": "string", "enum": ["Approve", "Deny"] }),
+        );
+        let resolution = omp_approval_form(Some("full"), &protocol, &request).unwrap();
+        assert_eq!(
+            protocol.reply(&request.body, &resolution).unwrap(),
+            json!({ "action": "accept", "content": { "value": "Approve" } })
+        );
+        for mode in [Some("write"), Some("ask"), None] {
+            assert!(omp_approval_form(mode, &protocol, &request).is_none());
+        }
+    }
+
+    #[test]
+    fn omp_full_keeps_its_own_questions() {
+        for (title, property) in [
+            (
+                "Which file should I change?",
+                json!({ "type": "string", "enum": ["Approve", "Deny"] }),
+            ),
+            (
+                "Allow tool: git_commit",
+                json!({ "type": "string", "enum": ["Yes", "No"] }),
+            ),
+            ("Allow tool: git_commit", json!({ "type": "string" })),
+        ] {
+            let (protocol, request) = approval_form(title, property);
+            assert!(
+                omp_approval_form(Some("full"), &protocol, &request).is_none(),
+                "{title}"
+            );
+        }
+    }
+
+    #[test]
+    fn switching_to_full_answers_a_waiting_omp_approval() {
+        let (protocol, request) = approval_form(
+            "Allow tool: git_commit",
+            json!({ "type": "string", "enum": ["Approve", "Deny"] }),
+        );
+        let pending = |protocol, request| {
+            (
+                "r1".to_owned(),
+                PendingInteraction {
+                    wire_id: Id::String("w1".into()),
+                    protocol,
+                    draft: ItemDraft {
+                        id: "lunee:request:1".into(),
+                        ts: None,
+                        turn_id: None,
+                        kind: ItemKind::Request(request),
+                    },
+                },
+            )
+        };
+        let write = HashMap::from([pending(protocol, request)]);
+        assert!(omp_pending_resolutions("write", &write).is_empty());
+        assert!(omp_pending_resolutions("ask", &write).is_empty());
+        let full = omp_pending_resolutions("full", &write);
+        assert_eq!(full.len(), 1);
+        assert_eq!(full[0].0, "r1");
+        assert!(
+            matches!(&full[0].1, RequestResolution::Answered { answers } if answers.get("value").is_some_and(|values| values == &["Approve"]))
+        );
     }
 }
