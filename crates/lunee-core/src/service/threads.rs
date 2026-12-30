@@ -42,6 +42,26 @@ impl Core {
         }
     }
 
+    pub(crate) fn set_parent(&self, id: &str, parent: &str) {
+        let linked = self
+            .home
+            .change_state(|state| {
+                state.threads.entry(id.to_owned()).or_default().parent = Some(parent.to_owned());
+            })
+            .and_then(|()| self.store.set_parent(id, parent));
+        match linked {
+            Ok(changes) => self.publish_history(changes),
+            Err(error) => self
+                .home
+                .log(&format!("Could not link {id} to {parent}: {error}")),
+        }
+    }
+
+    pub(crate) fn delegated_by(&self, id: &str) -> Option<String> {
+        self.home
+            .read_state(|state| state.threads.get(id).and_then(|it| it.parent.clone()))
+    }
+
     pub(crate) fn auto_deny(&self, id: &str) -> bool {
         self.home.read_state(|state| {
             state

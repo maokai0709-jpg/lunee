@@ -43,6 +43,7 @@ import { usePaneFocused } from "../splitPaneContext";
 import { ThreadTabs } from "../ThreadTabs";
 import { AgentModelPicker } from "./AgentModelPicker";
 import { Composer } from "./Composer";
+import { DelegatedTrack } from "./DelegatedTrack";
 import { agentOptionsCacheKey, loadAgentOptions, useAllCachedAgentOptions } from "~/state/agentOptionsCache";
 import { RequestItem } from "./Items";
 import { SignInCard } from "./NewThread";
@@ -168,6 +169,7 @@ export function ThreadView({ threadId, embedded = false }: { threadId: string; e
               {thread ? (
                 <>
                   <DockedRequests thread={thread} />
+                  <DelegatedTrack summary={summary ?? thread.summary} />
                   <ThreadComposer thread={thread} />
                 </>
               ) : null}
@@ -505,7 +507,10 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
     modelValue?: string;
     modelLabel?: string;
     overrides: Record<string, string>;
+    /** The message starts a session that works for this one instead of moving it to the agent. */
+    delegate?: boolean;
   } | null>(null);
+  const delegating = !!pendingSwitch?.delegate;
 
   useEffect(() => {
     setPendingSwitch(null);
@@ -570,7 +575,7 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
     >
       <AgentIcon agentId={pendingSwitch.agentId} className="size-3.5 shrink-0" />
       <span className="min-w-0 flex-1 truncate">
-        {t("thread.switchAgentBanner", {
+        {t(delegating ? "delegate.banner" : "thread.switchAgentBanner", {
           agent: pendingSwitch.modelLabel ? (activeAgentName + " · " + pendingSwitch.modelLabel) : activeAgentName,
         })}
       </span>
@@ -606,11 +611,11 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
           activeModelValue={pendingSwitch ? pendingSwitch.modelValue : activeModelOption?.currentValue}
           activeModelLabel={pendingSwitch?.modelLabel}
           cwd={summary.cwd}
-          disabled={running}
+          disabled={running && !delegating}
           switchedBadge={!!pendingSwitch}
           onSelect={(selection) => {
             const changes = selection.optionChanges;
-            if (selection.agentId === summary.agentId) {
+            if (selection.agentId === summary.agentId && !delegating) {
               setPendingSwitch(null);
               const modelOpt = thread.options.find((o) => o.category === "model" || o.id === selection.modelOptionId);
               const applyChanges = () => {
@@ -650,6 +655,7 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
               modelValue: selection.modelValue,
               modelLabel: selection.modelLabel,
               overrides: changes ? { ...changes } : {},
+              delegate: delegating,
             });
             void loadAgentOptions(selection.agentId, summary.cwd, { revision: optionsRevision[selection.agentId] ?? 0 });
           }}
@@ -682,7 +688,7 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
             targetOptions[mId] = pendingSwitch.modelValue;
           }
           const target = pendingSwitch;
-          await actions.handoff(summary.id, target.agentId, content, targetOptions).catch((error: unknown) => {
+          await actions[target.delegate ? "delegate" : "handoff"](summary.id, target.agentId, content, targetOptions).catch((error: unknown) => {
             if (needsAuth(error)) setSignIn(true);
             throw error;
           });
@@ -694,12 +700,18 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
           throw error;
         });
       }}
+      onDelegate={pendingSwitch ? undefined : () => {
+        const target = pickerAgents.find((candidate) => candidate.id !== summary.agentId) ?? agent;
+        if (!target) return;
+        setPendingSwitch({ agentId: target.id, overrides: {}, delegate: true });
+        void loadAgentOptions(target.id, summary.cwd, { revision: optionsRevision[target.id] ?? 0 });
+      }}
       onStop={() => void actions.interrupt(summary.id)}
-      running={running}
+      running={running && !delegating}
       midTurnInput={activeAgent?.capabilities.midTurnInput}
       imageInput={activeAgent?.capabilities.imageInput ?? false}
       readOnly={!canSend}
-      placeholder={canSend ? t("composer.placeholder", { agent: activeAgentName }) : t("composer.readOnly")}
+      placeholder={canSend ? t(delegating ? "delegate.placeholder" : "composer.placeholder", { agent: activeAgentName }) : t("composer.readOnly")}
       usage={pendingSwitch ? undefined : thread.usage}
       agent={activeAgent}
       autoFocus={paneFocused}

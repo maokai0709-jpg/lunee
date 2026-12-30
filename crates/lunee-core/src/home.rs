@@ -186,6 +186,9 @@ pub(crate) struct ThreadOverlay {
     pub history_rolled_back: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub created_here: bool,
+    /// The thread the user started this one from as a delegated task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
 }

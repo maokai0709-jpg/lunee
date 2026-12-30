@@ -741,7 +741,8 @@ fn score(
                         && call.end.is_none_or(|end| created <= end)
                 });
         return match (launched, explicit) {
-            (true, true) => Some((3, LinkConfidence::Exact)),
+            // The user can start a session here while the parent runs any long command.
+            (true, true) if child.source != ThreadSource::Lunee => Some((3, LinkConfidence::Exact)),
             (true, false) if eligible(child) => Some((1, LinkConfidence::Heuristic)),
             _ => None,
         };

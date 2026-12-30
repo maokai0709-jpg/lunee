@@ -448,6 +448,30 @@ impl Index {
         self.change(thread, Some((hint, mark)), None, title, None)
     }
 
+    /// Links a thread the user started for another one. No tool call has to back it.
+    pub fn set_parent(&self, id: &str, parent: &str) -> Result<Changes> {
+        let mut conn = self.0.lock().unwrap();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(internal)?;
+        tx.execute(
+            "UPDATE threads SET hint=?2 WHERE id=?1",
+            params![id, parent],
+        )
+        .map_err(internal)?;
+        let mut changed = HashSet::new();
+        relink(&tx, id, &mut changed, self.1).map_err(internal)?;
+        let mut upserted = Vec::new();
+        for id in changed {
+            upserted.extend(get(&tx, &id)?);
+        }
+        tx.commit().map_err(internal)?;
+        Ok(Changes {
+            upserted,
+            removed: Vec::new(),
+        })
+    }
+
     pub fn index(
         &self,
         thread: &ThreadSummary,
@@ -1953,6 +1977,54 @@ mod tests {
             [("codex:first".to_string(), Some("first:b".to_string()))]
         );
         assert!(search("\"bottom timeline\"").is_empty());
+    }
+
+    #[test]
+    fn a_thread_the_user_delegated_keeps_its_parent_and_takes_no_call() {
+        let index = Index::temporary();
+        let make = |native: &str, created: i64| {
+            crate::service::summary(
+                "codex",
+                lunee_agent_api::SessionRecord {
+                    native_id: native.into(),
+                    title: native.into(),
+                    preview: None,
+                    cwd: Some("/project".into()),
+                    created_at: Some(created),
+                    updated_at: created,
+                    source: ThreadSource::Lunee,
+                    origin: None,
+                    model: None,
+                    resumable: true,
+                    parent_native_id: None,
+                    internal: false,
+                },
+            )
+        };
+        let (parent, child) = (make("parent", 10), make("child", 20));
+        index.attached(&parent, "parent").unwrap();
+        index.attached(&child, "child").unwrap();
+        let changes = index.set_parent("codex:child", "codex:parent").unwrap();
+        assert_eq!(changes.upserted.len(), 2);
+        let build: Call = serde_json::from_value(serde_json::json!({
+            "id": "build", "targets": [], "ids": [], "command": "cargo test",
+            "cwd": "/project", "start": 15, "end": null, "launch": true
+        }))
+        .unwrap();
+        let projection = Projection {
+            calls: vec![build],
+            ..Projection::default()
+        };
+        index
+            .index(&parent, Some("p1"), &projection, "parent")
+            .unwrap();
+        index
+            .mark(&child, Some("codex:parent"), "m", "child")
+            .unwrap();
+        let link = index.get("codex:child").unwrap().unwrap().parent.unwrap();
+        assert_eq!(link.thread_id, "codex:parent");
+        assert_eq!(link.call_id, None);
+        assert_eq!(link.confidence, lunee_proto::LinkConfidence::Exact);
     }
 
     #[test]

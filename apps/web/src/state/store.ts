@@ -2643,6 +2643,28 @@ export const actions = {
     return thread;
   },
 
+  /** Starts a session that works for this one. The conversation here stays as it is. */
+  async delegate(parentId: string, agentId: string, content: ContentBlock[], options: Record<string, string>) {
+    const sent = get().outgoing[parentId];
+    if (sent) patchOutgoing(parentId, sent.id, { after: null });
+    const target = JSON.stringify(["delegate", parentId, agentId, Object.entries(options).sort()]);
+    const { thread } = await submitDraft(parentId, target, (receipt) =>
+      client().request("threads.delegate", { parentId, agentId, content, options, ...receipt }),
+    );
+    mergeSummaries([thread]);
+    if (!refs.has(thread.id) && !opening.has(thread.id) && !get().open[thread.id]) {
+      void client().request("threads.close", { threadId: thread.id }).catch(() => undefined);
+    }
+    return thread;
+  },
+
+  /** What the agent last wrote in a thread that need not be open. */
+  async lastAnswer(threadId: string): Promise<string | null> {
+    const { items } = await client().request("threads.items", { threadId, before: Number.MAX_SAFE_INTEGER, limit: HISTORY_PAGE, collapsed: true });
+    const answer = items.findLast((item) => item.type === "agent_message" && item.text.trim() !== "");
+    return answer?.type === "agent_message" ? answer.text.trim() : null;
+  },
+
   /** Stopping drops the queue, so its messages go back to the composer first. */
   async interrupt(threadId: string) {
     try {

@@ -1,5 +1,5 @@
 import { ContextRingButton, ContextWindowPicker } from "./ContextControls";
-import { AlertTriangleIcon, AppWindowIcon, InfoIcon, FileIcon, ImagePlusIcon, PlusIcon, PuzzleIcon, SlashIcon, SlidersHorizontalIcon, SparklesIcon, XIcon } from "lucide-react";
+import { AlertTriangleIcon, AppWindowIcon, InfoIcon, FileIcon, ImagePlusIcon, PlusIcon, PuzzleIcon, SlashIcon, SlidersHorizontalIcon, SparklesIcon, UsersIcon, XIcon } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { client } from "~/api/client";
 import type { AgentInfo, ConfigOption, ContentBlock, MentionKind, MentionTarget, QueuedMessage, SlashCommand, ThreadUsage } from "~/api/types";
@@ -199,6 +199,8 @@ export interface ComposerProps {
   onSubmit: (content: ContentBlock[]) => Promise<void>;
   /** Takes `/btw` messages, which never become part of the conversation. */
   onSideQuestion?: (question: string) => boolean;
+  /** Turns the message box into a task for another agent. */
+  onDelegate?: () => void;
   onStop?: () => void;
   queue?: QueuedMessage[];
   onCancelQueued?: (queueId: string) => void;
@@ -1050,6 +1052,12 @@ export function Composer(props: ComposerProps) {
                     <SlashIcon />
                     <span className="min-w-0 flex-1 truncate">{t("composer.slashCommand")}</span>
                     <kbd className="font-mono text-xs text-muted-foreground">/</kbd>
+                  </MenuItem>
+                ) : null}
+                {props.onDelegate ? (
+                  <MenuItem disabled={props.readOnly} onClick={props.onDelegate}>
+                    <UsersIcon />
+                    <span className="min-w-0 flex-1 truncate">{t("delegate.menu")}</span>
                   </MenuItem>
                 ) : null}
               </MenuPopup>

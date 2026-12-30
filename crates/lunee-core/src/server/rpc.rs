@@ -212,12 +212,38 @@ impl Connection {
 async fn start(
     core: &Arc<Core>,
     params: ThreadStartParams,
+    parent: Option<&str>,
     sending: &SendingMessage,
 ) -> Result<(ThreadSummary, Arc<Thread>)> {
     let agent = params.agent_id.clone();
     let result = core.start(params, sending.gate.clone()).await;
     sending.log(core, &agent, &result);
-    result
+    let (mut summary, thread) = result?;
+    if let Some(parent) = parent {
+        core.set_parent(&summary.id, parent);
+        summary = core.overlay(thread.summary());
+    }
+    Ok((summary, thread))
+}
+
+fn delegated(
+    core: &Core,
+    params: ThreadDelegateParams,
+) -> Result<(ThreadStartParams, Option<String>)> {
+    let parent = core
+        .indexed_thread(&params.parent_id)?
+        .ok_or_else(|| crate::not_found("Unknown thread"))?;
+    Ok((
+        ThreadStartParams {
+            agent_id: params.agent_id,
+            cwd: parent.cwd.unwrap_or_default(),
+            content: params.content,
+            options: params.options,
+            client_message_id: params.client_message_id,
+            recover_only: params.recover_only,
+        },
+        Some(parent.id),
+    ))
 }
 
 async fn send(
@@ -375,8 +401,12 @@ async fn call(
             let params: ThreadIdParams = parse(params)?;
             output(core.thread(&params.thread_id).await?.turns())
         }
-        "threads.start" => {
-            let mut params: ThreadStartParams = parse(params)?;
+        "threads.start" | "threads.delegate" => {
+            let (mut params, parent) = if request.method == "threads.delegate" {
+                delegated(core, parse(params)?)?
+            } else {
+                (parse::<ThreadStartParams>(params)?, None)
+            };
             let recover_only = params.recover_only.unwrap_or_default();
             let key = client_message_key(client, params.client_message_id.take(), recover_only)?;
             if !recover_only {
@@ -396,7 +426,7 @@ async fn call(
                             _ = stopping.wait_for(|stopping| *stopping) => {
                                 Err(AgentError::new(ErrorCode::Busy, "Lunee is shutting down"))
                             }
-                            result = start(&core, params, &sending) => {
+                            result = start(&core, params, parent.as_deref(), &sending) => {
                                 result.map(|(summary, _)| summary.id)
                             }
                         };
@@ -416,7 +446,7 @@ async fn call(
                 let thread = core.thread(&id).await?;
                 (thread.snapshot(Some(1), false).thread, thread)
             } else {
-                start(core, params, &state.sending.begin(None)).await?
+                start(core, params, parent.as_deref(), &state.sending.begin(None)).await?
             };
             connection.subscribe(summary.id.clone(), thread, 0);
             output(ThreadResult { thread: summary })

@@ -889,7 +889,7 @@ impl Core {
                     None
                 };
                 let mark = entry.mark.clone();
-                let hint = entry.hint;
+                let hint = entry.hint.or_else(|| self.delegated_by(&entry.thread.id));
                 let thread = entry.thread.clone();
                 let updated = if let Some(actor) = actor {
                     blocking(move || actor.mark_claude_history(&thread, hint.as_deref(), &mark))

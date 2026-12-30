@@ -864,6 +864,16 @@ export class MockTransport implements Transport {
       await this.starting(params.clientMessageId);
       return this.startThread({ ...params, content });
     },
+    "threads.delegate": async (params) => {
+      const parent = this.thread(params.parentId);
+      const content = await resolve(params.content);
+      await this.starting(params.clientMessageId);
+      const { thread } = this.startThread({ agentId: params.agentId, cwd: parent.summary.cwd ?? "", content, options: params.options });
+      const child = this.thread(thread.id);
+      child.summary = { ...child.summary, parent: { threadId: params.parentId, callId: null, confidence: "exact" } };
+      parent.summary = { ...parent.summary, childCount: parent.summary.childCount + 1 };
+      return { thread: child.summary };
+    },
     "threads.handoff": async (params) => {
       const source = this.thread(params.fromThreadId);
       const content = await resolve(params.content);

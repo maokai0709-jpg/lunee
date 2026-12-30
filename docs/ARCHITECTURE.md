@@ -181,7 +181,7 @@ When an agent starts a delegated session, the child runtime stores it separately
 2. **Prompt**: the child's first user message is contained in the parent's command line or in a file that command read from stdin.
 3. **Heuristic**. A CLI invocation in the same working directory whose time window contains the child's start. A command Lunee cannot interpret (a script, a wrapper) qualifies as a launch when it ran in the background or for at least 10 seconds; a non-interactive child in the same directory that started within 60 seconds of it, and while it was running, links when exactly one launch matches. No wrapper syntax is parsed.
 
-A session started with `lunee run` belongs to Lunee, so only a call that ran that command can be its parent: by the session ID the command printed, or, while it runs, by the prompt. Such a child can wait for the user, so a request in a linked child notifies like one in any other thread.
+A session started with `lunee run` belongs to Lunee, so only a call that ran that command can be its parent: by the session ID the command printed, or, while it runs, by the prompt. Such a child can wait for the user, so a request in a linked child notifies like one in any other thread. A session started with `threads.delegate` keeps the parent the user chose and is never matched to a long-running command of that parent.
 
 A link sets `ThreadSummary.parent` on the child and adds the child to `ToolCall.childThreadIds` on the parent's tool call. Links are recomputed incrementally as either side changes, so a running child shows up under the running tool call and streams as its file grows.
 

@@ -3,7 +3,10 @@
 use std::{path::Path, process::Output, process::Stdio, time::Duration};
 
 use lunee_core::server::LocalClient;
-use lunee_proto::{rpc::ThreadsListResult, LinkConfidence};
+use lunee_proto::{
+    rpc::{ErrorCode, ThreadOpenResult, ThreadResult, ThreadsListResult},
+    ContentBlock, ItemKind, LinkConfidence,
+};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     process::{Child, Command},
@@ -117,6 +120,48 @@ async fn agents_hand_work_to_each_other_through_the_running_core() {
     assert_eq!(children[0].0, "helper");
     assert!(children[0].1.thread_id.starts_with("lead:"));
     assert_eq!(children[0].1.confidence, LinkConfidence::Exact);
+
+    let lead = children[0].1.thread_id.clone();
+    let params = serde_json::json!({
+        "parentId": lead, "agentId": "helper", "clientMessageId": "delegated-1",
+        "content": [{"type": "text", "text": "from the page"}],
+    });
+    let ThreadResult { thread: task } = client.call("threads.delegate", &params).await.unwrap();
+    let parent = task.parent.expect("the answer carries the parent");
+    assert_eq!(parent.thread_id, lead);
+    assert_eq!(parent.call_id, None);
+    assert_eq!(parent.confidence, LinkConfidence::Exact);
+    let mut again = params.clone();
+    again["recoverOnly"] = true.into();
+    let recovered: ThreadResult = client.call("threads.delegate", again).await.unwrap();
+    assert_eq!(recovered.thread.id, task.id);
+    let page: ThreadsListResult = client
+        .call("threads.list", serde_json::json!({"parentId": lead}))
+        .await
+        .unwrap();
+    assert_eq!(page.threads.len(), 2);
+    let opened: ThreadOpenResult = client
+        .call("threads.open", serde_json::json!({"threadId": task.id}))
+        .await
+        .unwrap();
+    let sent = opened.items.iter().find_map(|item| match &item.kind {
+        ItemKind::UserMessage { content } => Some(content.clone()),
+        _ => None,
+    });
+    assert_eq!(
+        sent.unwrap(),
+        [ContentBlock::Text {
+            text: "from the page".into()
+        }],
+        "the task goes out as typed"
+    );
+    let unknown = client
+        .call::<ThreadResult>(
+            "threads.delegate",
+            serde_json::json!({"parentId": "lead:none", "agentId": "helper", "content": []}),
+        )
+        .await;
+    assert_eq!(unknown.unwrap_err().code, ErrorCode::NotFound);
     client.close().await;
 
     let id = server.id().unwrap().to_string();

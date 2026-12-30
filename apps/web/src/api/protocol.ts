@@ -128,6 +128,7 @@ import type { ThreadSideQuestionParams } from "./bindings/ThreadSideQuestionPara
 import type { ThreadSideQuestionResult } from "./bindings/ThreadSideQuestionResult";
 import type { ThreadSendParams } from "./bindings/ThreadSendParams";
 import type { ThreadSetOptionParams } from "./bindings/ThreadSetOptionParams";
+import type { ThreadDelegateParams } from "./bindings/ThreadDelegateParams";
 import type { ThreadHandoffParams } from "./bindings/ThreadHandoffParams";
 import type { ThreadStartParams } from "./bindings/ThreadStartParams";
 import type { ThreadUpdateParams } from "./bindings/ThreadUpdateParams";
@@ -186,6 +187,7 @@ export interface Methods {
   "threads.item": [ThreadItemParams, ThreadItemResult];
   "threads.find": [ThreadFindParams, ThreadFindResult];
   "threads.start": [ThreadStartParams, ThreadResult];
+  "threads.delegate": [ThreadDelegateParams, ThreadResult];
   "threads.handoff": [ThreadHandoffParams, ThreadResult];
   "threads.send": [ThreadSendParams, Empty];
   "threads.cancelSend": [ThreadCancelSendParams, ThreadCancelSendResult];

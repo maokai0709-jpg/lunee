@@ -562,6 +562,23 @@ pub struct ThreadStartParams {
     pub recover_only: Option<bool>,
 }
 
+/// Start a session that works for `parent_id`, in the same folder. It gets only `content`, and its
+/// answer stays in its own thread.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, optional_fields)]
+pub struct ThreadDelegateParams {
+    pub parent_id: String,
+    pub agent_id: String,
+    pub content: Vec<ContentBlock>,
+    #[serde(default)]
+    pub options: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_message_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recover_only: Option<bool>,
+}
+
 /// Start a new native session on another agent carrying conversation context from from_thread_id.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
