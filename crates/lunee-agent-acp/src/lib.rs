@@ -31,6 +31,7 @@ mod interaction;
 mod kiro_history;
 mod mapping;
 mod omp_history;
+mod perplexity_history;
 mod qoder_history;
 mod quota;
 mod qwen_history;
@@ -1873,7 +1874,11 @@ impl Agent for AcpAgent {
             "antigravity" => {
                 antigravity_history::enrich_replay(&self.spec, native_id, &mut transcript).await
             }
-            _ => {}
+            _ => {
+                if perplexity_history::is_perplexity(&self.spec) {
+                    perplexity_history::enrich_replay(&self.spec, native_id, &mut transcript).await;
+                }
+            }
         }
         Ok(transcript)
     }

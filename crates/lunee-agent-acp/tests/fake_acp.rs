@@ -431,6 +431,13 @@ fn fake(scenario: &str) {
                         chunk(&params["sessionId"], "agent_message_chunk", "old answer");
                         output(json!({"id":id,"result":{"configOptions":config}}));
                         continue;
+                    } else if scenario == "perplexity-replay" {
+                        chunk(&params["sessionId"], "user_message_chunk", "first prompt");
+                        chunk(&params["sessionId"], "agent_message_chunk", "first answer");
+                        chunk(&params["sessionId"], "user_message_chunk", "second prompt");
+                        chunk(&params["sessionId"], "agent_message_chunk", "second answer");
+                        output(json!({"id":id,"result":{"configOptions":config}}));
+                        continue;
                     } else if scenario == "antigravity-fork" {
                         chunk(&params["sessionId"], "user_message_chunk", "first prompt");
                         update(
@@ -1245,6 +1252,88 @@ async fn acp_replay_boundaries() {
     agent.shutdown().await;
 }
 
+async fn perplexity_native_history_metadata() {
+    let temp = tempfile::tempdir().unwrap();
+    let transcripts = temp
+        .path()
+        .join(".perplexity/computer/runtime/prod/transcripts");
+    std::fs::create_dir_all(&transcripts).unwrap();
+    let log = transcripts.join("stored.jsonl");
+    let lines = [
+        r#"{"type":"item","turn":"t1","item":{"kind":"user_message","created_at":"2026-12-30T10:00:00.123456789Z"}}"#,
+        r#"{"type":"item","turn":"t1","item":{"kind":"user_message","created_at":"2026-12-30T10:00:01.000Z"}}"#,
+        r#"{"type":"item","turn":"t1","item":{"kind":"answer_markdown","text":"first answer"}}"#,
+        r#"{"type":"turn","turn":"t1","ended":true,"ts":"2026-12-30T10:00:05.987654321Z"}"#,
+        r#"{"type":"item","turn":"t2","item":{"kind":"user_message","created_at":"2026-12-30T10:01:00.000Z"}}"#,
+        r#"{"type":"item","turn":"t2","item":{"kind":"answer_markdown","text":"second answer"}}"#,
+        r#"{"type":"turn","turn":"t2","ended":true,"ts":"2026-12-30T10:01:07.000Z"}"#,
+    ];
+    std::fs::write(&log, lines.join("\n")).unwrap();
+
+    let program = temp.path().join(if cfg!(windows) {
+        "Perplexity.exe"
+    } else {
+        "Perplexity"
+    });
+    std::fs::copy(env::current_exe().unwrap(), &program).unwrap();
+    let mut spec = SpawnSpec::new(program);
+    spec.args = vec!["--agent".into(), "perplexity-replay".into()];
+    spec.env.insert(
+        if cfg!(windows) { "USERPROFILE" } else { "HOME" }.into(),
+        temp.path().as_os_str().to_owned(),
+    );
+    let agent = AcpAgent::new("custom-perplexity", "Perplexity", spec);
+
+    let transcript = agent.read("stored", None).await.unwrap();
+    let users: Vec<_> = transcript
+        .items
+        .iter()
+        .filter(|item| matches!(item.kind, ItemKind::UserMessage { .. }))
+        .collect();
+    assert_eq!(users.len(), 2);
+    assert_eq!(users[0].ts, Some(1_798_624_800_123));
+    assert_eq!(users[1].ts, Some(1_798_624_860_000));
+    let ends: Vec<_> = transcript
+        .items
+        .iter()
+        .filter(|item| matches!(item.kind, ItemKind::TurnEnd { .. }))
+        .collect();
+    assert_eq!(ends.len(), 2);
+    assert_eq!(ends[0].ts, Some(1_798_624_805_987));
+    assert!(matches!(
+        ends[0].kind,
+        ItemKind::TurnEnd {
+            duration_ms: Some(5_864),
+            ..
+        }
+    ));
+    assert_eq!(ends[1].ts, Some(1_798_624_867_000));
+    assert!(matches!(
+        ends[1].kind,
+        ItemKind::TurnEnd {
+            duration_ms: Some(7_000),
+            ..
+        }
+    ));
+
+    std::fs::write(&log, lines[..4].join("\n")).unwrap();
+    let mismatched = agent.read("stored", None).await.unwrap();
+    for item in &mismatched.items {
+        match &item.kind {
+            ItemKind::UserMessage { .. } => assert_eq!(item.ts, None),
+            ItemKind::TurnEnd {
+                duration_ms, usage, ..
+            } => {
+                assert_eq!(item.ts, None);
+                assert_eq!(*duration_ms, None);
+                assert_eq!(*usage, None);
+            }
+            _ => {}
+        }
+    }
+    agent.shutdown().await;
+}
+
 async fn kiro_native_history_metadata() {
     let temp = tempfile::tempdir().unwrap();
     let session = temp.path().join(".kiro/sessions/project/sess_fixture");
@@ -1858,6 +1947,7 @@ async fn suites() {
     devin_history_replay().await;
     acp_replay_boundaries().await;
     kiro_native_history_metadata().await;
+    perplexity_native_history_metadata().await;
     kiro_native_options_and_steering().await;
     antigravity_turbo_mode().await;
     degraded_prepared_session_is_not_reused().await;
