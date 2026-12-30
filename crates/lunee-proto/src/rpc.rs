@@ -613,9 +613,9 @@ pub struct TeamMember {
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum TeamWait {
-    /// The first handoff to a member that may change files.
-    Confirm,
-    /// `askEach` is on.
+    /// `askEach` is on. A state file written before handoffs went out by themselves still says
+    /// `confirm` for this.
+    #[serde(alias = "confirm")]
     Ask,
     /// Too many handoffs in a row.
     Limit,
@@ -2343,6 +2343,13 @@ fn automatic_titles_default_off_and_respect_an_explicit_opt_in() {
             .unwrap()
             .auto_title
     );
+}
+#[test]
+fn a_team_wait_saved_as_confirm_reads_as_ask() {
+    let handoff: TeamHandoff =
+        serde_json::from_str(r#"{"from":"m0","to":"m1","task":"build","reason":"confirm"}"#)
+            .unwrap();
+    assert_eq!(handoff.reason, TeamWait::Ask);
 }
 
 impl Default for Settings {

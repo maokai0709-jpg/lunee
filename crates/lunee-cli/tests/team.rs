@@ -196,7 +196,7 @@ async fn members_of_a_team_hand_work_to_each_other_in_one_thread() {
     let TeamsResult { teams } = client.call("teams.list", json!({})).await.unwrap();
     assert!(teams.is_empty(), "a refused start leaves nothing");
 
-    // The first handoff to a member that may change files waits.
+    // The first handoff passes on by itself.
     let params = json!({
         "team": {"members": [member("设计", "one"), member("开发", "two")], "rules": "RULES"},
         "cwd": home, "clientMessageId": "start-1",
@@ -209,30 +209,18 @@ async fn members_of_a_team_hand_work_to_each_other_in_one_thread() {
     again["recoverOnly"] = true.into();
     let recovered: ThreadResult = client.call("teams.start", again).await.unwrap();
     assert_eq!(recovered.thread.id, id);
-    let shown = rest(client, &id, 2).await;
-    assert_eq!(shown.len(), 2, "{shown:?}");
-    let waiting = team(client, &id).await;
-    let handoff = waiting.waiting.clone().unwrap();
-    assert_eq!(handoff.reason, TeamWait::Confirm);
-    assert_eq!(handoff.to.as_ref(), Some(&waiting.members[1].id));
-    assert_eq!(waiting.members[1].thread_id, None);
-    let first = context(client, &id, 0).await;
-    assert!(
-        first.starts_with("You are 设计: 设计 duty\nOther members:\n- @开发: 开发 duty\n\nRULES"),
-        "{first}"
-    );
-
-    // Approved once, work passes on by itself.
-    let _: Value = client
-        .call("teams.handoff", json!({"threadId": id}))
-        .await
-        .unwrap();
     let shown = rest(client, &id, 6).await;
+    assert_eq!(shown.len(), 6, "{shown:?}");
     assert!(shown[2].starts_with("> Handoff from 设计:\n\n@开发 say: built"));
     let state = team(client, &id).await;
     assert_eq!(state.waiting, None);
     assert_eq!(state.trail.len(), 3, "{shown:?}");
     assert_eq!(state.current, state.members[0].id);
+    let first = context(client, &id, 0).await;
+    assert!(
+        first.starts_with("You are 设计: 设计 duty\nOther members:\n- @开发: 开发 duty\n\nRULES"),
+        "{first}"
+    );
     let second = context(client, &id, 1).await;
     assert!(second.contains("User to 设计: say: plan"), "{second}");
     let back = context(client, &id, 2).await;

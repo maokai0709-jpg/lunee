@@ -797,21 +797,9 @@ function TeamComposer({ thread, team }: { thread: OpenThread; team: Team }) {
   const recipient = named.length > 0 ? team.members[named[0]!]! : current;
   const agent = agents.find((entry) => entry.id === recipient.agentId);
   const agentName = agent?.name ?? recipient.agentId;
-  const others = team.members.filter((member) => member.id !== current.id);
-  const canHandOn = !running && !team.waiting && !draft.trim() && thread.items.at(-1)?.type === "turn_end";
   return (
     <>
       {agent && (signIn || agent.auth.state === "required") ? <SignInCard key={agent.id} agent={agent} onDone={() => setSignIn(false)} /> : null}
-      {canHandOn ? (
-        <div data-team-hand-on className="mx-auto mb-1.5 flex w-full max-w-(--chat-content-max-width) flex-wrap items-center gap-1 px-1">
-          {others.map((member) => (
-            <Button key={member.id} size="xs" variant="outline" onClick={() => void actions.sendText(threadId, t("team.continueText", { role: member.role }))}>
-              <AgentIcon agentId={member.agentId} className="size-3" />
-              {t("team.giveTo", { role: member.role })}
-            </Button>
-          ))}
-        </div>
-      ) : null}
       <Composer
         draftKey={threadId}
         threadId={threadId}

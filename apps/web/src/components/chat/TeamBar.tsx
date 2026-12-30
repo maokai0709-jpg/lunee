@@ -13,7 +13,6 @@ import { Spinner } from "../ui/primitives";
 import { TeamDialog } from "./TeamDialog";
 
 const REASONS: Record<TeamWait, MessageKey> = {
-  confirm: "team.wait.confirm",
   ask: "team.wait.ask",
   limit: "team.wait.limit",
   unclear: "team.wait.unclear",

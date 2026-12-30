@@ -2702,12 +2702,6 @@ export const actions = {
     }
   },
 
-  /** Sends a visible message of Lunee's own wording, leaving the draft alone. */
-  async sendText(threadId: string, text: string) {
-    if (isSending(get(), threadId) || sendAttempts.has(threadId)) return;
-    await actions.send(threadId, [{ type: "text", text }]).catch((error: unknown) => toast.error(errorMessage(error)));
-  },
-
   async handoff(fromThreadId: string, agentId: string, content: ContentBlock[], options: Record<string, string>) {
     const target = JSON.stringify([fromThreadId, agentId, Object.entries(options).sort()]);
     const { thread } = await submitDraft(fromThreadId, target, (receipt) =>

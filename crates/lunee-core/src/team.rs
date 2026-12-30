@@ -37,9 +37,6 @@ const MAX_TEXT_BYTES: usize = 8 * 1024;
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Record {
     team: Team,
-    /// The user approved a handoff to a member that may change files.
-    #[serde(default)]
-    confirmed: bool,
     /// Members that know the present roles and rules.
     #[serde(default)]
     briefed: BTreeSet<String>,
@@ -210,7 +207,6 @@ impl Core {
                 waiting: None,
                 former: Vec::new(),
             },
-            confirmed: false,
             briefed: BTreeSet::new(),
             turns: Vec::new(),
             title,
@@ -489,11 +485,10 @@ impl Core {
                 .members
                 .iter()
                 .position(|member| Some(&member.id) == to && member.id != waiting.from);
-            let Some(member) = to_index.map(|index| &team.members[index]) else {
+            if to_index.is_none() {
                 team.waiting = Some(waiting);
                 return Err(bad_request("Choose the member that takes over"));
-            };
-            record.confirmed |= !member.read_only;
+            }
             if waiting.reason == TeamWait::Limit {
                 team.trail = vec![waiting.from.clone()];
             }
@@ -1044,12 +1039,6 @@ impl TeamSession {
         } else {
             ask
         };
-        let confirmed = core.home.read_state(|state| {
-            state
-                .teams
-                .get(&self.id)
-                .is_some_and(|record| record.confirmed)
-        });
         let wait = |to: Option<usize>, task, reason| TeamHandoff {
             from: from.id.clone(),
             to: to.map(|index| team.members[index].id.clone()),
@@ -1062,8 +1051,6 @@ impl TeamSession {
             Ask::Member(to, task) => {
                 let reason = if team.ask_each {
                     Some(TeamWait::Ask)
-                } else if !team.members[to].read_only && !confirmed {
-                    Some(TeamWait::Confirm)
                 } else if team.trail.len() > MAX_HANDOFFS {
                     Some(TeamWait::Limit)
                 } else {

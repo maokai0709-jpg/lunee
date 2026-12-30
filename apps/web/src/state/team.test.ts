@@ -61,14 +61,6 @@ it("puts a team in the place of the thread it continues, with its draft", async 
   expect(state.drafts[team.id]!.text).toBe("next");
 });
 
-it("hands work on with a visible message and keeps the draft", async () => {
-  useStore.setState({ threads: { [team.id]: team as never }, drafts: { [team.id]: { ...emptyDraft, text: "mine" } } });
-  request.mockResolvedValue({});
-  await actions.sendText(team.id, "@B continue");
-  expect(request).toHaveBeenCalledWith("threads.send", expect.objectContaining({ threadId: team.id, content: [{ type: "text", text: "@B continue" }] }));
-  expect(useStore.getState().drafts[team.id]!.text).toBe("mine");
-});
-
 it("keeps saved combinations by name", () => {
   const members = setup.members.map(({ role, duty, agentId, options, readOnly }) => ({ role, duty, agentId, options, readOnly }));
   saveTeamPreset({ id: "p1", name: "Mine", members, askEach: false });
