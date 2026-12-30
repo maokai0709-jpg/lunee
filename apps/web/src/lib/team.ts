@@ -51,6 +51,13 @@ export function splitTeamText(raw: string): TeamText {
   };
 }
 
+/** Whether a message to a member is a member handing work over. */
+export function isHandoffText(raw: string): boolean {
+  const at = raw.lastIndexOf(CONTEXT);
+  const said = (at < 0 ? raw : raw.slice(0, at)).trimEnd();
+  return /^Handoff from [^\s:]+:\n\n/.test(said);
+}
+
 function mentionAt(text: string, members: readonly Pick<TeamMember, "role">[]): number {
   let found = -1;
   members.forEach(({ role }, index) => {

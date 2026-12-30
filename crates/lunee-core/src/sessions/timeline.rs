@@ -849,6 +849,7 @@ impl Timeline {
             }
         };
         let mut turns: Vec<ThreadTurn> = Vec::new();
+        let mut current: Option<usize> = None;
         for item in &self.items {
             match &item.kind {
                 ItemKind::UserMessage { content } => {
@@ -860,15 +861,20 @@ impl Timeline {
                         })
                         .collect::<Vec<_>>()
                         .join(" ");
+                    if crate::team::is_handoff(&text) {
+                        current = None;
+                        continue;
+                    }
                     turns.push(ThreadTurn {
                         item_id: item.id.clone(),
                         ordinal: item.ordinal,
                         prompt: preview(&text),
                         reply: None,
                     });
+                    current = Some(turns.len() - 1);
                 }
                 ItemKind::AgentMessage { text, .. } if !text.trim().is_empty() => {
-                    if let Some(turn) = turns.last_mut() {
+                    if let Some(turn) = current.and_then(|index| turns.get_mut(index)) {
                         turn.reply = Some(preview(text));
                     }
                 }

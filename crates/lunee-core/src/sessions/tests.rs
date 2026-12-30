@@ -171,6 +171,26 @@ fn turns_list_each_prompt_with_its_last_answer() {
 }
 
 #[test]
+fn turns_skip_team_handoffs() {
+    let mut state = Timeline::new(new_summary("codex", "m1", "m1".into(), None));
+    state.item(user("u1", Some("turn-1"), "first"));
+    state.item(assistant("a1", Some("turn-1"), "answer"));
+    state.item(user(
+        "u2",
+        Some("turn-2"),
+        "Handoff from 设计:\n\n@开发 build it\n\n[Lunee team context]\nYou are 开发",
+    ));
+    state.item(assistant("a2", Some("turn-2"), "built"));
+    state.item(user("u3", Some("turn-3"), "next"));
+    let turns = state.turns().turns;
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[0].item_id, "u1");
+    assert_eq!(turns[0].reply.as_deref(), Some("answer"));
+    assert_eq!(turns[1].item_id, "u3");
+    assert_eq!(turns[1].reply, None);
+}
+
+#[test]
 fn history_user_message_reuses_live_local_id() {
     let mut state = Timeline::new(new_summary("codex", "t1", "t1".into(), None));
     state.item(user("local-user:1", None, "question"));

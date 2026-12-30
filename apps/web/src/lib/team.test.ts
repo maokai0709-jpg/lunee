@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConfigOption, Team, TeamMember } from "~/api/types";
 import { en, type MessageKey } from "~/i18n/en";
-import { memberFor, mentionedMembers, nextMember, setupProblem, speakerOf, splitTeamText, withReadOnly, withRecipient, withRole } from "./team";
+import { isHandoffText, memberFor, mentionedMembers, nextMember, setupProblem, speakerOf, splitTeamText, withReadOnly, withRecipient, withRole } from "./team";
 
 const t = (key: MessageKey) => en[key];
 const named = (...roles: string[]) => roles.map((role) => ({ ...memberFor("test", "codex", t), role }));
@@ -78,5 +78,12 @@ describe("team", () => {
     expect(speakerOf(team, "codex:1#i:9")).toEqual({ id: "m1", role: "A", agentId: "codex" });
     expect(speakerOf(team, "omp:2#x")).toEqual({ id: null, role: "B", agentId: "omp" });
     expect(speakerOf(team, "team-notice:1")).toBeNull();
+  });
+
+  it("recognizes a member's handoff message", () => {
+    expect(isHandoffText("Handoff from A:\n\n@B build it\n\n[Lunee team context]\nYou are B")).toBe(true);
+    expect(isHandoffText("Handoff from A:\n\n@B build it")).toBe(true);
+    expect(isHandoffText("@B build it\n\n[Lunee team context]\nYou are B")).toBe(false);
+    expect(isHandoffText("hello")).toBe(false);
   });
 });

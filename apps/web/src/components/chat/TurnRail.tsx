@@ -5,6 +5,7 @@ import type { ThreadTurn } from "~/api/bindings/ThreadTurn";
 import type { Item } from "~/api/types";
 import { useT } from "~/i18n";
 import { formatShortcut, useBinding } from "~/lib/keyboard";
+import { isHandoffText } from "~/lib/team";
 import { cn } from "~/lib/utils";
 import { useStore } from "~/state/store";
 import { Button } from "../ui/button";
@@ -24,15 +25,20 @@ function preview(text: string) {
   return [...flat].length > PREVIEW ? `${[...flat].slice(0, PREVIEW).join("")}…` : flat;
 }
 
-function turnsFromItems(items: Item[]): ThreadTurn[] {
+export function turnsFromItems(items: Item[]): ThreadTurn[] {
   const turns: ThreadTurn[] = [];
+  let current: ThreadTurn | null = null;
   for (const item of items) {
     if (item.type === "user_message") {
       const text = item.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join(" ");
-      turns.push({ itemId: item.id, ordinal: item.ordinal, prompt: preview(text), reply: null });
+      if (isHandoffText(text)) {
+        current = null;
+        continue;
+      }
+      current = { itemId: item.id, ordinal: item.ordinal, prompt: preview(text), reply: null };
+      turns.push(current);
     } else if (item.type === "agent_message" && item.text.trim()) {
-      const turn = turns.at(-1);
-      if (turn) turn.reply = preview(item.text);
+      if (current) current.reply = preview(item.text);
     }
   }
   return turns;

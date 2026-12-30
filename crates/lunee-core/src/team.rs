@@ -620,6 +620,16 @@ fn threads(team: &Team) -> impl Iterator<Item = &str> {
         .chain(team.former.iter().map(|session| session.thread_id.as_str()))
 }
 
+/// Whether a message to a member is a handoff from another member.
+pub(crate) fn is_handoff(text: &str) -> bool {
+    let said = text::without_context(text);
+    said.strip_prefix(text::HANDOFF)
+        .and_then(|rest| rest.split_once(":\n\n"))
+        .is_some_and(|(from, _)| {
+            !from.is_empty() && !from.chars().any(|c| c.is_whitespace() || c == ':')
+        })
+}
+
 fn role_of(team: &Team, thread_id: &str) -> Option<String> {
     team.members
         .iter()

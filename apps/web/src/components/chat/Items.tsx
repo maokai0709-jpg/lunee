@@ -155,8 +155,11 @@ export const UserMessage = memo(function UserMessage({
   const handoff = parseHandoffBlock(rawText);
   const said = splitTeamText(handoff ? handoff.rest : rawText);
   const { text } = said;
+  const handedOver = said.from !== null;
+  const handoffTo = recipient ?? /^@([^\s]+)/.exec(text)?.[1] ?? "";
   const [showHandoffContext, setShowHandoffContext] = useState(false);
   const [showTeamContext, setShowTeamContext] = useState(false);
+  const [showHandoff, setShowHandoff] = useState(false);
   const images = item.content.filter((block) => block.type === "image");
   const files = item.content.filter((block) => block.type === "file");
   return (
@@ -184,10 +187,28 @@ export const UserMessage = memo(function UserMessage({
           ) : null}
         </div>
       ) : null}
-      {recipient ? (
-        <p className="pe-1 text-xs text-muted-foreground">
-          {said.from ? t("team.handedOver", { from: said.from, to: recipient }) : t("team.sendTo", { role: recipient })}
-        </p>
+      {said.from ? (
+        <div className="my-1 w-full" data-handoff-divider>
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <div className="h-px flex-1 bg-border/60" />
+            <button
+              type="button"
+              aria-expanded={showHandoff}
+              onClick={() => setShowHandoff((v) => !v)}
+              className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 hover:bg-accent hover:text-foreground"
+            >
+              {t("team.handedOver", { from: said.from, to: handoffTo })}
+            </button>
+            <div className="h-px flex-1 bg-border/60" />
+          </div>
+          {showHandoff ? (
+            <div className="mt-1.5 w-full rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-sm text-foreground">
+              <Markdown text={text} />
+            </div>
+          ) : null}
+        </div>
+      ) : recipient ? (
+        <p className="pe-1 text-xs text-muted-foreground">{t("team.sendTo", { role: recipient })}</p>
       ) : null}
       {images.length > 0 ? (
         <div className="flex max-w-[80%] flex-wrap justify-end gap-1.5">
@@ -210,7 +231,7 @@ export const UserMessage = memo(function UserMessage({
           })}
         </div>
       ) : null}
-      {text || files.length > 0 ? (
+      {!handedOver && (text || files.length > 0) ? (
         <div className="min-w-0 max-w-[80%] rounded-[20px] rounded-br-[6px] border border-white/50 bg-message/92 px-4 py-2.5 text-message-foreground shadow-[inset_0_1px_0_rgb(255_255_255/55%),0_4px_14px_-6px_rgb(24_32_62/14%)] backdrop-blur-sm dark:border-white/[0.1] dark:shadow-[inset_0_1px_0_rgb(255_255_255/10%),0_6px_18px_-6px_rgb(0_0_0/52%)]">
           {text ? <CollapsibleUserText itemId={item.id} text={text} /> : null}
           {files.length > 0 ? (
