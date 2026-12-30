@@ -329,7 +329,11 @@ fn core_window(
         .as_mut()
         .map(|theme| theme.borrow_and_update().clone())
         .unwrap_or_default();
-    let hidden = autostart::launched_at_login();
+    let restarted_from_update = handle
+        .embedded_core
+        .upgrade()
+        .is_some_and(|core| core.restarted_from_update());
+    let hidden = autostart::launched_at_login() && !restarted_from_update;
     let builder = window_builder(app, WebviewUrl::External(url), tag)
         .visible(false)
         .theme(native_theme(initial_theme.theme.as_deref()));

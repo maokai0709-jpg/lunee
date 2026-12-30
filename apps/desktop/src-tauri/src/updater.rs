@@ -266,7 +266,11 @@ fn open_after_exit() -> std::io::Result<()> {
         .args(["-c", OPEN_AFTER_EXIT, "sh"])
         .arg(std::process::id().to_string())
         .arg(bundle)
-        .args(std::env::args_os().skip(1))
+        .args(
+            std::env::args_os()
+                .skip(1)
+                .filter(|arg| arg != crate::autostart::LOGIN_ARG),
+        )
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -279,4 +283,4 @@ fn open_after_exit() -> std::io::Result<()> {
 #[cfg(target_os = "macos")]
 const OPEN_AFTER_EXIT: &str = r#"pid=$1 app=$2; shift 2
 i=0; while [ $i -lt 300 ] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; i=$((i+1)); done
-exec /usr/bin/open -n "$app" --args "$@""#;
+if [ $# -gt 0 ]; then exec /usr/bin/open -n "$app" --args "$@"; else exec /usr/bin/open -n "$app"; fi"#;
