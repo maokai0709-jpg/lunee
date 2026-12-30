@@ -1163,6 +1163,8 @@ export const zhHant: Record<MessageKey, string> = {
   "tab.terminal": "終端機",
   "delegate.menu": "派給其他 agent",
   "delegate.banner": "將為 {agent} 新建關聯工作階段，它只會看到這則訊息，完成後結果自動傳回這裡",
+  "delegate.bannerWorktree": "將為 {agent} 新建關聯工作階段，在獨立 worktree 和新分支中工作。從最近一次提交開始，不含未提交的變更。它只會看到這則訊息，完成後結果自動傳回這裡",
+  "delegate.worktree": "獨立 worktree",
   "delegate.placeholder": "給 {agent} 的任務…",
   "delegate.track": "派出的工作階段",
   "split.right": "向右分割",

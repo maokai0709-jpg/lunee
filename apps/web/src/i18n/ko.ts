@@ -1163,6 +1163,8 @@ export const ko: Record<MessageKey, string> = {
   "tab.terminal": "터미널",
   "delegate.menu": "다른 에이전트에게 맡기기",
   "delegate.banner": "{agent}의 연결된 세션을 새로 만듭니다. 이 메시지만 전달되며 결과는 자동으로 여기로 전송됩니다",
+  "delegate.bannerWorktree": "{agent}의 연결된 세션을 전용 worktree와 새 브랜치에서 만듭니다. 마지막 커밋에서 시작하며 커밋하지 않은 변경은 포함되지 않습니다. 이 메시지만 전달되며 결과는 자동으로 여기로 전송됩니다",
+  "delegate.worktree": "전용 worktree",
   "delegate.placeholder": "{agent}에게 맡길 작업…",
   "delegate.track": "맡긴 세션",
   "split.right": "오른쪽으로 분할",

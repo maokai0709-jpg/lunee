@@ -1161,6 +1161,8 @@ export const en = {
   "tab.terminal": "Terminal",
   "delegate.menu": "Delegate to another agent",
   "delegate.banner": "New session for {agent}. It sees only this message and sends its result back here.",
+  "delegate.bannerWorktree": "New session for {agent} in its own worktree and branch, from the last commit. Uncommitted changes are not included. It sees only this message and sends its result back here.",
+  "delegate.worktree": "Own worktree",
   "delegate.placeholder": "Task for {agent}…",
   "delegate.track": "Delegated sessions",
   "split.right": "Split right",

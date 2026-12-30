@@ -93,13 +93,17 @@ impl Core {
                 .agent_info(&summary.agent_id)
                 .await
                 .map_or_else(|_| summary.agent_id.clone(), |info| info.name);
-            let content = vec![ContentBlock::Text {
-                text: format!("Result from {agent} ({}):\n\n{answer}", summary.title),
-            }];
             let mut shown_in = child;
             let sent = async {
                 let thread = core.thread(&parent).await?;
                 shown_in = thread.clone();
+                let place = core.other_folder(&summary, &thread.summary()).await;
+                let content = vec![ContentBlock::Text {
+                    text: format!(
+                        "Result from {agent} ({}){place}:\n\n{answer}",
+                        summary.title
+                    ),
+                }];
                 thread.send_result(content).await
             }
             .await;
@@ -123,6 +127,23 @@ impl Core {
                 }
             }
         });
+    }
+
+    /// Where a delegated thread left its changes, when that is not the folder of its parent.
+    async fn other_folder(&self, child: &ThreadSummary, parent: &ThreadSummary) -> String {
+        let folder = |cwd: &Option<String>| {
+            cwd.as_ref()
+                .map(|cwd| crate::files::normalize(Path::new(cwd)))
+        };
+        let Some(cwd) = folder(&child.cwd).filter(|cwd| Some(cwd) != folder(&parent.cwd).as_ref())
+        else {
+            return String::new();
+        };
+        let branch = self.branches(&cwd).await.ok().and_then(|it| it.current);
+        branch.map_or_else(
+            || format!(", in {}", cwd.display()),
+            |branch| format!(", in {} on branch {branch}", cwd.display()),
+        )
     }
 
     pub(crate) fn delegated_by(&self, id: &str) -> Option<String> {

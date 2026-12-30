@@ -49,6 +49,18 @@ async fn serve(home: &Path) -> Child {
     server
 }
 
+async fn git(folder: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+        .args(args)
+        .current_dir(folder)
+        .output()
+        .await
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    text(&output.stdout).trim().to_owned()
+}
+
 async fn results_in(client: &mut LocalClient, id: &str) -> Vec<String> {
     let opened: ThreadOpenResult = client
         .call("threads.open", serde_json::json!({"threadId": id}))
@@ -191,6 +203,44 @@ async fn agents_hand_work_to_each_other_through_the_running_core() {
         [result],
         "a follow-up in the delegated thread stays there"
     );
+    let repo = home.join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]).await;
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]).await;
+    let folder = repo.to_str().unwrap();
+    let started = call(home, &["run", "lead", "hi", "--cwd", folder, "--no-wait"]).await;
+    let lead = text(&started.stdout).trim().to_owned();
+    call(home, &["attach", &lead]).await;
+    let mut params = serde_json::json!({
+        "parentId": lead, "agentId": "helper", "worktree": true,
+        "content": [{"type": "text", "text": "apart"}],
+    });
+    let ThreadResult { thread: task } = client.call("threads.delegate", &params).await.unwrap();
+    let cwd = task.cwd.unwrap();
+    let root = home.canonicalize().unwrap().join("worktrees");
+    assert!(Path::new(&cwd).starts_with(&root), "{cwd}");
+    let branch = git(Path::new(&cwd), &["branch", "--show-current"]).await;
+    let mut results = Vec::new();
+    for _ in 0..100 {
+        results = results_in(&mut client, &lead).await;
+        if !results.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let result = format!("Result from helper (apart), in {cwd} on branch {branch}:\n\necho apart");
+    assert_eq!(results, [result]);
+
+    let before = git(&repo, &["worktree", "list"]).await;
+    params["agentId"] = "nobody".into();
+    assert!(client
+        .call::<ThreadResult>("threads.delegate", &params)
+        .await
+        .is_err());
+    assert_eq!(git(&repo, &["worktree", "list"]).await, before);
+    let branches = git(&repo, &["branch", "--format=%(refname:short)"]).await;
+    assert_eq!(branches.lines().count(), 2, "{branches}");
+
     let unknown = client
         .call::<ThreadResult>(
             "threads.delegate",

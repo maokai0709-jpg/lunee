@@ -2,7 +2,8 @@
 import type { ContentBlock } from "./ContentBlock";
 
 /**
- * Start a session that works for `parent_id`, in the same folder. It gets only `content`.
+ * Start a session that works for `parent_id`, in the same folder or, with
+ * `worktree`, in a new Git worktree on its own branch. It gets only `content`.
  * Its first finished turn is sent back to the parent as a message.
  */
-export type ThreadDelegateParams = { parentId: string, agentId: string, content: Array<ContentBlock>, options: { [key in string]: string }, clientMessageId?: string, recoverOnly?: boolean, };
+export type ThreadDelegateParams = { parentId: string, agentId: string, content: Array<ContentBlock>, options: { [key in string]: string }, worktree?: boolean, clientMessageId?: string, recoverOnly?: boolean, };

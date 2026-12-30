@@ -562,7 +562,8 @@ pub struct ThreadStartParams {
     pub recover_only: Option<bool>,
 }
 
-/// Start a session that works for `parent_id`, in the same folder. It gets only `content`.
+/// Start a session that works for `parent_id`, in the same folder or, with
+/// `worktree`, in a new Git worktree on its own branch. It gets only `content`.
 /// Its first finished turn is sent back to the parent as a message.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -573,6 +574,8 @@ pub struct ThreadDelegateParams {
     pub content: Vec<ContentBlock>,
     #[serde(default)]
     pub options: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_message_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

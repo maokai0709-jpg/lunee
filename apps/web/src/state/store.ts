@@ -33,7 +33,7 @@ import type {
 import { translate } from "~/i18n";
 import { getDesktopChrome, isLocalDesktopShell, subscribeDesktopChrome } from "~/lib/desktopChrome";
 import { type EditorLocation, editorLocation, readFolder } from "~/lib/editorLocation";
-import { basename, normalizePathKey } from "~/lib/format";
+import { basename, normalizePathKey, samePath } from "~/lib/format";
 import { syncPush } from "~/lib/push";
 import { insertBlock } from "~/lib/quote";
 import { emitLspExit, emitLspMessage } from "./lspBus";
@@ -2644,14 +2644,22 @@ export const actions = {
   },
 
   /** Starts a session that works for this one. The conversation here stays as it is. */
-  async delegate(parentId: string, agentId: string, content: ContentBlock[], options: Record<string, string>) {
+  async delegate(parentId: string, agentId: string, content: ContentBlock[], options: Record<string, string>, worktree = false) {
     const sent = get().outgoing[parentId];
     if (sent) patchOutgoing(parentId, sent.id, { after: null });
-    const target = JSON.stringify(["delegate", parentId, agentId, Object.entries(options).sort()]);
+    const target = JSON.stringify(["delegate", parentId, agentId, worktree, Object.entries(options).sort()]);
     const { thread } = await submitDraft(parentId, target, (receipt) =>
-      client().request("threads.delegate", { parentId, agentId, content, options, ...receipt }),
+      client().request("threads.delegate", { parentId, agentId, content, options, ...(worktree ? { worktree } : {}), ...receipt }),
     );
     mergeSummaries([thread]);
+    const folder = get().threads[parentId]?.cwd;
+    if (worktree && thread.cwd && folder) {
+      const mainRoot = get().worktrees[folder]?.mainRoot;
+      const project = get().projects.find(({ path }) => samePath(path, folder)) ?? get().projects.find(({ path }) => samePath(path, mainRoot));
+      for (const script of project?.scripts.filter((entry) => entry.autoRun) ?? []) {
+        void actions.runProjectScript(project!.path, script, thread.id, thread.cwd, false);
+      }
+    }
     if (!refs.has(thread.id) && !opening.has(thread.id) && !get().open[thread.id]) {
       void client().request("threads.close", { threadId: thread.id }).catch(() => undefined);
     }

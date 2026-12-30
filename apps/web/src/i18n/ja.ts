@@ -1163,6 +1163,8 @@ export const ja: Record<MessageKey, string> = {
   "tab.terminal": "ターミナル",
   "delegate.menu": "別のエージェントに任せる",
   "delegate.banner": "{agent} の関連セッションを新規作成します。渡されるのはこのメッセージだけで、結果は自動でここに送られます",
+  "delegate.bannerWorktree": "{agent} の関連セッションを専用の worktree と新しいブランチで作成します。最新のコミットから始まり、未コミットの変更は含まれません。渡されるのはこのメッセージだけで、結果は自動でここに送られます",
+  "delegate.worktree": "専用 worktree",
   "delegate.placeholder": "{agent} へのタスク…",
   "delegate.track": "任せたセッション",
   "split.right": "右に分割",

@@ -209,18 +209,38 @@ impl Connection {
     }
 }
 
+struct Delegation {
+    parent: String,
+    worktree: bool,
+}
+
 async fn start(
     core: &Arc<Core>,
-    params: ThreadStartParams,
-    parent: Option<&str>,
+    mut params: ThreadStartParams,
+    delegation: Option<&Delegation>,
     sending: &SendingMessage,
 ) -> Result<(ThreadSummary, Arc<Thread>)> {
     let agent = params.agent_id.clone();
+    let folder = PathBuf::from(&params.cwd);
+    let mut branch = None;
+    if delegation.is_some_and(|it| it.worktree) {
+        let created = core.create_worktree(&folder, None, None).await?;
+        params.cwd = created.worktree.path;
+        branch = created.worktree.branch;
+    }
     let result = core.start(params, sending.gate.clone()).await;
     sending.log(core, &agent, &result);
+    if let (Err(_), Some(branch)) = (&result, branch) {
+        // Git keeps a worktree that has changes.
+        if let Err(error) = crate::workspace_git::delete_branch(&folder, &branch).await {
+            core.home.log(&format!(
+                "Could not remove the unused worktree {branch}: {error}"
+            ));
+        }
+    }
     let (mut summary, thread) = result?;
-    if let Some(parent) = parent {
-        core.set_parent(&summary.id, parent);
+    if let Some(delegation) = delegation {
+        core.set_parent(&summary.id, &delegation.parent);
         // A quick agent can be done before the link it reports through exists.
         if thread.finished() {
             core.report_to_parent(thread.clone());
@@ -233,7 +253,7 @@ async fn start(
 fn delegated(
     core: &Core,
     params: ThreadDelegateParams,
-) -> Result<(ThreadStartParams, Option<String>)> {
+) -> Result<(ThreadStartParams, Option<Delegation>)> {
     let parent = core
         .indexed_thread(&params.parent_id)?
         .ok_or_else(|| crate::not_found("Unknown thread"))?;
@@ -246,7 +266,10 @@ fn delegated(
             client_message_id: params.client_message_id,
             recover_only: params.recover_only,
         },
-        Some(parent.id),
+        Some(Delegation {
+            parent: parent.id,
+            worktree: params.worktree.unwrap_or_default(),
+        }),
     ))
 }
 
@@ -406,7 +429,7 @@ async fn call(
             output(core.thread(&params.thread_id).await?.turns())
         }
         "threads.start" | "threads.delegate" => {
-            let (mut params, parent) = if request.method == "threads.delegate" {
+            let (mut params, delegation) = if request.method == "threads.delegate" {
                 delegated(core, parse(params)?)?
             } else {
                 (parse::<ThreadStartParams>(params)?, None)
@@ -430,7 +453,7 @@ async fn call(
                             _ = stopping.wait_for(|stopping| *stopping) => {
                                 Err(AgentError::new(ErrorCode::Busy, "Lunee is shutting down"))
                             }
-                            result = start(&core, params, parent.as_deref(), &sending) => {
+                            result = start(&core, params, delegation.as_ref(), &sending) => {
                                 result.map(|(summary, _)| summary.id)
                             }
                         };
@@ -450,7 +473,13 @@ async fn call(
                 let thread = core.thread(&id).await?;
                 (thread.snapshot(Some(1), false).thread, thread)
             } else {
-                start(core, params, parent.as_deref(), &state.sending.begin(None)).await?
+                start(
+                    core,
+                    params,
+                    delegation.as_ref(),
+                    &state.sending.begin(None),
+                )
+                .await?
             };
             connection.subscribe(summary.id.clone(), thread, 0);
             output(ThreadResult { thread: summary })

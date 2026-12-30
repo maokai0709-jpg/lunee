@@ -1163,6 +1163,8 @@ export const zh: Record<MessageKey, string> = {
   "tab.terminal": "终端",
   "delegate.menu": "派给其他 agent",
   "delegate.banner": "将为 {agent} 新建关联会话，它只会看到这条消息，完成后结果自动发回这里",
+  "delegate.bannerWorktree": "将为 {agent} 新建关联会话，在独立 worktree 和新分支里工作。从最近一次提交开始，不含未提交的改动。它只会看到这条消息，完成后结果自动发回这里",
+  "delegate.worktree": "独立 worktree",
   "delegate.placeholder": "给 {agent} 的任务…",
   "delegate.track": "派出的会话",
   "split.right": "向右拆分",

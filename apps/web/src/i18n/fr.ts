@@ -1163,6 +1163,8 @@ export const fr: Record<MessageKey, string> = {
   "tab.terminal": "Terminal",
   "delegate.menu": "Déléguer à un autre agent",
   "delegate.banner": "Nouvelle session pour {agent}. Elle ne verra que ce message et renverra son résultat ici.",
+  "delegate.bannerWorktree": "Nouvelle session pour {agent} dans son propre worktree et sa propre branche, depuis le dernier commit. Les modifications non validées ne sont pas incluses. Elle ne verra que ce message et renverra son résultat ici.",
+  "delegate.worktree": "Worktree dédié",
   "delegate.placeholder": "Tâche pour {agent}…",
   "delegate.track": "Sessions déléguées",
   "split.right": "Diviser à droite",

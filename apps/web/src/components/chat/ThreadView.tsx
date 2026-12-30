@@ -36,7 +36,7 @@ import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
 import { ThreadAutoDenyMenuItem, ThreadConnectionMenuItem, ThreadCopyMarkdownMenuItem, ThreadDeleteMenuItem, ThreadResumeMenuItem, ThreadUnreadMenuItem, toggleThreadArchive } from "../ThreadMenuActions";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, Tip } from "../ui/overlay";
-import { Badge, Spinner } from "../ui/primitives";
+import { Badge, Spinner, Switch } from "../ui/primitives";
 import { useHeaderChromeClass, useWindowDragProps } from "../WindowChrome";
 import { RpcFailure } from "~/api/protocol";
 import { usePaneFocused } from "../splitPaneContext";
@@ -509,8 +509,11 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
     overrides: Record<string, string>;
     /** The message starts a session that works for this one instead of moving it to the agent. */
     delegate?: boolean;
+    /** The delegated session works in a new Git worktree. */
+    worktree?: boolean;
   } | null>(null);
   const delegating = !!pendingSwitch?.delegate;
+  const isRepo = useStore((s) => !!summary.cwd && !!s.worktrees[summary.cwd]?.isRepo);
 
   useEffect(() => {
     setPendingSwitch(null);
@@ -574,11 +577,20 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
       className="mb-1.5 flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/8 px-2.5 py-1.5 text-xs text-foreground"
     >
       <AgentIcon agentId={pendingSwitch.agentId} className="size-3.5 shrink-0" />
-      <span className="min-w-0 flex-1 truncate">
-        {t(delegating ? "delegate.banner" : "thread.switchAgentBanner", {
+      <span className={cn("min-w-0 flex-1", !delegating && "truncate")}>
+        {t(delegating ? (pendingSwitch.worktree ? "delegate.bannerWorktree" : "delegate.banner") : "thread.switchAgentBanner", {
           agent: pendingSwitch.modelLabel ? (activeAgentName + " · " + pendingSwitch.modelLabel) : activeAgentName,
         })}
       </span>
+      {delegating && isRepo ? (
+        <label className="flex shrink-0 cursor-pointer items-center gap-1.5">
+          {t("delegate.worktree")}
+          <Switch
+            checked={!!pendingSwitch.worktree}
+            onCheckedChange={(worktree) => setPendingSwitch((cur) => (cur ? { ...cur, worktree } : cur))}
+          />
+        </label>
+      ) : null}
       <button
         type="button"
         onClick={() => setPendingSwitch(null)}
@@ -656,6 +668,7 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
               modelLabel: selection.modelLabel,
               overrides: changes ? { ...changes } : {},
               delegate: delegating,
+              worktree: pendingSwitch?.worktree,
             });
             void loadAgentOptions(selection.agentId, summary.cwd, { revision: optionsRevision[selection.agentId] ?? 0 });
           }}
@@ -688,7 +701,10 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
             targetOptions[mId] = pendingSwitch.modelValue;
           }
           const target = pendingSwitch;
-          await actions[target.delegate ? "delegate" : "handoff"](summary.id, target.agentId, content, targetOptions).catch((error: unknown) => {
+          await (target.delegate
+            ? actions.delegate(summary.id, target.agentId, content, targetOptions, target.worktree)
+            : actions.handoff(summary.id, target.agentId, content, targetOptions)
+          ).catch((error: unknown) => {
             if (needsAuth(error)) setSignIn(true);
             throw error;
           });
@@ -704,6 +720,7 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
         const target = pickerAgents.find((candidate) => candidate.id !== summary.agentId) ?? agent;
         if (!target) return;
         setPendingSwitch({ agentId: target.id, overrides: {}, delegate: true });
+        if (summary.cwd) void actions.refreshWorktrees(summary.cwd);
         void loadAgentOptions(target.id, summary.cwd, { revision: optionsRevision[target.id] ?? 0 });
       }}
       onStop={() => void actions.interrupt(summary.id)}

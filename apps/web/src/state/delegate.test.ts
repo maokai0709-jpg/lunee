@@ -62,3 +62,14 @@ it("gives the task back when the agent cannot start", async () => {
   expect(useStore.getState().drafts[lead.id]!.text).toBe("Review the branch");
   expect(useStore.getState().threads[child.id]).toBeUndefined();
 });
+
+it("gives the task its own worktree and runs the project's setup there", async () => {
+  const setup = { id: "s", name: "Install", command: "", autoRun: true };
+  useStore.setState({ projects: [{ path: "/work", scripts: [setup, { ...setup, id: "dev", autoRun: false }] }] as never });
+  request.mockImplementation(async (method: string) =>
+    method === "threads.delegate" ? { thread: { ...child, cwd: "/worktrees/task" } } : { id: "term" });
+  await actions.delegate(lead.id, "codex", [], {}, true);
+  expect(request).toHaveBeenCalledWith("threads.delegate", expect.objectContaining({ worktree: true }));
+  const terminals = request.mock.calls.filter(([method]) => method === "terminal.create");
+  expect(terminals).toEqual([["terminal.create", expect.objectContaining({ cwd: "/worktrees/task", name: "Install" })]]);
+});
