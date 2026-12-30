@@ -204,6 +204,14 @@ export const UserMessage = memo(function UserMessage({
           {showHandoff ? (
             <div className="mt-1.5 w-full rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-sm text-foreground">
               <Markdown text={text} />
+              {said.context ? (
+                <>
+                  <p className="mt-2 text-[11px] font-medium text-muted-foreground">{t("team.rulesTitle")}</p>
+                  <pre className="mt-1 max-h-64 w-full overflow-auto rounded-lg border border-border/60 bg-muted/40 p-2.5 text-[11px] whitespace-pre-wrap text-muted-foreground">
+                    {said.context}
+                  </pre>
+                </>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -248,12 +256,12 @@ export const UserMessage = memo(function UserMessage({
           ) : null}
         </div>
       ) : null}
-      {said.context && showTeamContext ? (
+      {!handedOver && said.context && showTeamContext ? (
         <pre className="max-h-64 w-full overflow-auto rounded-lg border border-border/60 bg-muted/40 p-2.5 text-[11px] whitespace-pre-wrap text-muted-foreground">
           {said.context}
         </pre>
       ) : null}
-      {said.context ? (
+      {!handedOver && said.context ? (
         <button
           type="button"
           aria-expanded={showTeamContext}
@@ -263,7 +271,8 @@ export const UserMessage = memo(function UserMessage({
           {t("team.rulesTitle")}
         </button>
       ) : null}
-      <div className="flex items-center gap-1.5 pe-1 text-xs tabular-nums text-muted-foreground opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
+      {!handedOver ? (
+        <div className="flex items-center gap-1.5 pe-1 text-xs tabular-nums text-muted-foreground opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
         <span>{clockTime(item.ts)}</span>
         <Button
           size="icon-xs"
@@ -293,7 +302,8 @@ export const UserMessage = memo(function UserMessage({
             </Button>
           </Tip>
         ) : null}
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 });
