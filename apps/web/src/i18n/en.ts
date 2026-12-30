@@ -1200,7 +1200,6 @@ export const en = {
   "team.done": "Done",
   "team.showOnly": "Show only the messages of {role}",
   "team.notStarted": "{role} starts with its first message",
-  "team.handoffs": "{n} of {max} handoffs",
   "team.manage": "Manage members",
   "team.addMenu": "Add member",
   "team.createTitle": "Continue with several agents",

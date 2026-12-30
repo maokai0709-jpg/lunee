@@ -1202,7 +1202,6 @@ export const ja: Record<MessageKey, string> = {
   "team.done": "完了",
   "team.showOnly": "{role} のメッセージだけを表示",
   "team.notStarted": "{role} は最初のメッセージで起動します",
-  "team.handoffs": "引き継ぎ {n}/{max}",
   "team.manage": "メンバーを管理",
   "team.addMenu": "メンバーを追加",
   "team.createTitle": "マルチエージェントに切り替える",

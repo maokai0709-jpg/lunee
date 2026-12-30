@@ -1202,7 +1202,6 @@ export const ko: Record<MessageKey, string> = {
   "team.done": "완료",
   "team.showOnly": "{role}의 메시지만 보기",
   "team.notStarted": "{role}은(는) 첫 메시지를 받으면 시작합니다",
-  "team.handoffs": "넘김 {n}/{max}",
   "team.manage": "구성원 관리",
   "team.addMenu": "구성원 추가",
   "team.createTitle": "멀티 에이전트로 전환",

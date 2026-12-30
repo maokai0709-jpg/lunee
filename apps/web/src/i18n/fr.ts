@@ -1202,7 +1202,6 @@ export const fr: Record<MessageKey, string> = {
   "team.done": "Terminé",
   "team.showOnly": "Afficher seulement les messages de {role}",
   "team.notStarted": "{role} démarre à son premier message",
-  "team.handoffs": "{n} relais sur {max}",
   "team.manage": "Gérer les membres",
   "team.addMenu": "Ajouter un membre",
   "team.createTitle": "Continuer avec plusieurs agents",

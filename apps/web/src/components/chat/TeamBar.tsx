@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { Team, TeamWait, ThreadSummary } from "~/api/types";
 import { useT } from "~/i18n";
 import type { MessageKey } from "~/i18n/en";
-import { handoffCount, MAX_HANDOFFS, setupOf } from "~/lib/team";
+import { MAX_HANDOFFS, setupOf } from "~/lib/team";
 import { cn } from "~/lib/utils";
 import { actions } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
@@ -25,7 +25,6 @@ export function TeamBar({ team, summary }: { team: Team; summary: ThreadSummary 
   const t = useT();
   const [editing, setEditing] = useState(false);
   const working = summary.status === "running" || summary.status === "awaiting_input";
-  const handoffs = handoffCount(team);
   const setAutoHandoff = async (auto: boolean) => {
     try {
       await actions.updateTeam(summary.id, { ...setupOf(team), askEach: !auto });
@@ -64,7 +63,6 @@ export function TeamBar({ team, summary }: { team: Team; summary: ThreadSummary 
             );
           })}
         </ul>
-        {handoffs > 0 ? <span className="shrink-0 tabular-nums">{t("team.handoffs", { n: handoffs, max: MAX_HANDOFFS })}</span> : null}
         <label className="ms-auto flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
           {t("team.autoHandoff")}
           <Switch checked={!team.askEach} onCheckedChange={(auto) => void setAutoHandoff(auto)} />

@@ -1202,7 +1202,6 @@ export const zh: Record<MessageKey, string> = {
   "team.done": "已完成",
   "team.showOnly": "只看 {role} 的消息",
   "team.notStarted": "{role} 收到第一条消息时才启动",
-  "team.handoffs": "已交接 {n}/{max}",
   "team.manage": "管理成员",
   "team.addMenu": "添加成员",
   "team.createTitle": "改成多 agent 会话",

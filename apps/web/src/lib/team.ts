@@ -168,6 +168,3 @@ export function setupOf(team: Team): TeamSetup {
   return { members: team.members, rules: team.rules, askEach: team.askEach };
 }
 
-export function handoffCount(team: Team) {
-  return Math.max(0, team.trail.length - 1);
-}
