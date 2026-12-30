@@ -669,3 +669,46 @@ async fn dissolving_a_team_refuses_while_it_cannot() {
         .unwrap();
     stop(server).await;
 }
+
+#[tokio::test]
+async fn a_short_follow_up_keeps_the_handoff() {
+    let _home = HOME.lock().await;
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let agent = |id: &str| {
+        json!({
+            "id": id, "name": id, "command": "python3",
+            "args": [concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_acp.py")],
+            "env": {"FAKE_ACP_STORE": home.join("store")},
+        })
+    };
+    let settings = json!({
+        "customAcpAgents": [agent("one"), agent("two")],
+        "agents": {"one": {"enabled": true}, "two": {"enabled": true}},
+    });
+    std::fs::create_dir(home.join("store")).unwrap();
+    std::fs::write(home.join("config.json"), settings.to_string()).unwrap();
+    let server = serve(home).await;
+    std::env::set_var("LUNEE_HOME", home);
+    let mut client = LocalClient::connect().await.unwrap();
+    let client = &mut client;
+
+    let params = json!({
+        "team": {"members": [member("设计", "one"), member("开发", "two")], "rules": "RULES"},
+        "cwd": home, "content": says("say: plan"),
+    });
+    let ThreadResult { thread } = client.call("teams.start", &params).await.unwrap();
+    let id = thread.id;
+    rest(client, &id, 2).await;
+
+    // The handoff is in the first reply of the turn; the second short reply must not hide it.
+    send(client, &id, r"@设计 split: \a开发 say: built|All done.").await;
+    let shown = rest(client, &id, 7).await;
+    assert_eq!(shown[3], "@开发 say: built", "{shown:?}");
+    assert_eq!(shown[4], "All done.", "{shown:?}");
+    assert_eq!(shown[6], "built", "{shown:?}");
+    let state = team(client, &id).await;
+    assert_eq!(state.waiting, None);
+    assert_eq!(state.current, state.members[1].id);
+    stop(server).await;
+}

@@ -67,6 +67,17 @@ for line in sys.stdin:
                 "content": [{"type": "content", "content": {"type": "text", "text": output}}],
             })
             say(session, "Helper said: " + done.stdout.strip())
+        elif "split: " in text.split("\n\n[Lunee team context]", 1)[0]:
+            line = next(line for line in text.split("\n\n[Lunee team context]", 1)[0].splitlines() if "split: " in line)
+            _, _, answers = line.partition("split: ")
+            for answer in answers.split("|"):
+                text_out = re.sub(r"\\(.)", lambda found: {"n": "\n", "a": "@"}.get(found[1], found[1]), answer)
+                keep(session, "agent", text_out)
+                update(session, {
+                    "sessionUpdate": "agent_message_chunk",
+                    "messageId": f"split-{uuid.uuid4()}",
+                    "content": {"type": "text", "text": text_out},
+                })
         elif "say: " in text or "slow: " in text:
             line = next(line for line in text.splitlines() if "say: " in line or "slow: " in line)
             command, _, answer = line.partition(": ")

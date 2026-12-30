@@ -1180,7 +1180,7 @@ export const en = {
   "team.rulesTitle": "What members are told",
   "team.rulesHint": "Goes to each member with its role, duty and the other members. You can see it in every message.",
   "team.autoHandoff": "Auto handoff",
-  "team.rules": "When your part is done and someone else should take over, hand it on directly instead of stopping for the user to click: end your reply with a separate paragraph that starts with @role and says what they should do. Name one member at a time. If the user has to decide, or the work is all done, do not use @.",
+  "team.rules": "When your part is done and someone else should take over, end your reply with a separate paragraph that starts with @role and says what they should do. Name one member at a time. If you changed code, hand it to a member that does not change files to review, saying what changed and how it was verified. The review checks the code item by item against the user's own words: hand it back if something is missing or wrong, or tell the user the result directly if it all checks out, without @. If the user has to decide, do not use @ either.",
   "team.role.design": "Design",
   "team.role.develop": "Build",
   "team.role.review": "Review",

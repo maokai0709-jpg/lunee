@@ -1182,7 +1182,7 @@ export const de: Record<MessageKey, string> = {
   "team.rulesTitle": "Was Mitgliedern gesagt wird",
   "team.rulesHint": "Geht mit Rolle, Aufgabe und den anderen Mitgliedern an jedes Mitglied. In jeder Nachricht sichtbar.",
   "team.autoHandoff": "Automatisch übergeben",
-  "team.rules": "Wenn dein Teil fertig ist und jemand anderes übernehmen soll, gib die Arbeit direkt weiter, statt auf einen Klick des Nutzers zu warten: Beende deine Antwort mit einem eigenen Absatz, der mit @Rolle beginnt und sagt, was zu tun ist. Nenne immer nur ein Mitglied. Wenn der Nutzer entscheiden muss oder die Arbeit fertig ist, nutze kein @.",
+  "team.rules": "Wenn dein Teil fertig ist und jemand anderes übernehmen soll, beende deine Antwort mit einem eigenen Absatz, der mit @Rolle beginnt und sagt, was zu tun ist. Nenne immer nur ein Mitglied. Wenn du Code geändert hast, gib ihn zum Prüfen an ein Mitglied, das keine Dateien ändert, und schreibe, was geändert wurde und wie es geprüft wurde. Die Prüfung gleicht den Code Punkt für Punkt mit den Worten des Nutzers ab: Gib ihn zurück, wenn etwas fehlt oder falsch ist, oder sag dem Nutzer das Ergebnis direkt, ohne @, wenn alles erledigt ist. Wenn der Nutzer entscheiden muss, nutze ebenfalls kein @.",
   "team.role.design": "Entwurf",
   "team.role.develop": "Umsetzung",
   "team.role.review": "Prüfung",

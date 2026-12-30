@@ -1328,6 +1328,26 @@ impl Thread {
             })
     }
 
+    /// The replies of the current turn, oldest first.
+    pub(crate) fn turn_answers(&self) -> Vec<String> {
+        let state = self.state.lock().unwrap();
+        let mut answers: Vec<String> = state
+            .items
+            .iter()
+            .rev()
+            .skip_while(|item| !matches!(item.kind, ItemKind::TurnEnd { .. }))
+            .take_while(|item| !matches!(item.kind, ItemKind::UserMessage { .. }))
+            .filter_map(|item| match &item.kind {
+                ItemKind::AgentMessage { text, .. } if !text.trim().is_empty() => {
+                    Some(text.trim().to_owned())
+                }
+                _ => None,
+            })
+            .collect();
+        answers.reverse();
+        answers
+    }
+
     /// Sends everything that happens here from now on to `tap` too. With `replay`, what the thread
     /// already holds goes first.
     pub(crate) fn set_tap(&self, tap: Tap, replay: bool) {

@@ -1119,12 +1119,20 @@ impl TeamSession {
             .is_some_and(|thread| thread.has_queued());
         let stopped = self.run.lock().unwrap().stopped;
         let ask = if stop_reason == StopReason::EndTurn && !stopped {
-            core.sessions
-                .get(thread_id)
-                .and_then(|thread| thread.last_answer())
-                .map_or(Ask::Nothing, |answer| {
-                    text::handed_over(&answer, &team.members, member)
-                })
+            core.sessions.get(thread_id).map_or(Ask::Nothing, |thread| {
+                let answers = thread.turn_answers();
+                answers
+                    .iter()
+                    .rev()
+                    .map(|answer| text::handed_over(answer, &team.members, member))
+                    .find(|ask| matches!(ask, Ask::Member(..)))
+                    .or_else(|| {
+                        answers
+                            .last()
+                            .map(|answer| text::handed_over(answer, &team.members, member))
+                    })
+                    .unwrap_or(Ask::Nothing)
+            })
         } else {
             Ask::Nothing
         };
