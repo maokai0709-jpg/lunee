@@ -1179,6 +1179,53 @@ async fn an_open_question_outlives_its_turn_without_keeping_the_thread_busy() {
 }
 
 #[tokio::test]
+async fn unused_threads_leave_memory_once_idle() {
+    let (_root, core, asked, _session) = asking(&["a"]);
+    core.sessions.insert(asked);
+    let summary = new_summary("codex", "c2", "c2".into(), None);
+    let unused = Arc::new(Thread::new(&core, Timeline::new(summary)));
+    let used = core.sessions.insert(unused);
+    let known = || core.sessions.get("codex:c2").is_some();
+    core.sessions.maintenance(Some(Duration::ZERO)).await;
+    assert!(known(), "someone still has it open");
+    drop(used);
+    core.sessions
+        .maintenance(Some(Duration::from_secs(1800)))
+        .await;
+    assert!(known());
+    core.sessions.maintenance(None).await;
+    assert!(known(), "idle release is off");
+    core.sessions.maintenance(Some(Duration::ZERO)).await;
+    assert!(!known());
+    assert!(core.sessions.get("codex:c1").is_some(), "it has a question");
+}
+
+#[tokio::test]
+async fn an_archived_thread_releases_its_agent_once_the_turn_ends() {
+    let (_root, core, thread, _session) = asking(&[]);
+    let live = || thread.state.lock().unwrap().summary.live;
+    let idle = Some(Duration::from_secs(1800));
+    core.home
+        .change_state(|state| {
+            state.threads.entry("codex:c1".into()).or_default().archived = Some(true)
+        })
+        .unwrap();
+    thread.maintain(idle).await;
+    assert!(live(), "a running turn goes on");
+    confirm(&thread, 0, "t1", StopReason::EndTurn);
+    core.home
+        .change_state(|state| state.threads.get_mut("codex:c1").unwrap().archived = None)
+        .unwrap();
+    thread.maintain(idle).await;
+    assert!(live(), "an open thread keeps its agent warm");
+    core.home
+        .change_state(|state| state.threads.get_mut("codex:c1").unwrap().archived = Some(true))
+        .unwrap();
+    thread.maintain(idle).await;
+    assert!(!live());
+}
+
+#[tokio::test]
 async fn an_open_question_keeps_an_idle_thread_active_after_its_session_is_released() {
     let (_root, core, thread, _session) = asking(&["a"]);
     core.sessions.insert(thread.clone());

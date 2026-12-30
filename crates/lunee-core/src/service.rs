@@ -456,6 +456,8 @@ impl Core {
             if last_check.elapsed() >= Duration::from_secs(60) {
                 last_check = std::time::Instant::now();
                 self.refresh_binary_presence().await;
+                #[cfg(all(target_os = "linux", target_env = "gnu"))]
+                let _ = tokio::task::spawn_blocking(|| unsafe { libc::malloc_trim(0) }).await;
             }
             if started.elapsed() >= Duration::from_secs(60)
                 && last_upkeep.is_none_or(|at| at.elapsed() >= Duration::from_secs(3600))

@@ -104,6 +104,8 @@ fn main() {
                 {
                     idle_watchdog_stays_quiet().await;
                     println!("idle watchdog avoids full /proc polling ... ok");
+                    watchdog_leaves_the_host_heap().await;
+                    println!("watchdog keeps no copy of the host heap ... ok");
                 }
             })
             .await
@@ -469,9 +471,8 @@ async fn host_death(mode: &str, expected: usize) {
 }
 
 #[cfg(target_os = "linux")]
-async fn idle_watchdog_stays_quiet() {
-    let (process, _stdout) = spawn("fixture-leaf", Arc::default());
-    let watchdog = tokio::time::timeout(Duration::from_secs(2), async {
+async fn watchdog_of(process: &Process) -> u32 {
+    tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             let children = process.descendants();
             if let Some(&(pid, _)) = children.first() {
@@ -481,7 +482,36 @@ async fn idle_watchdog_stays_quiet() {
         }
     })
     .await
-    .expect("watchdog process did not appear");
+    .expect("watchdog process did not appear")
+}
+
+#[cfg(target_os = "linux")]
+async fn watchdog_leaves_the_host_heap() {
+    let heap = std::hint::black_box(vec![1u8; 64 * 1024 * 1024]);
+    let (process, _stdout) = spawn("fixture-leaf", Arc::default());
+    let watchdog = watchdog_of(&process).await;
+    let mut kept = 0;
+    for _ in 0..100 {
+        kept = fs::read_to_string(format!("/proc/{watchdog}/status"))
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("RssAnon:"))
+            .and_then(|value| value.trim().strip_suffix(" kB")?.parse::<u64>().ok())
+            .unwrap();
+        if kept < 8 * 1024 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(kept < 8 * 1024, "watchdog keeps {kept} kB of the host");
+    assert!(heap.iter().all(|byte| *byte == 1));
+    assert!(!process.kill().await.unwrap().success());
+}
+
+#[cfg(target_os = "linux")]
+async fn idle_watchdog_stays_quiet() {
+    let (process, _stdout) = spawn("fixture-leaf", Arc::default());
+    let watchdog = watchdog_of(&process).await;
     let rchar = |pid: u32| -> u64 {
         fs::read_to_string(format!("/proc/{pid}/io"))
             .unwrap()

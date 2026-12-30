@@ -179,11 +179,12 @@ impl Sessions {
         let id = thread.state.lock().unwrap().summary.id.clone();
         let mut threads = self.0.lock().unwrap();
         let thread = threads.entry(id).or_insert(thread).clone();
-        Self::trim(&mut threads);
+        Self::trim(&mut threads, None);
         thread
     }
 
-    fn trim(threads: &mut HashMap<String, Arc<Thread>>) {
+    /// Forgets threads nobody uses beyond the newest few, and all of them once `idle` has passed.
+    fn trim(threads: &mut HashMap<String, Arc<Thread>>, idle: Option<Duration>) {
         let mut dormant: Vec<_> = threads
             .iter()
             .filter(|(_, thread)| Arc::strong_count(thread) == 1)
@@ -193,7 +194,11 @@ impl Sessions {
                     .then(|| (state.last_access.max(state.last_activity), id.clone()))
             })
             .collect();
-        let evict = dormant.len().saturating_sub(DORMANT_THREADS);
+        let expired = dormant
+            .iter()
+            .filter(|(used, _)| idle.is_some_and(|idle| used.elapsed() >= idle))
+            .count();
+        let evict = expired.max(dormant.len().saturating_sub(DORMANT_THREADS));
         if evict > 0 {
             dormant.sort_unstable();
             for (_, id) in dormant.into_iter().take(evict) {
@@ -210,7 +215,7 @@ impl Sessions {
             });
         }
         while tasks.join_next().await.is_some() {}
-        Self::trim(&mut self.0.lock().unwrap());
+        Self::trim(&mut self.0.lock().unwrap(), idle);
     }
 
     pub(crate) fn snapshot(&self) -> Vec<Arc<Thread>> {
@@ -2177,7 +2182,9 @@ impl Thread {
         let Ok(_operation) = self.operations.try_lock() else {
             return;
         };
-        if let Some(idle) = idle {
+        // An archived thread cannot be resumed, so there is nothing to keep its agent warm for.
+        let archived = self.core().overlay(self.summary()).archived;
+        if let Some(idle) = archived.then_some(Duration::ZERO).or(idle) {
             let _ = self.release(Release::Idle(idle)).await;
         }
         let mut state = self.state.lock().unwrap();

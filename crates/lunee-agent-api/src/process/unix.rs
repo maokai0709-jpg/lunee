@@ -103,6 +103,8 @@ unsafe fn watch_parent(watchdog_fd: libc::c_int, max_fd: libc::c_int, _leader: l
         libc::_exit(1);
     }
     close_other_fds(max_fd);
+    #[cfg(target_os = "linux")]
+    drop_inherited_heap();
     let mut signals = std::mem::zeroed();
     libc::sigfillset(&mut signals);
     libc::sigprocmask(libc::SIG_SETMASK, &signals, std::ptr::null_mut());
@@ -127,6 +129,70 @@ unsafe fn watch_parent(watchdog_fd: libc::c_int, max_fd: libc::c_int, _leader: l
     descendants.terminate();
     libc::kill(0, libc::SIGKILL);
     libc::_exit(1);
+}
+
+/// The fork shares the heap of Lunee and would keep every page Lunee later changes or frees. The
+/// watchdog never allocates, so it gives up all large anonymous mappings except its own stack and
+/// thread data. Only async-signal-safe calls are allowed here.
+#[cfg(target_os = "linux")]
+unsafe fn drop_inherited_heap() {
+    let fd = libc::open(
+        c"/proc/self/maps".as_ptr(),
+        libc::O_RDONLY | libc::O_CLOEXEC,
+    );
+    if fd < 0 {
+        return;
+    }
+    let mut buffer = [0u8; 4096];
+    let mut line = [0u8; 128];
+    let mut len = 0;
+    let used = [buffer.as_ptr() as usize, libc::__errno_location() as usize];
+    loop {
+        let read = libc::read(fd, buffer.as_mut_ptr().cast(), buffer.len());
+        if read <= 0 {
+            break;
+        }
+        for &byte in &buffer[..read as usize] {
+            if byte != b'\n' {
+                if len < line.len() {
+                    line[len] = byte;
+                    len += 1;
+                }
+                continue;
+            }
+            if let Some((start, end)) = large_heap(&line[..len]) {
+                if !used.iter().any(|address| (start..end).contains(address)) {
+                    libc::madvise(start as *mut _, end - start, libc::MADV_DONTNEED);
+                }
+            }
+            len = 0;
+        }
+    }
+    libc::close(fd);
+}
+
+/// The range of a `/proc/<pid>/maps` line that is private writable memory without a file.
+#[cfg(target_os = "linux")]
+fn large_heap(line: &[u8]) -> Option<(usize, usize)> {
+    const LARGE: usize = 1024 * 1024;
+    let mut fields = line.split(|byte| *byte == b' ').filter(|it| !it.is_empty());
+    let mut range = fields.next()?.split(|byte| *byte == b'-');
+    if fields.next()? != b"rw-p" {
+        return None;
+    }
+    if fields
+        .nth(3)
+        .is_some_and(|name| name != b"[heap]" && !name.starts_with(b"[anon"))
+    {
+        return None;
+    }
+    let mut address = || {
+        range.next()?.iter().try_fold(0usize, |value, digit| {
+            Some(value << 4 | (*digit as char).to_digit(16)? as usize)
+        })
+    };
+    let (start, end) = (address()?, address()?);
+    (end.checked_sub(start)? >= LARGE).then_some((start, end))
 }
 
 unsafe fn close_other_fds(max_fd: libc::c_int) {
