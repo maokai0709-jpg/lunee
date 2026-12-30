@@ -12,7 +12,7 @@ use std::{
 };
 
 use lunee_agent_api::{ItemDraft, SessionRecord, Transcript};
-use lunee_proto::{ItemKind, StopReason, TokenUsage, TurnRun};
+use lunee_proto::{ContentBlock, ItemKind, NoticeLevel, StopReason, TokenUsage, TurnRun};
 use serde_json::Value;
 
 use crate::{mapping, SpawnSpec};
@@ -435,16 +435,101 @@ pub(crate) async fn enrich_replay(spec: &SpawnSpec, native_id: &str, transcript:
         return;
     };
     let id = native_id.to_owned();
-    let turns = tokio::task::spawn_blocking(move || {
+    let (turns, notes) = tokio::task::spawn_blocking(move || {
         let files = session_files(&root);
         let file = files.get(&id)?;
-        Some(read_all_turns(&file.path))
+        Some((read_all_turns(&file.path), read_chunk_notes(&file.path)))
     })
     .await
     .ok()
     .flatten()
     .unwrap_or_default();
+    apply_notes(transcript, &notes);
     apply_turns(transcript, &turns);
+}
+
+/// One marker per session entry omp replays as `user_message_chunk`: whether it is a note the
+/// agent wrote for display, which becomes a notice instead of a user message.
+fn read_chunk_notes(path: &Path) -> Vec<bool> {
+    let Ok(data) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut notes = Vec::new();
+    for line in data.lines() {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        match entry["type"].as_str() {
+            Some("custom_message") => {
+                if entry["excludeFromContext"].as_bool() != Some(true)
+                    && entry["display"].as_bool() == Some(true)
+                {
+                    notes.push(entry["attribution"].as_str() == Some("agent"));
+                }
+            }
+            Some("message") => {
+                let message = &entry["message"];
+                let displayed = [entry["display"].as_bool(), message["display"].as_bool()]
+                    .into_iter()
+                    .flatten()
+                    .any(|shown| shown);
+                match message["role"].as_str() {
+                    Some("user" | "bashExecution" | "pythonExecution" | "compactionSummary") => {
+                        notes.push(false);
+                    }
+                    Some("custom" | "hookMessage") if displayed => {
+                        let attribution = entry["attribution"]
+                            .as_str()
+                            .or_else(|| message["attribution"].as_str());
+                        notes.push(attribution == Some("agent"));
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    notes
+}
+
+/// Turns the user messages that are agent notes into notices, when the file's entries line up
+/// with the replayed messages.
+fn apply_notes(transcript: &mut Transcript, notes: &[bool]) {
+    let users: Vec<usize> = transcript
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| matches!(item.kind, ItemKind::UserMessage { .. }))
+        .map(|(index, _)| index)
+        .collect();
+    if users.len() != notes.len() || !notes.iter().any(|note| *note) {
+        return;
+    }
+    for (index, note) in users.into_iter().zip(notes) {
+        if !*note {
+            continue;
+        }
+        let item = &mut transcript.items[index];
+        let text = match &item.kind {
+            ItemKind::UserMessage { content } => content
+                .iter()
+                .filter_map(|block| match block {
+                    ContentBlock::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+            _ => continue,
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        item.kind = ItemKind::Notice {
+            level: NoticeLevel::Info,
+            text,
+            detail: None,
+        };
+    }
 }
 
 #[cfg(test)]
@@ -635,5 +720,75 @@ mod tests {
                 (Some("replay:u3"), Some(4368), Some("magpie/m2")),
             ]
         );
+    }
+
+    #[test]
+    fn agent_notes_in_replay_become_notices() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("omp.jsonl");
+        let lines = [
+            r#"{"type":"message","timestamp":"2026-12-30T18:00:00.000Z","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}"#,
+            r#"{"type":"custom_message","customType":"mid-run-todo-nudge","display":false,"attribution":"agent","content":"hidden"}"#,
+            r#"{"type":"custom_message","customType":"async-result","display":true,"attribution":"agent","content":"<system-notice>Background job x finished</system-notice>"}"#,
+            r#"{"type":"message","timestamp":"2026-12-30T18:00:05.000Z","message":{"role":"assistant","stopReason":"stop"}}"#,
+        ];
+        fs::write(&path, lines.join("\n")).unwrap();
+        let notes = read_chunk_notes(&path);
+        assert_eq!(notes, vec![false, true]);
+        let mut transcript = Transcript {
+            items: vec![
+                ItemDraft {
+                    id: "u1".into(),
+                    ts: None,
+                    turn_id: None,
+                    kind: ItemKind::UserMessage {
+                        content: vec![ContentBlock::Text { text: "hi".into() }],
+                    },
+                },
+                ItemDraft {
+                    id: "n1".into(),
+                    ts: None,
+                    turn_id: None,
+                    kind: ItemKind::UserMessage {
+                        content: vec![ContentBlock::Text {
+                            text: "Background job x finished".into(),
+                        }],
+                    },
+                },
+            ],
+            ..Transcript::default()
+        };
+        apply_notes(&mut transcript, &notes);
+        assert!(matches!(
+            &transcript.items[0].kind,
+            ItemKind::UserMessage { .. }
+        ));
+        assert!(matches!(
+            &transcript.items[1].kind,
+            ItemKind::Notice {
+                level: NoticeLevel::Info,
+                text,
+                ..
+            } if text == "Background job x finished"
+        ));
+
+        let mut unmatched = Transcript {
+            items: vec![ItemDraft {
+                id: "u1".into(),
+                ts: None,
+                turn_id: None,
+                kind: ItemKind::UserMessage {
+                    content: vec![ContentBlock::Text {
+                        text: "only".into(),
+                    }],
+                },
+            }],
+            ..Transcript::default()
+        };
+        apply_notes(&mut unmatched, &notes);
+        assert!(matches!(
+            &unmatched.items[0].kind,
+            ItemKind::UserMessage { .. }
+        ));
     }
 }

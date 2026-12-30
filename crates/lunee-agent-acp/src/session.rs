@@ -1634,6 +1634,10 @@ impl State {
             } else {
                 None
             };
+            let omp_notice = role == Role::User
+                && agent == OMP_AGENT
+                && self.replay.is_none()
+                && echoed_id.is_none();
             let id = echoed_id.unwrap_or_else(|| {
                 native_id
                     .as_ref()
@@ -1649,6 +1653,11 @@ impl State {
                 }
             }
             let kind = match role {
+                Role::User if omp_notice => ItemKind::Notice {
+                    level: NoticeLevel::Info,
+                    text: String::new(),
+                    detail: None,
+                },
                 Role::User => ItemKind::UserMessage {
                     content: Vec::new(),
                 },
@@ -1687,6 +1696,10 @@ impl State {
                 } else {
                     content.push(block);
                 }
+                None
+            }
+            (ItemKind::Notice { text, .. }, ContentBlock::Text { text: delta }) => {
+                text.push_str(&delta);
                 None
             }
             (
@@ -2387,5 +2400,121 @@ mod tests {
         assert!(
             matches!(&full[0].1, RequestResolution::Answered { answers } if answers.get("value").is_some_and(|values| values == &["Approve"]))
         );
+    }
+
+    fn omp_turn() -> Turn {
+        Turn {
+            id: "t1".into(),
+            since: Instant::now(),
+            pending: HashSet::new(),
+            autonomous: false,
+            reply_closed: false,
+            settle_gen: 0,
+            active_tools: HashSet::new(),
+            user: None,
+            user_item_id: None,
+            fork_point: None,
+            usage: None,
+            steering: Steering::default(),
+        }
+    }
+
+    fn next_item(events: &mut mpsc::UnboundedReceiver<SessionEvent>) -> ItemDraft {
+        loop {
+            if let SessionEvent::Item(item) = events.try_recv().unwrap() {
+                return item;
+            }
+        }
+    }
+
+    #[test]
+    fn omp_user_chunk_notification_is_an_info_notice() {
+        let (mut state, mut events) = autonomous_state();
+        state.turn = Some(omp_turn());
+        state.message(
+            Role::User,
+            &json!({"messageId": "note-1", "content": {"type": "text", "text": "Background job cargo-test-2 finished after 1m"}}),
+            OMP_AGENT,
+        );
+        let item = next_item(&mut events);
+        assert!(
+            matches!(
+                &item.kind,
+                ItemKind::Notice { level: NoticeLevel::Info, text, .. }
+                    if text == "Background job cargo-test-2 finished after 1m"
+            ),
+            "{:?}",
+            item.kind
+        );
+    }
+
+    #[test]
+    fn omp_user_echo_and_mid_turn_input_stay_user_messages() {
+        let (mut state, mut events) = autonomous_state();
+        state.turn = Some(omp_turn());
+        state.turn.as_mut().unwrap().user = Some(vec![ContentBlock::Text {
+            text: "hello".into(),
+        }]);
+        state.flush_user();
+        assert!(matches!(
+            next_item(&mut events).kind,
+            ItemKind::UserMessage { .. }
+        ));
+        state.message(
+            Role::User,
+            &json!({"messageId": "echo-1", "content": {"type": "text", "text": "hello"}}),
+            OMP_AGENT,
+        );
+        assert!(matches!(
+            next_item(&mut events).kind,
+            ItemKind::UserMessage { .. }
+        ));
+
+        state.turn.as_mut().unwrap().user = Some(vec![ContentBlock::Text {
+            text: "steer".into(),
+        }]);
+        state.flush_user();
+        assert!(matches!(
+            next_item(&mut events).kind,
+            ItemKind::UserMessage { .. }
+        ));
+        state.message(
+            Role::User,
+            &json!({"messageId": "echo-2", "content": {"type": "text", "text": "steer"}}),
+            OMP_AGENT,
+        );
+        assert!(matches!(
+            next_item(&mut events).kind,
+            ItemKind::UserMessage { .. }
+        ));
+    }
+
+    #[test]
+    fn only_live_omp_user_chunks_become_notices() {
+        let (mut state, mut events) = autonomous_state();
+        state.turn = Some(omp_turn());
+        state.message(
+            Role::User,
+            &json!({"messageId": "other-1", "content": {"type": "text", "text": "from another agent"}}),
+            "claude",
+        );
+        assert!(matches!(
+            next_item(&mut events).kind,
+            ItemKind::UserMessage { .. }
+        ));
+
+        let (mut state, _events) = autonomous_state();
+        state.turn = Some(omp_turn());
+        state.replay = Some(Replay::default());
+        state.message(
+            Role::User,
+            &json!({"messageId": "replay-1", "content": {"type": "text", "text": "from history"}}),
+            OMP_AGENT,
+        );
+        let replay = state.replay.as_ref().unwrap();
+        assert!(matches!(
+            replay.transcript.items[0].kind,
+            ItemKind::UserMessage { .. }
+        ));
     }
 }
