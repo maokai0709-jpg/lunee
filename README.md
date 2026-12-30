@@ -114,6 +114,14 @@ Other CLI subcommands:
 - `lunee show <thread-id>` — inspect a session
 - `lunee probe` — inspect agent capabilities
 
+These work through the Lunee that is already running, so you or an agent can use them from any shell on the same computer:
+
+- `lunee run <agent> "<prompt>"` — start an agent in the current folder (`--cwd` for another) and print its answer; `--no-wait` prints the thread ID instead
+- `lunee send <thread-id> "<prompt>"` — send a follow-up and print the answer
+- `lunee attach <thread-id>` — print a thread's current turn as it is written
+
+To let one agent hand work to another, tell it about `lunee run`. The new session appears under the one that started it, and its approvals still come to you.
+
 ## Build from source
 
 Requires stable Rust ([rust-toolchain.toml](rust-toolchain.toml), MSRV `1.88`), Node.js 24, and pnpm 10. See [docs/desktop.md](docs/desktop.md) for platform system packages.

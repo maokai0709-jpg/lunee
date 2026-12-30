@@ -34,11 +34,20 @@ pub struct Home {
     _directory_lock: DirectoryLock,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct CommandEndpoint {
+    pub port: u16,
+    pub session: String,
+}
+
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct State {
     pub local_token: String,
     pub local_session_hashes: Vec<String>,
+    /// Where the `lunee` command reaches the core using this folder. Replaced at every launch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<CommandEndpoint>,
     pub devices: BTreeMap<String, Device>,
     pub threads: BTreeMap<String, ThreadOverlay>,
     pub projects: BTreeMap<String, ProjectOverlay>,
@@ -399,13 +408,23 @@ fn replace_thread_in_tab_groups_value(
     changed
 }
 
+fn locate() -> Result<(PathBuf, PathBuf)> {
+    let user_home = std::env::home_dir().ok_or_else(|| internal("Home directory unavailable"))?;
+    let root = std::env::var_os("LUNEE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| user_home.join(".lunee"));
+    Ok((root, user_home))
+}
+
+/// Read without the folder lock, which the running core holds.
+pub(crate) fn command_endpoint() -> Result<Option<CommandEndpoint>> {
+    let state: Option<State> = read(&locate()?.0.join("state.json"))?;
+    Ok(state.and_then(|state| state.command))
+}
+
 impl Home {
     pub fn discover() -> Result<Self> {
-        let user_home =
-            std::env::home_dir().ok_or_else(|| internal("Home directory unavailable"))?;
-        let root = std::env::var_os("LUNEE_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| user_home.join(".lunee"));
+        let (root, user_home) = locate()?;
         Self::open(root, user_home)
     }
 
@@ -736,12 +755,21 @@ impl Home {
         Ok(token)
     }
 
+    pub(crate) fn open_command_endpoint(&self, port: u16) -> Result<()> {
+        let session = secret(32)?;
+        self.change_state(|state| state.command = Some(CommandEndpoint { port, session }))
+    }
+
     pub(crate) fn check_local_session_hash(&self, hash: &str) -> bool {
         self.read_state(|state| {
             state
                 .local_session_hashes
                 .iter()
                 .any(|stored| equal(stored, hash))
+                || state
+                    .command
+                    .as_ref()
+                    .is_some_and(|command| equal(&device_token_hash(&command.session), hash))
         })
     }
 

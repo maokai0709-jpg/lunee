@@ -2,6 +2,8 @@
 
 `lunee serve` binds to `127.0.0.1`. It prints the URL with a fragment for local authentication. A zero port in `config.json` selects port 47600 or the next available port. `--port` overrides `config.json`, `--port 0` requests an ephemeral port, and `--open` opens the URL in the default browser. The core embeds `apps/web/dist` if it exists at build time. `LUNEE_WEB_DIR` can point at a different UI directory for development.
 
+`lunee run`, `lunee send` and `lunee attach` are clients of the running core, because the data folder has a single owner. At launch the core saves its port and a fresh local session for them in `state.json`. Interrupting one of these commands leaves the agent working. The exit status is non-zero when the turn failed, was refused or was stopped.
+
 The binary forwards the `claude`, `codex`, `acp`, and `antigravity-store` features to `lunee-core`. They default to off. Build the binary with `cargo build -p lunee-cli --features claude,codex,acp` to register the built-in agents and configured ACP commands. Add `antigravity-store` to merge the desktop and CLI conversation stores with Antigravity's ACP list and prefer disk transcripts when available. `registry::built_ins` is the adapter wiring point. A caller can use `Registry::new` with its own adapters and pass the registry to `Core::new`. The desktop shell can bind a `Server`, get its `local_url`, and await `serve` with a shutdown signal.
 
 - `home` owns configuration, local overlays and thread choices, versioned option caches, hashed local and paired-device sessions, and logs. Each raw log is a bounded per-thread snapshot named with the SHA-256 of its thread ID. Multiplexed adapters retain the process launch and initialization exchange alongside the thread's traffic.

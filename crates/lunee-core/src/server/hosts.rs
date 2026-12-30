@@ -35,11 +35,11 @@ use crate::{
 
 const MAX_HOSTS: usize = 16;
 const MAX_NAME: usize = 60;
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_WS_MESSAGE: usize = 32 * 1024 * 1024;
 
-type HostSocket = WebSocketStream<reqwest::Upgraded>;
+pub(super) type HostSocket = WebSocketStream<reqwest::Upgraded>;
 
 pub(super) struct Hosts {
     http: reqwest::Client,
@@ -151,46 +151,7 @@ impl Hosts {
     }
 
     async fn connect(&self, host: &Host) -> Result<HostSocket> {
-        let mut nonce = [0u8; 16];
-        getrandom::fill(&mut nonce).map_err(internal)?;
-        let key = BASE64.encode(nonce);
-        let connect = async {
-            let response = self
-                .http
-                .get(format!("{}/api/ws", host.address))
-                .header(header::CONNECTION, "Upgrade")
-                .header(header::UPGRADE, "websocket")
-                .header(header::SEC_WEBSOCKET_VERSION, "13")
-                .header(header::SEC_WEBSOCKET_KEY, &key)
-                .send()
-                .await
-                .map_err(|error| internal(describe(error)))?;
-            if response.status() != StatusCode::SWITCHING_PROTOCOLS {
-                return Err(internal(format!("HTTP {}", response.status().as_u16())));
-            }
-            let accepted = response
-                .headers()
-                .get(header::SEC_WEBSOCKET_ACCEPT)
-                .is_some_and(|accept| {
-                    accept.as_bytes() == derive_accept_key(key.as_bytes()).as_bytes()
-                });
-            if !accepted {
-                return Err(internal("The host did not accept the WebSocket"));
-            }
-            response.upgrade().await.map_err(internal)
-        };
-        let stream = tokio::time::timeout(CONNECT_TIMEOUT, connect)
-            .await
-            .map_err(|_| internal("The host did not answer in time"))??;
-        let config = WebSocketConfig::default()
-            .max_message_size(Some(MAX_WS_MESSAGE))
-            .max_frame_size(Some(MAX_WS_MESSAGE));
-        Ok(WebSocketStream::from_raw_socket(
-            stream,
-            tungstenite::protocol::Role::Client,
-            Some(config),
-        )
-        .await)
+        open_socket(&self.http, &host.address).await
     }
 
     async fn call(&self, host: &Host, method: &str, params: Value) -> Result<(AppInfo, Value)> {
@@ -213,7 +174,52 @@ impl Hosts {
     }
 }
 
-async fn request(socket: &mut HostSocket, id: u64, method: &str, params: Value) -> Result<Value> {
+pub(super) async fn open_socket(http: &reqwest::Client, address: &str) -> Result<HostSocket> {
+    let mut nonce = [0u8; 16];
+    getrandom::fill(&mut nonce).map_err(internal)?;
+    let key = BASE64.encode(nonce);
+    let connect = async {
+        let response = http
+            .get(format!("{address}/api/ws"))
+            .header(header::CONNECTION, "Upgrade")
+            .header(header::UPGRADE, "websocket")
+            .header(header::SEC_WEBSOCKET_VERSION, "13")
+            .header(header::SEC_WEBSOCKET_KEY, &key)
+            .send()
+            .await
+            .map_err(|error| internal(describe(error)))?;
+        if response.status() != StatusCode::SWITCHING_PROTOCOLS {
+            return Err(internal(format!("HTTP {}", response.status().as_u16())));
+        }
+        let accepted = response
+            .headers()
+            .get(header::SEC_WEBSOCKET_ACCEPT)
+            .is_some_and(|accept| {
+                accept.as_bytes() == derive_accept_key(key.as_bytes()).as_bytes()
+            });
+        if !accepted {
+            return Err(internal("The host did not accept the WebSocket"));
+        }
+        response.upgrade().await.map_err(internal)
+    };
+    let stream = tokio::time::timeout(CONNECT_TIMEOUT, connect)
+        .await
+        .map_err(|_| internal("The host did not answer in time"))??;
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(MAX_WS_MESSAGE))
+        .max_frame_size(Some(MAX_WS_MESSAGE));
+    Ok(
+        WebSocketStream::from_raw_socket(stream, tungstenite::protocol::Role::Client, Some(config))
+            .await,
+    )
+}
+
+pub(super) async fn request(
+    socket: &mut HostSocket,
+    id: u64,
+    method: &str,
+    params: Value,
+) -> Result<Value> {
     let frame = json!({"id": id, "method": method, "params": params}).to_string();
     socket
         .send(tungstenite::Message::Text(frame.into()))

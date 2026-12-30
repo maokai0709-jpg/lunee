@@ -39,6 +39,7 @@ use crate::{attachments, internal, Core};
 mod auth;
 mod hosts;
 mod lan;
+mod local;
 mod rpc;
 mod tailscale;
 
@@ -64,6 +65,8 @@ const DOWNLOAD_STREAM_CHUNK: usize = 64 * 1024;
 const MAX_WS_MESSAGE: usize = 32 * 1024 * 1024;
 const MAX_CONCURRENT_UPLOADS: usize = 4;
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+pub use local::LocalClient;
 
 pub struct Server {
     listener: TcpListener,
@@ -107,6 +110,7 @@ impl Server {
         });
         let listener = bind_loopback(configured).await.map_err(internal)?;
         let address = listener.local_addr().map_err(internal)?;
+        core.home.open_command_endpoint(address.port())?;
         let (stop, stopping) = watch::channel(false);
         let lsp = Arc::new(crate::lsp::LspManager::new(
             core.home.root().join("lsp-servers"),

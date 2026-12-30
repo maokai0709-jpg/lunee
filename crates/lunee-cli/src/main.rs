@@ -4,6 +4,7 @@ use clap::{Parser, Subcommand};
 use lunee_core::{home::Home, registry::Registry, server::Server, Core};
 use lunee_proto::rpc::{AuthenticateParams, SearchParams, ThreadsListParams};
 
+mod delegate;
 mod doctor;
 mod probe;
 
@@ -40,6 +41,12 @@ enum Command {
         include_internal: bool,
     },
     Links,
+    /// Start an agent in the running Lunee and print its answer.
+    Run(delegate::RunArgs),
+    /// Send a message to a thread in the running Lunee and print the answer.
+    Send(delegate::SendArgs),
+    /// Print a thread's current turn as the agent writes it.
+    Attach(delegate::AttachArgs),
     Show {
         thread_id: String,
         #[arg(long)]
@@ -63,18 +70,26 @@ async fn main() -> ExitCode {
 }
 
 async fn run(cli: Cli) -> Result<()> {
-    if let Command::Doctor(args) = cli.command {
-        let has_errors = doctor::run(args).await?;
-        if has_errors {
-            return Err("doctor found errors".into());
+    let command = match cli.command {
+        Command::Doctor(args) => {
+            let has_errors = doctor::run(args).await?;
+            if has_errors {
+                return Err("doctor found errors".into());
+            }
+            return Ok(());
         }
-        return Ok(());
-    }
+        Command::Run(args) => return delegate::run(args).await,
+        Command::Send(args) => return delegate::send(args).await,
+        Command::Attach(args) => return delegate::attach(args).await,
+        command => command,
+    };
     let home = Home::discover()?;
     let registry = Registry::from_settings(&home.settings())?;
     let core = Core::new(home, registry);
-    let result = match cli.command {
-        Command::Doctor(_) => unreachable!(),
+    let result = match command {
+        Command::Doctor(_) | Command::Run(_) | Command::Send(_) | Command::Attach(_) => {
+            unreachable!()
+        }
         Command::Serve {
             port,
             open,
