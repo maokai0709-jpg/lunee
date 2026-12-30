@@ -1211,6 +1211,18 @@ async fn a_typed_message_settles_open_questions() {
     assert_eq!(status(&thread), ThreadStatus::Running);
 }
 
+#[tokio::test]
+async fn a_delegated_result_leaves_questions_open() {
+    let (_root, _core, thread, session) = asking(&["a"]);
+    let text = "Result from helper".to_owned();
+    thread
+        .send_result(vec![ContentBlock::Text { text }])
+        .await
+        .unwrap();
+    assert_eq!(*session.sent.lock().unwrap(), ["Result from helper"]);
+    assert_eq!(resolution(&thread, "a"), None);
+}
+
 /// Queues messages behind the running turn, as for an agent that takes none meanwhile.
 fn queue(thread: &Thread, texts: &[&str]) {
     let mut state = thread.state.lock().unwrap();

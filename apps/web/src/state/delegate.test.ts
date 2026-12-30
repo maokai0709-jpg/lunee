@@ -62,11 +62,3 @@ it("gives the task back when the agent cannot start", async () => {
   expect(useStore.getState().drafts[lead.id]!.text).toBe("Review the branch");
   expect(useStore.getState().threads[child.id]).toBeUndefined();
 });
-
-it("reads the last answer without the messages around it", async () => {
-  const message = (type: string, text: string) => ({ type, text });
-  request.mockResolvedValue({ items: [message("agent_message", "Early"), message("agent_message", " Two bugs. "), { type: "turn_end" }], hasMore: false });
-  expect(await actions.lastAnswer(child.id)).toBe("Two bugs.");
-  request.mockResolvedValue({ items: [{ type: "user_message", content: [] }], hasMore: false });
-  expect(await actions.lastAnswer(child.id)).toBeNull();
-});

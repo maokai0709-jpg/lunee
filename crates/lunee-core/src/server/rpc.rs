@@ -221,6 +221,10 @@ async fn start(
     let (mut summary, thread) = result?;
     if let Some(parent) = parent {
         core.set_parent(&summary.id, parent);
+        // A quick agent can be done before the link it reports through exists.
+        if thread.finished() {
+            core.report_to_parent(thread.clone());
+        }
         summary = core.overlay(thread.summary());
     }
     Ok((summary, thread))

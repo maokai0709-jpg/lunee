@@ -189,6 +189,9 @@ pub(crate) struct ThreadOverlay {
     /// The thread the user started this one from as a delegated task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
+    /// Its first finished turn still has to be sent to `parent`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub report: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
 }

@@ -562,8 +562,8 @@ pub struct ThreadStartParams {
     pub recover_only: Option<bool>,
 }
 
-/// Start a session that works for `parent_id`, in the same folder. It gets only `content`, and its
-/// answer stays in its own thread.
+/// Start a session that works for `parent_id`, in the same folder. It gets only `content`.
+/// Its first finished turn is sent back to the parent as a message.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, optional_fields)]

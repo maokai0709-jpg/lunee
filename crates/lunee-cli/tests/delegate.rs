@@ -49,6 +49,24 @@ async fn serve(home: &Path) -> Child {
     server
 }
 
+async fn results_in(client: &mut LocalClient, id: &str) -> Vec<String> {
+    let opened: ThreadOpenResult = client
+        .call("threads.open", serde_json::json!({"threadId": id}))
+        .await
+        .unwrap();
+    opened
+        .items
+        .into_iter()
+        .filter_map(|item| match item.kind {
+            ItemKind::UserMessage { content } => match content.into_iter().next() {
+                Some(ContentBlock::Text { text }) if text.starts_with("Result from") => Some(text),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn agents_hand_work_to_each_other_through_the_running_core() {
     let home = tempfile::tempdir().unwrap();
@@ -154,6 +172,24 @@ async fn agents_hand_work_to_each_other_through_the_running_core() {
             text: "from the page".into()
         }],
         "the task goes out as typed"
+    );
+    let mut results = Vec::new();
+    for _ in 0..100 {
+        results = results_in(&mut client, &lead).await;
+        if !results.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let result = "Result from helper (from the page):\n\necho from the page";
+    assert_eq!(results, [result]);
+    let more = call(home, &["send", &task.id, "one more"]).await;
+    assert_eq!(text(&more.stdout), "echo one more\n");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        results_in(&mut client, &lead).await,
+        [result],
+        "a follow-up in the delegated thread stays there"
     );
     let unknown = client
         .call::<ThreadResult>(

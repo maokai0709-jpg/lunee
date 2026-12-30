@@ -1,4 +1,5 @@
 use super::*;
+use crate::sessions::Thread;
 
 impl Core {
     pub(crate) fn overlay(&self, thread: ThreadSummary) -> ThreadSummary {
@@ -46,7 +47,9 @@ impl Core {
         let linked = self
             .home
             .change_state(|state| {
-                state.threads.entry(id.to_owned()).or_default().parent = Some(parent.to_owned());
+                let overlay = state.threads.entry(id.to_owned()).or_default();
+                overlay.parent = Some(parent.to_owned());
+                overlay.report = true;
             })
             .and_then(|()| self.store.set_parent(id, parent));
         match linked {
@@ -55,6 +58,71 @@ impl Core {
                 .home
                 .log(&format!("Could not link {id} to {parent}: {error}")),
         }
+    }
+
+    /// Sends the answer of a delegated thread to the thread it works for, once, as a message the
+    /// user can see there.
+    pub(crate) fn report_to_parent(self: &Arc<Self>, child: Arc<Thread>) {
+        let summary = self.overlay(child.summary());
+        let pending = |state: &crate::home::State| {
+            let overlay = state.threads.get(&summary.id)?;
+            overlay.report.then(|| overlay.parent.clone()).flatten()
+        };
+        if self.home.read_state(pending).is_none() {
+            return;
+        }
+        let claimed = self.home.change_state(|state| {
+            let parent = pending(state)?;
+            state.threads.get_mut(&summary.id)?.report = false;
+            Some(parent)
+        });
+        let parent = match claimed {
+            Ok(Some(parent)) => parent,
+            Ok(None) => return,
+            Err(error) => {
+                child.show_notice(&format!("Could not send the result: {}", error.message));
+                return;
+            }
+        };
+        let answer = child
+            .last_answer()
+            .unwrap_or_else(|| "The session ended without a written answer.".into());
+        let core = self.clone();
+        tokio::spawn(async move {
+            let agent = core
+                .agent_info(&summary.agent_id)
+                .await
+                .map_or_else(|_| summary.agent_id.clone(), |info| info.name);
+            let content = vec![ContentBlock::Text {
+                text: format!("Result from {agent} ({}):\n\n{answer}", summary.title),
+            }];
+            let mut shown_in = child;
+            let sent = async {
+                let thread = core.thread(&parent).await?;
+                shown_in = thread.clone();
+                thread.send_result(content).await
+            }
+            .await;
+            match sent {
+                Ok(()) => core.wake_archived_thread(&parent),
+                Err(error) => {
+                    // The next finished turn of the delegated thread tries again.
+                    let kept = core.home.change_state(|state| {
+                        if let Some(overlay) = state.threads.get_mut(&summary.id) {
+                            overlay.report = true;
+                        }
+                    });
+                    if let Err(error) = kept {
+                        core.home
+                            .log(&format!("Could not keep an unsent result: {error}"));
+                    }
+                    shown_in.show_notice(&format!(
+                        "Could not send the result of \"{}\": {}",
+                        summary.title, error.message
+                    ));
+                }
+            }
+        });
     }
 
     pub(crate) fn delegated_by(&self, id: &str) -> Option<String> {

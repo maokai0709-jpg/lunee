@@ -102,7 +102,8 @@ struct Timeline {
     auto_denials: HashMap<String, (i64, tokio::task::AbortHandle)>,
     /// Open questions the agent does not wait on. They outlive their turn and session.
     questions: HashMap<String, usize>,
-    /// Answers to `questions` on their way to the agent, whose user messages settle nothing else.
+    /// Answers to `questions` and results of delegated threads on their way to the agent, whose
+    /// user messages settle nothing else.
     sent_answers: Vec<Vec<ContentBlock>>,
     queue: VecDeque<QueuedMessage>,
     /// The session ended or refused a queued message, so the queue waits for the user's next
@@ -796,6 +797,7 @@ impl Thread {
                 let initial = state.vouch_confirmed(generation);
                 drop(state);
                 self.turn_confirmed(&core, generation, initial);
+                core.report_to_parent(self.clone());
                 if refresh_quota {
                     core.refresh_codebuddy_quota();
                 }
@@ -1271,6 +1273,53 @@ impl Thread {
         let thread_id = self.state.lock().unwrap().summary.id.clone();
         crate::attachments::record_sent(&core.home, &thread_id, &content);
         Ok(())
+    }
+
+    /// Sends what a delegated thread answered. It is no reply to the questions still open here.
+    pub(crate) async fn send_result(self: &Arc<Self>, content: Vec<ContentBlock>) -> Result<()> {
+        self.state
+            .lock()
+            .unwrap()
+            .sent_answers
+            .push(content.clone());
+        let sent = self.send(content.clone(), None, SendGate::default()).await;
+        if sent.is_err() {
+            let mut state = self.state.lock().unwrap();
+            state.sent_answers.retain(|sent| *sent != content);
+        }
+        sent.map(|_| ())
+    }
+
+    /// The last text of the newest turn that ended; a queued message may have started another.
+    pub(crate) fn last_answer(&self) -> Option<String> {
+        let state = self.state.lock().unwrap();
+        state
+            .items
+            .iter()
+            .rev()
+            .skip_while(|item| !matches!(item.kind, ItemKind::TurnEnd { .. }))
+            .take_while(|item| !matches!(item.kind, ItemKind::UserMessage { .. }))
+            .find_map(|item| match &item.kind {
+                ItemKind::AgentMessage { text, .. } if !text.trim().is_empty() => {
+                    Some(text.trim().to_owned())
+                }
+                _ => None,
+            })
+    }
+
+    /// Whether a turn has ended normally since this thread was loaded.
+    pub(crate) fn finished(&self) -> bool {
+        !self.state.lock().unwrap().confirmed_turn_ends.is_empty()
+    }
+
+    pub(crate) fn show_notice(&self, text: &str) {
+        let Some(core) = self.core.upgrade() else {
+            return;
+        };
+        let mut state = self.state.lock().unwrap();
+        let notice = state.notice(text.to_owned());
+        state.emit(&core, notice);
+        state.changed(&core);
     }
 
     fn ready_to_send(&self) -> bool {

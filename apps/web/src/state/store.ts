@@ -2658,13 +2658,6 @@ export const actions = {
     return thread;
   },
 
-  /** What the agent last wrote in a thread that need not be open. */
-  async lastAnswer(threadId: string): Promise<string | null> {
-    const { items } = await client().request("threads.items", { threadId, before: Number.MAX_SAFE_INTEGER, limit: HISTORY_PAGE, collapsed: true });
-    const answer = items.findLast((item) => item.type === "agent_message" && item.text.trim() !== "");
-    return answer?.type === "agent_message" ? answer.text.trim() : null;
-  },
-
   /** Stopping drops the queue, so its messages go back to the composer first. */
   async interrupt(threadId: string) {
     try {

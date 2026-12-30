@@ -1,5 +1,5 @@
-import { ArchiveIcon, CornerLeftDownIcon } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { ArchiveIcon } from "lucide-react";
+import { useEffect, useMemo } from "react";
 import type { ThreadSummary } from "~/api/types";
 import { useT } from "~/i18n";
 import { actions, useStore } from "~/state/store";
@@ -8,9 +8,8 @@ import { AgentIcon } from "../AgentIcon";
 import { Button } from "../ui/button";
 import { Tip } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
-import { insertComposerBlock } from "./Composer";
 
-/** Sessions that work for this one in Lunee. Their answers reach the agent only when the user sends them. */
+/** Sessions that work for this one in Lunee. Each sends its result back once, as a message in this thread. */
 export function DelegatedTrack({ summary }: { summary: ThreadSummary }) {
   const t = useT();
   const threads = useStore((s) => s.threads);
@@ -43,22 +42,6 @@ export function DelegatedTrack({ summary }: { summary: ThreadSummary }) {
 
 function DelegatedRow({ child, parentId }: { child: ThreadSummary; parentId: string }) {
   const t = useT();
-  const agentName = useStore((s) => s.agents.find((agent) => agent.id === child.agentId)?.name ?? child.agentId);
-  const [loading, setLoading] = useState(false);
-
-  const insertResult = async () => {
-    setLoading(true);
-    try {
-      const answer = await actions.lastAnswer(child.id);
-      if (answer) insertComposerBlock(parentId, `${t("delegate.resultFrom", { agent: agentName, title: child.title })}\n\n${answer}`);
-      else toast.info(t("delegate.noResult"));
-    } catch (error) {
-      toast.error(errorMessage(error));
-    } finally {
-      setLoading(false);
-    }
-  };
-
   return (
     <li className="flex h-7 min-w-0 items-center gap-1.5 ps-1.5 text-xs">
       <AgentIcon agentId={child.agentId} className="size-3.5 shrink-0" />
@@ -81,10 +64,6 @@ function DelegatedRow({ child, parentId }: { child: ThreadSummary; parentId: str
       ) : (
         <>
           {child.status === "error" ? <span className="shrink-0 text-destructive-foreground">{t("status.error")}</span> : null}
-          <Button size="xs" variant="ghost-muted" className="shrink-0" disabled={loading} onClick={() => void insertResult()}>
-            <CornerLeftDownIcon />
-            {t("delegate.useResult")}
-          </Button>
           <Tip label={t("thread.archive")}>
             <Button size="icon-xs" variant="ghost-muted" aria-label={t("thread.archive")} onClick={() => void actions.updateThread(child.id, { archived: true })}>
               <ArchiveIcon />
