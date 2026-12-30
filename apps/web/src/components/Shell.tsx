@@ -1,30 +1,28 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { CircleAlertIcon, CircleCheckIcon, InfoIcon, PanelLeftIcon, PanelLeftOpenIcon, WifiOffIcon, XIcon } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useT } from "~/i18n";
 import { getDesktopChrome, useDesktopChrome } from "~/lib/desktopChrome";
 import { samePath } from "~/lib/format";
 import { binding, type CommandId, formatShortcut, isBareShortcut, matchesShortcut, useBinding } from "~/lib/keyboard";
 import { cn, isMac, overlayOpen } from "~/lib/utils";
 import { clampSidebarWidth, SIDEBAR_DEFAULT, SIDEBAR_MIN, setSidebarCollapsed, setSidebarWidth, setUiZoom, usePrefs } from "~/state/prefs";
-import { actions, useStore } from "~/state/store";
+import { actions, splitLayoutOf, useStore } from "~/state/store";
 import { dismiss, toast, useToasts } from "~/state/toast";
 import { CommandPalette } from "./CommandPalette";
 import { EmptyState } from "./EmptyState";
+import { useMediaQuery } from "./hooks";
 import { ImageLightbox } from "./ImageLightbox";
 import { SettingsSidebar, SettingsView } from "./settings/SettingsView";
-import { TerminalTabView } from "./TerminalTabView";
-
-const EditorTabView = lazy(() => import("./EditorTabView").then((m) => ({ default: m.EditorTabView })));
+import { useSplitPane } from "./splitPaneContext";
+import { SplitView } from "./SplitView";
 import { NewThread } from "./chat/NewThread";
 import { quoteActiveSelection } from "./chat/SelectionActions";
-import { ThreadView } from "./chat/ThreadView";
 import { stepTurn } from "./chat/TurnRail";
 import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
 import { SidebarContent } from "./sidebar/Sidebar";
 import { Button } from "./ui/button";
 import { Dialog, DialogDescription, DialogPopup, DialogTitle, Tip } from "./ui/overlay";
-import { Spinner } from "./ui/primitives";
 import { WindowControls } from "./WindowChrome";
 
 /** Whether page headers need to show on desktop to hold the expand-sidebar button. */
@@ -37,6 +35,8 @@ export function MobileSidebarButton({ className }: { className?: string }) {
   const t = useT();
   const collapsed = useSidebarCollapsed();
   const shortcut = formatShortcut(useBinding("sidebar"));
+  const pane = useSplitPane();
+  if (pane && !pane.topLeft) return null;
   return (
     <>
       <Button
@@ -214,6 +214,7 @@ export function Shell() {
       };
       const summary = threadId ? (state.open[threadId]?.summary ?? state.threads[threadId]) : undefined;
       const running = summary?.status === "running" || summary?.status === "awaiting_input";
+      const hasTabs = !!threadId || state.route.view === "terminal" || state.route.view === "editor";
       const quiet = !overlayOpen() && !state.paletteOpen;
       if (
         run("palette", () => useStore.setState((current) => ({ paletteOpen: !current.paletteOpen })), !overlayOpen() || state.paletteOpen) ||
@@ -224,6 +225,8 @@ export function Shell() {
         run("quoteSelection", () => {
           quoteActiveSelection(threadId!);
         }, !!threadId && quiet) ||
+        run("splitRight", () => actions.splitFocused("right"), hasTabs && quiet) ||
+        run("splitDown", () => actions.splitFocused("down"), hasTabs && quiet) ||
         run("sidebar", () => actions.toggleSidebar(), quiet) ||
         run("newThread", () => {
           const rawCwd = summary?.cwd?.trim() ? summary.cwd : null;
@@ -242,7 +245,7 @@ export function Shell() {
         run("nextThread", () => actions.cycleThread(1), quiet && !(event.target instanceof HTMLSelectElement)) ||
         run("navBack", () => void actions.goBack(), quiet && !(event.target instanceof HTMLSelectElement)) ||
         run("navForward", () => void actions.goForward(), quiet && !(event.target instanceof HTMLSelectElement)) ||
-        run("focusComposer", () => document.querySelector<HTMLTextAreaElement>("textarea[data-composer]")?.focus(), quiet) ||
+        run("focusComposer", () => (document.querySelector<HTMLTextAreaElement>("[data-focused] textarea[data-composer]") ?? document.querySelector<HTMLTextAreaElement>("textarea[data-composer]"))?.focus(), quiet) ||
         run("stop", () => void actions.interrupt(threadId!), !!threadId && running && quiet)
       ) {
         return;
@@ -295,9 +298,11 @@ export function Shell() {
   const effectiveCollapsed = collapsed || previewCollapse;
   const { chrome } = useDesktopChrome();
   const isWinCustom = chrome === "custom";
-  const hasSplitDrawer = useStore((s) =>
-    Boolean(s.rightDrawer && (s.route.view === "thread" || s.route.view === "editor" || s.route.view === "terminal")),
-  );
+  const wide = useMediaQuery("(min-width: 48rem)");
+  const hasSplitDrawer = useStore((s) => {
+    const panes = wide ? splitLayoutOf(s, usePrefs.getState().tabGroups)?.layout.root.type === "split" : false;
+    return panes || Boolean(s.rightDrawer && (s.route.view === "thread" || s.route.view === "editor" || s.route.view === "terminal"));
+  });
   const sidebarWidth = dragWidth ?? savedWidth;
   const onSidebarPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || collapsed) return;
@@ -410,16 +415,10 @@ export function Shell() {
               ),
         )}
       >
-        {route.view === "thread" ? (
-          <ThreadView key={route.threadId} threadId={route.threadId} />
-        ) : route.view === "terminal" ? (
-          <TerminalTabView tabRoot={route.tabRoot} terminalId={route.terminalId} cwd={route.cwd} />
-        ) : route.view === "editor" ? (
-          <Suspense fallback={<div className="flex flex-1 items-center justify-center"><Spinner className="size-5 text-muted-foreground" /></div>}>
-            <EditorTabView key={route.editorId} tabRoot={route.tabRoot} editorId={route.editorId} cwd={route.cwd} />
-          </Suspense>
+        {route.view === "thread" || route.view === "terminal" || route.view === "editor" || (route.view === "new" && route.tabRoot) ? (
+          <SplitView />
         ) : route.view === "new" ? (
-          <NewThread projectPath={route.projectPath} agentId={route.agentId} tabRoot={route.tabRoot ?? null} />
+          <NewThread projectPath={route.projectPath} agentId={route.agentId} />
         ) : route.view === "settings" ? (
           <SettingsView section={route.section} />
         ) : (

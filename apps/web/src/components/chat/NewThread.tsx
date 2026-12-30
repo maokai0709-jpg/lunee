@@ -18,6 +18,7 @@ import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
 import { Menu, MenuGroupLabel, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger, Popover, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
 import { useHeaderChromeClass, useWindowDragProps } from "../WindowChrome";
+import { usePaneFocused } from "../splitPaneContext";
 import { ThreadTabs } from "../ThreadTabs";
 import { AgentModelPicker } from "./AgentModelPicker";
 import { Composer } from "./Composer";
@@ -453,6 +454,7 @@ export function NewThread({
   const outgoing = useStore((s) => shownOutgoing(s, draftKey));
   const drag = useWindowDragProps();
   const chromeClass = useHeaderChromeClass("main-full");
+  const paneFocused = usePaneFocused();
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -714,7 +716,7 @@ export function NewThread({
           readOnly={!agent}
           sendBlocked={sendBlocked}
           placeholder={t("composer.placeholderNew", { agent: agentName || t("composer.agent") })}
-          autoFocus
+          autoFocus={paneFocused}
           hideModelOption
           leading={
             <>

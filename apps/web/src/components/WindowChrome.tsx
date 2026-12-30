@@ -5,6 +5,7 @@ import { cn } from "~/lib/utils";
 import { usePrefs } from "~/state/prefs";
 import { useStore } from "~/state/store";
 import { useMediaQuery } from "./hooks";
+import { useSplitPane } from "./splitPaneContext";
 
 const INTERACTIVE =
   'button, a, input, textarea, select, label, [contenteditable], [role="button"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="combobox"], [role="switch"], [role="tab"], [role="checkbox"], [role="radio"], [data-no-drag]';
@@ -97,12 +98,15 @@ export function useHeaderChromeClass(slot: "sidebar" | "main" | "main-full" | "d
   const collapsed = usePrefs((s) => s.sidebarCollapsed);
   const drawerOpen = useStore((s) => Boolean(s.rightDrawer));
   const desktop = useMediaQuery("(min-width: 48rem)");
+  const pane = useSplitPane();
   if (chrome === "overlay") {
+    if (pane && !pane.topLeft) return "";
     if (fullscreen || slot === "drawer") return "";
     if (slot === "sidebar") return TRAFFIC_LIGHTS;
     return collapsed ? TRAFFIC_LIGHTS : "max-md:ps-(--traffic-lights-inset)";
   }
   if (chrome !== "custom" || slot === "sidebar") return "";
+  if (pane) return pane.topRight ? CAPTION_BUTTONS : "";
   if (slot === "main" && drawerOpen && desktop) return "";
   return CAPTION_BUTTONS;
 }

@@ -8,6 +8,7 @@ import { binding, formatShortcut, matchesCommand, releasesShortcut, useBinding }
 import { cn, isMac, overlayOpen } from "~/lib/utils";
 import { actions, useIsLocalDesktop, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
+import { usePaneFocused } from "../splitPaneContext";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
@@ -368,6 +369,7 @@ export function VoiceButton({
     if (recorderRef.current) void stopAndTranscribe();
     else cancel();
   };
+  const paneFocused = usePaneFocused();
   const pressRef = useRef(press);
   const releaseRef = useRef(release);
   useEffect(() => {
@@ -377,7 +379,7 @@ export function VoiceButton({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || !matchesCommand(event, "voiceHold")) return;
+      if (!paneFocused || event.isComposing || event.keyCode === 229 || event.defaultPrevented || !matchesCommand(event, "voiceHold")) return;
       event.preventDefault();
       if (!event.repeat && !overlayOpen()) pressRef.current(null);
     };
@@ -404,7 +406,7 @@ export function VoiceButton({
       window.removeEventListener("pointercancel", onPointerCancel, true);
       window.removeEventListener("blur", onBlur);
     };
-  }, []);
+  }, [paneFocused]);
 
   const installing = !!voice?.installing || (!!progress && !progress.done);
   const ready = !!voice?.ready;

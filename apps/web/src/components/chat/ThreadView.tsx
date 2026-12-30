@@ -31,7 +31,6 @@ import { rememberAgentOption, usePrefs } from "~/state/prefs";
 import { errorMessage, toast } from "~/state/toast";
 import { AgentIcon } from "../AgentIcon";
 import { DeleteThreadDialog } from "../DeleteThreadDialog";
-import { RightDrawer } from "../RightDrawer";
 import { MobileSidebarButton } from "../Shell";
 import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
 import { ThreadAutoDenyMenuItem, ThreadConnectionMenuItem, ThreadCopyMarkdownMenuItem, ThreadDeleteMenuItem, ThreadResumeMenuItem, ThreadUnreadMenuItem, toggleThreadArchive } from "../ThreadMenuActions";
@@ -40,6 +39,7 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, Tip } from "../u
 import { Badge, Spinner } from "../ui/primitives";
 import { useHeaderChromeClass, useWindowDragProps } from "../WindowChrome";
 import { RpcFailure } from "~/api/protocol";
+import { usePaneFocused } from "../splitPaneContext";
 import { ThreadTabs } from "../ThreadTabs";
 import { AgentModelPicker } from "./AgentModelPicker";
 import { Composer } from "./Composer";
@@ -121,11 +121,9 @@ export function ThreadView({ threadId, embedded = false }: { threadId: string; e
     }
   };
 
-  const hasDrawer = useStore((s) => !!s.rightDrawer);
-  const splitMain = !embedded && hasDrawer;
   return (
-    <div className={cn("flex min-h-0 min-w-0 flex-1", splitMain && "md:gap-2")}>
-      <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", splitMain && "lunee-split-pane")}>
+    <div className="flex min-h-0 min-w-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {embedded ? null : summary ? <ThreadHeader thread={thread} threadId={threadId} /> : <BareHeader loading={!failure} />}
         {failure && !thread ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 px-(--workspace-gutter) text-center text-sm text-muted-foreground">
@@ -177,7 +175,6 @@ export function ThreadView({ threadId, embedded = false }: { threadId: string; e
           </>
         )}
       </div>
-      {embedded ? null : <RightDrawer threadId={threadId} />}
     </div>
   );
 }
@@ -489,6 +486,7 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
 }
 
 function ThreadComposer({ thread }: { thread: OpenThread }) {
+  const paneFocused = usePaneFocused();
   const t = useT();
   const summary = useStore((s) => s.threads[thread.summary.id] ?? thread.summary);
   const agents = useStore((s) => s.agents);
@@ -704,7 +702,7 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
       placeholder={canSend ? t("composer.placeholder", { agent: activeAgentName }) : t("composer.readOnly")}
       usage={pendingSwitch ? undefined : thread.usage}
       agent={activeAgent}
-      autoFocus
+      autoFocus={paneFocused}
     />
     </>
   );

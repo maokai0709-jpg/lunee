@@ -50,6 +50,7 @@ import {
   useThreadTurns,
   useTurnStepper,
 } from "./TurnRail";
+import { usePaneFocused } from "../splitPaneContext";
 import { WorkLogRow } from "./WorkLog";
 import { subagentItems } from "./subagent";
 import { type TurnMeta, turnMeta } from "./turnMeta";
@@ -951,6 +952,7 @@ function ScrollingTimeline({
   const live = useStore((s) => s.open[threadId]);
   const thread = useMemo(() => timelineThread(live), [live]);
   const items = useMemo(() => thread?.items ?? [], [thread?.items]);
+  const takesKeys = usePaneFocused() && isPrimary;
   const outgoing = useStore((s) => (isPrimary ? shownOutgoing(s, threadId) : null));
   const agentName = useStore((s) => {
     const agentId = (s.threads[threadId] ?? s.open[threadId]?.summary)?.agentId;
@@ -1485,7 +1487,7 @@ function ScrollingTimeline({
     return () => cancelAnimationFrame(frame);
   }, [turnTarget, enterFollow, persistMemory, syncAtBottom, writeScrollTop]);
 
-  useTurnStepper(isPrimary, (delta) => {
+  useTurnStepper(takesKeys, (delta) => {
     const target = stepTarget(turnsRef.current, turnsInViewRef.current, delta, atBottomRef.current && !hasNewerRef.current);
     if (target) revealTurn(target);
   });
@@ -1779,7 +1781,7 @@ function ScrollingTimeline({
         userUpUntilRef.current = performance.now() + USER_INTENT_MS;
         return;
       }
-      const direction = timelineScrollKeyDirection(event, scroller, isPrimary);
+      const direction = timelineScrollKeyDirection(event, scroller, takesKeys);
       if (direction === "up") {
         noteUpwardIntent(scroller);
       } else if (direction === "down") {
@@ -1820,7 +1822,7 @@ function ScrollingTimeline({
       window.removeEventListener("blur", finishPointerInteraction);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [enterFollow, isPrimary, noteUpwardIntent, pinToBottom]);
+  }, [enterFollow, takesKeys, noteUpwardIntent, pinToBottom]);
 
   useEffect(() => {
     if (!canLoadMore || stalled) return;

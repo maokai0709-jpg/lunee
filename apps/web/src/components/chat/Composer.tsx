@@ -15,6 +15,7 @@ import type { DraftAttachment } from "~/state/draftStorage";
 import { actions, emptyDraft, isSending, nextAttachmentId, shownOutgoing, useStore } from "~/state/store";
 import { addAttachment, AttachmentError, IMAGE_TYPES, MAX_FILE_BYTES, MAX_IMAGE_BYTES, MAX_MESSAGE_IMAGE_BYTES, removeAttachment, uploadFile } from "~/api/attachments";
 import { errorMessage, toast } from "~/state/toast";
+import { usePaneFocused } from "../splitPaneContext";
 import { Menu, MenuItem, MenuItemHint, MenuPopup, MenuTrigger, Popover, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
 import { OptionPicker, composerControlClass } from "./OptionPicker";
@@ -564,8 +565,9 @@ export function Composer(props: ComposerProps) {
 
   const addPathsRef = useRef(addPaths);
   addPathsRef.current = addPaths;
+  const paneFocused = usePaneFocused();
   useEffect(() => {
-    if (props.readOnly) return;
+    if (props.readOnly || !paneFocused) return;
     return (
       listenFileDrops((event) => {
         if (event.kind === "drop") {
@@ -576,7 +578,7 @@ export function Composer(props: ComposerProps) {
         }
       }) ?? undefined
     );
-  }, [props.readOnly]);
+  }, [props.readOnly, paneFocused]);
 
   const addFiles = (list: FileList | File[]) => {
     const all = [...list];

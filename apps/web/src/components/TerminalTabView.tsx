@@ -1,11 +1,10 @@
 import { PanelRightIcon } from "lucide-react";
-import { Suspense, lazy, useEffect } from "react";
+import { Suspense, lazy, useEffect, useRef } from "react";
 import { client } from "~/api/client";
 import { useT } from "~/i18n";
 import { cn } from "~/lib/utils";
 import { actions, useStore } from "~/state/store";
 const TerminalPanel = lazy(() => import("./drawer/TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
-import { RightDrawer } from "./RightDrawer";
 import { MobileSidebarButton } from "./Shell";
 import { ThreadTabs } from "./ThreadTabs";
 import { Button } from "./ui/button";
@@ -53,6 +52,8 @@ export function TerminalTabView({
   const chromeClass = useHeaderChromeClass("main");
   const projects = useStore((s) => s.projects);
   const tab = useStore((s) => s.terminalTabs[tabRoot]?.find((t) => t.id === terminalId));
+  const terminalIdRef = useRef(terminalId);
+  terminalIdRef.current = terminalId;
   const rootPath = cwd || projects[0]?.path || null;
 
   useEffect(() => {
@@ -78,10 +79,9 @@ export function TerminalTabView({
     };
   }, [tabRoot, terminalId, tab?.backend]);
 
-  const hasDrawer = useStore((s) => !!s.rightDrawer);
   return (
-    <div className={cn("flex min-h-0 flex-1", hasDrawer && "md:gap-2")}>
-      <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", hasDrawer && "lunee-split-pane")}>
+    <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header {...drag} className={cn("flex h-(--workspace-topbar-height) shrink-0 items-center gap-2 border-b px-(--workspace-gutter)", chromeClass)}>
           <MobileSidebarButton />
           <ThreadTabs activeId={null} tabRoot={tabRoot} activeTerminalId={terminalId} projectPath={rootPath} />
@@ -115,13 +115,11 @@ export function TerminalTabView({
               }
             }}
             onTitleChange={(title) => {
-              const targetId = useStore.getState().route.view === "terminal" ? (useStore.getState().route as { terminalId: string }).terminalId : terminalId;
-              actions.renameTerminalTab(tabRoot, targetId, title);
+              actions.renameTerminalTab(tabRoot, terminalIdRef.current, title);
             }}
           />
         </Suspense>
       </div>
-      <RightDrawer threadId={tabRoot} />
     </div>
   );
 }

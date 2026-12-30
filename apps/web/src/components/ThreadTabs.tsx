@@ -1,12 +1,14 @@
-import { Code2Icon, LoaderCircleIcon, PlusIcon, SquarePenIcon, SquareTerminalIcon, XIcon } from "lucide-react";
+import { Code2Icon, Columns2Icon, LoaderCircleIcon, PlusIcon, Rows2Icon, SquarePenIcon, SquareTerminalIcon, XIcon } from "lucide-react";
 import { useEffect } from "react";
 import { useT } from "~/i18n";
+import { formatShortcut, useBinding } from "~/lib/keyboard";
 import { cn } from "~/lib/utils";
 import { closeTabInGroups, rememberGroupActiveTab, usePrefs } from "~/state/prefs";
 import { actions, useStore } from "~/state/store";
 import { clearPendingArchive, findGroupRoot, getGroupActiveTab, getGroupTabs, markPendingArchive } from "~/state/tabGroups";
 import { AgentIcon } from "./AgentIcon";
-import { Menu, MenuItem, MenuPopup, MenuTrigger, Tip } from "./ui/overlay";
+import { useSplitPane } from "./splitPaneContext";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, Tip } from "./ui/overlay";
 
 /**
  * Paseo-style top tab bar scoped strictly to the active sidebar item.
@@ -30,6 +32,9 @@ export function ThreadTabs({
   quickChat?: boolean;
 }) {
   const t = useT();
+  const pane = useSplitPane();
+  const splitRight = formatShortcut(useBinding("splitRight"));
+  const splitDown = formatShortcut(useBinding("splitDown"));
   const tabGroups = usePrefs((s) => s.tabGroups);
   const threads = useStore((s) => s.threads);
   const unreadCompleted = useStore((s) => s.unreadCompleted);
@@ -38,9 +43,10 @@ export function ThreadTabs({
 
   const rootId = activeId ? findGroupRoot(tabGroups, activeId) : tabRoot ? findGroupRoot(tabGroups, tabRoot) : null;
 
+  const focused = pane?.focused ?? true;
   useEffect(() => {
-    if (activeId) rememberGroupActiveTab(activeId);
-  }, [activeId]);
+    if (activeId && focused) rememberGroupActiveTab(activeId);
+  }, [activeId, focused]);
 
   if (!rootId) return null;
 
@@ -49,6 +55,7 @@ export function ThreadTabs({
   const shown = rawTabs.filter((id) => threads[id] || id === activeId);
   const termTabs = terminalTabsMap[rootId] ?? [];
   const edTabs = editorTabsMap[rootId] ?? [];
+  const inPane = (key: string) => !pane?.tabs || pane.tabs.has(key);
   const canCloseRealTab = shown.length > 1 || termTabs.length > 0 || edTabs.length > 0;
   const activeCwd = projectPath || threads[rootId]?.cwd || null;
 
@@ -61,17 +68,19 @@ export function ThreadTabs({
       }, true);
       return;
     }
+    const after = actions.splitRouteAfterClose(`thread:${id}`);
     const { navigateTo, archivedId } = closeTabInGroups(id);
     if (archivedId) {
       markPendingArchive(archivedId);
       void actions.updateThread(archivedId, { archived: true }).finally(() => clearPendingArchive(archivedId));
     }
-    if (id === activeId && navigateTo) {
-      actions.navigate({ view: "thread", threadId: navigateTo }, true);
+    if (id === activeId && (after || navigateTo)) {
+      actions.navigate(after ?? { view: "thread", threadId: navigateTo! }, true);
     }
   };
 
   const closeDraftTab = () => {
+    if (actions.closeSplitDraft()) return;
     const target = getGroupActiveTab(tabGroups, rootId, threads);
     actions.navigate({ view: "thread", threadId: threads[target] ? target : (shown[shown.length - 1] ?? rootId) }, true);
   };
@@ -96,7 +105,7 @@ export function ThreadTabs({
       aria-label={t("tabs.open")}
     >
       <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
-        {shown.map((id) => {
+        {shown.filter((id) => inPane(`thread:${id}`)).map((id) => {
           const thread = threads[id];
           const active = id === activeId;
           const title = thread?.title?.trim() || t("sidebar.newThread");
@@ -107,6 +116,7 @@ export function ThreadTabs({
               role="tab"
               aria-selected={active}
               data-thread-tab={id}
+              onPointerDown={(event) => pane?.startDrag(`thread:${id}`, event)}
               className={cn(
                 "group/tab relative flex h-7 max-w-44 min-w-0 shrink-0 items-center overflow-hidden rounded-full px-2.5 text-sm transition-[background-color,color,box-shadow]",
                 active
@@ -149,6 +159,7 @@ export function ThreadTabs({
           ...termTabs.map((tab, idx) => ({ kind: "terminal" as const, tab, order: tab.createdAt ?? 0, idx })),
           ...edTabs.map((tab, idx) => ({ kind: "editor" as const, tab, order: tab.createdAt ?? 0, idx: termTabs.length + idx })),
         ]
+          .filter((item) => inPane(`${item.kind}:${item.tab.id}`))
           .sort((a, b) => a.order - b.order || a.idx - b.idx)
           .map((item) => {
             if (item.kind === "terminal") {
@@ -157,6 +168,7 @@ export function ThreadTabs({
               return (
                 <div
                   key={tab.id}
+                  onPointerDown={(event) => pane?.startDrag(`terminal:${tab.id}`, event)}
                   role="tab"
                   aria-selected={active}
                   className={cn(
@@ -197,6 +209,7 @@ export function ThreadTabs({
             return (
               <div
                 key={tab.id}
+                onPointerDown={(event) => pane?.startDrag(`editor:${tab.id}`, event)}
                 role="tab"
                 aria-selected={active}
                 className={cn(
@@ -237,6 +250,7 @@ export function ThreadTabs({
             role="tab"
             aria-selected
             data-draft-tab
+            onPointerDown={(event) => pane?.startDrag("draft", event)}
             className="group/tab relative flex h-7 max-w-44 min-w-0 shrink-0 items-center overflow-hidden rounded-full bg-popover px-2.5 text-sm text-foreground shadow-[0_1px_3px_rgb(35_25_15/8%),0_0_0_0.5px_rgb(35_25_15/7%)] dark:bg-white/[0.12] dark:shadow-[inset_0_1px_0_rgb(255_255_255/10%),0_1px_3px_rgb(0_0_0/30%)]"
           >
             <span className="min-w-0 truncate group-hover/tab:[mask-image:linear-gradient(to_right,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] group-focus-within/tab:[mask-image:linear-gradient(to_right,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] rtl:group-hover/tab:[mask-image:linear-gradient(to_left,black_calc(100%-2.25rem),transparent_calc(100%-1rem))] rtl:group-focus-within/tab:[mask-image:linear-gradient(to_left,black_calc(100%-2.25rem),transparent_calc(100%-1rem))]">{t("sidebar.newThread")}</span>
@@ -267,7 +281,7 @@ export function ThreadTabs({
             <PlusIcon className="size-4" />
           </MenuTrigger>
         </Tip>
-        <MenuPopup align="start" className="w-40">
+        <MenuPopup align="start" className="w-52">
           <MenuItem onClick={openNewTab}>
             <SquarePenIcon />
             {t("tab.agent")}
@@ -290,6 +304,21 @@ export function ThreadTabs({
             <SquareTerminalIcon />
             {t("tab.terminal")}
           </MenuItem>
+          {pane ? (
+            <>
+              <MenuSeparator className="max-md:hidden" />
+              <MenuItem className="max-md:hidden" onClick={() => actions.splitFocused("right")}>
+                <Columns2Icon />
+                {t("split.right")}
+                {splitRight ? <kbd className="ms-auto font-sans text-xs text-muted-foreground">{splitRight}</kbd> : null}
+              </MenuItem>
+              <MenuItem className="max-md:hidden" onClick={() => actions.splitFocused("down")}>
+                <Rows2Icon />
+                {t("split.down")}
+                {splitDown ? <kbd className="ms-auto font-sans text-xs text-muted-foreground">{splitDown}</kbd> : null}
+              </MenuItem>
+            </>
+          ) : null}
         </MenuPopup>
       </Menu>
     </div>

@@ -52,11 +52,13 @@ import {
 import { addTabToGroup, connectPrefs, getTabGroups, removeThreadFromGroups, replaceTabInGroups, type Filters, flushPrefs, getPrefs, getStoredUnreadCompleted, type PrefsData, resolvedLanguage, sanitizeFilters, savePrefs, saveUnreadCompleted, setSidebarCollapsed, usePrefs } from "./prefs";
 import { type DraftAttachment, joinDrafts, keepRecentDrafts, MAX_LOCAL_DRAFT_BYTES, MAX_LOCAL_DRAFTS, MAX_LOCAL_DRAFTS_TOTAL_BYTES, readStoredDraft, storeDraft, type StoredDraft as DraftRecord, storedEntryBytes } from "./draftStorage";
 import { clearEditorDrafts, hasEditorDrafts } from "./editorDrafts";
-import { findGroupRoot, getGroupTabs, moveTabs, tabsLostWith } from "./tabGroups";
+import { DRAFT_TAB, findPane, isSplit, listPanes, loadSplitLayouts, moveTab, reconcile, removeTab, replaceTab, resizeSplit, saveSplitLayouts, type SplitLayout, splitPane, type SplitSide, tabAfterClose, type TabKey } from "./splitLayout";
+import { findGroupRoot, getGroupTabs, moveTabs, type TabGroupsMap, tabsLostWith } from "./tabGroups";
 import { type EditorTab, loadEditorTabs, loadLastDockTab, loadTerminalTabs, saveEditorTabs, saveLastDockTab, saveTerminalTabs, type TerminalTab } from "./tabStorage";
 import { hasUnseenFailure, isBusy, needsThreadAttention, threadAttention } from "./threadState";
 import { forgetQuestionProgress } from "~/components/chat/questionProgress";
 import { omittedBody } from "~/components/chat/subagent";
+import { isQuickChatFolder } from "~/lib/quickChats";
 import { errorMessage, toast } from "./toast";
 
 export { hasUnseenFailure, needsThreadAttention, threadAttention };
@@ -208,6 +210,8 @@ interface State {
   route: Route;
   terminalTabs: Record<string, TerminalTab[]>;
   editorTabs: Record<string, EditorTab[]>;
+  /** Sidebar items shown in more than one pane, by group root. */
+  splitLayouts: Record<string, SplitLayout>;
   filters: Filters;
   projectExpanded: Record<string, boolean>;
   rightDrawer: RightDrawer | null;
@@ -439,6 +443,7 @@ export const useStore = create<State>(() => ({
   route: getDesktopChrome().embeddedCore ? routeFromLocation() : launchRoute(),
   terminalTabs: loadTerminalTabs(),
   editorTabs: loadEditorTabs(),
+  splitLayouts: loadSplitLayouts(),
   filters: sanitizeFilters(getPrefs().filters),
   projectExpanded: getPrefs().projectExpanded ?? {},
   rightDrawer: initialDrawer(new URLSearchParams(location.search).get("panel")),
@@ -518,9 +523,105 @@ export function canAskSide(state: Pick<State, "threads" | "open" | "agents">, th
   return !!summary?.resumable && !!state.agents.find((agent) => agent.id === summary.agentId)?.capabilities.sideQuestion;
 }
 
+type SplitState = Pick<State, "route" | "splitLayouts" | "terminalTabs" | "editorTabs" | "threads">;
+
+function tabOfRoute(route: Route): { owner: string; key: TabKey } | null {
+  if (route.view === "thread") return { owner: route.threadId, key: `thread:${route.threadId}` };
+  if (route.view === "terminal") return { owner: route.tabRoot, key: `terminal:${route.terminalId}` };
+  if (route.view === "editor") return { owner: route.tabRoot, key: `editor:${route.editorId}` };
+  if (route.view === "new" && route.tabRoot) return { owner: route.tabRoot, key: DRAFT_TAB };
+  return null;
+}
+
+/** The panes of the sidebar item the route is in, or null for pages without tabs. */
+export function splitLayoutOf(state: SplitState, groups: TabGroupsMap): { tabRoot: string; layout: SplitLayout } | null {
+  const tab = tabOfRoute(state.route);
+  if (!tab) return null;
+  const tabRoot = findGroupRoot(groups, tab.owner);
+  const keys = [
+    ...getGroupTabs(groups, tabRoot)
+      // A terminal opened from a folder has that folder as its root, which is no thread.
+      .filter((id) => !/^(?:[\\/~]|[a-z]:[\\/])/i.test(id))
+      .map((id) => `thread:${id}`),
+    ...(state.terminalTabs[tabRoot] ?? []).map((entry) => `terminal:${entry.id}`),
+    ...(state.editorTabs[tabRoot] ?? []).map((entry) => `editor:${entry.id}`),
+  ];
+  const saved = state.splitLayouts[tabRoot] ?? Object.values(state.splitLayouts).find((layout) => findPane(layout, `thread:${tabRoot}`));
+  const layout = reconcile(saved, keys, tab.key);
+  const { route } = state;
+  return { tabRoot, layout: route.view === "new" ? { ...layout, draft: { projectPath: route.projectPath, agentId: route.agentId } } : layout };
+}
+
+export function routeForTab(state: Omit<SplitState, "splitLayouts">, tabRoot: string, layout: SplitLayout, key: TabKey): Route {
+  if (tabOfRoute(state.route)?.key === key) return state.route;
+  const id = key.slice(key.indexOf(":") + 1);
+  if (key.startsWith("terminal:")) return { view: "terminal", tabRoot, terminalId: id, cwd: state.terminalTabs[tabRoot]?.find((tab) => tab.id === id)?.cwd ?? "" };
+  if (key.startsWith("editor:")) return { view: "editor", tabRoot, editorId: id, cwd: state.editorTabs[tabRoot]?.find((tab) => tab.id === id)?.cwd ?? "" };
+  if (key === DRAFT_TAB) return { view: "new", projectPath: layout.draft?.projectPath ?? state.threads[tabRoot]?.cwd ?? null, agentId: layout.draft?.agentId ?? null, tabRoot };
+  return { view: "thread", threadId: id };
+}
+
+const currentSplit = () => splitLayoutOf(get(), getTabGroups());
+
+function keepSplit(tabRoot: string, layout: SplitLayout) {
+  const { [tabRoot]: previous, ...rest } = get().splitLayouts;
+  // A layout found under an old root moves with the thread it holds.
+  for (const [root, entry] of Object.entries(rest)) if (findPane(entry, `thread:${tabRoot}`)) delete rest[root];
+  if (!isSplit(layout)) {
+    if (!previous && Object.keys(rest).length === Object.keys(get().splitLayouts).length) return;
+    saveSplitLayouts(rest);
+    set({ splitLayouts: rest });
+    return;
+  }
+  if (JSON.stringify(previous) === JSON.stringify(layout)) return;
+  const splitLayouts = { ...rest, [tabRoot]: layout };
+  saveSplitLayouts(splitLayouts);
+  set({ splitLayouts });
+}
+
+/** Records what the route and tab lists did to the open sidebar item's panes. Waits for the lists, so a slow start never drops panes. */
+function syncSplit() {
+  if (!get().threadsLoaded) return;
+  const split = currentSplit();
+  if (split) keepSplit(split.tabRoot, split.layout);
+}
+
+function showSplit(tabRoot: string, layout: SplitLayout) {
+  const key = listPanes(layout.root).find((pane) => pane.id === layout.focused)!.active;
+  const route = routeForTab(get(), tabRoot, layout, key);
+  keepSplit(tabRoot, layout);
+  if (route !== get().route) actions.navigate(route, true);
+}
+
+/** Keeps a tab in its pane when its id changes. */
+function renameSplitTab(from: TabKey, to: TabKey, tabRoot?: string) {
+  const splitLayouts = { ...get().splitLayouts };
+  for (const [root, layout] of Object.entries(splitLayouts)) {
+    if ((tabRoot === undefined || root === tabRoot) && findPane(layout, from)) splitLayouts[root] = replaceTab(layout, from, to);
+  }
+  return splitLayouts;
+}
+
+/** Whether a pane is large enough to be cut in two. */
+function paneFits(paneId: string, side: SplitSide) {
+  const box = document.querySelector(`[data-split-pane="${CSS.escape(paneId)}"]`)?.getBoundingClientRect();
+  if (!box) return false;
+  return side === "left" || side === "right" ? box.width >= 2 * MIN_PANE_WIDTH : box.height >= 2 * MIN_PANE_HEIGHT;
+}
+
+const MIN_PANE_WIDTH = 280;
+const MIN_PANE_HEIGHT = 200;
+
+/** Threads on screen: the open one and, on a wide window, those in the panes beside it. */
+function visibleThreads(): string[] {
+  const { route } = get();
+  const split = matchMedia("(min-width: 48rem)").matches ? currentSplit() : null;
+  if (split) return listPanes(split.layout.root).flatMap((pane) => (pane.active.startsWith("thread:") ? [pane.active.slice("thread:".length)] : []));
+  return route.view === "thread" ? [route.threadId] : [];
+}
+
 function isThreadVisible(threadId: string) {
-  const route = get().route;
-  return route.view === "thread" && route.threadId === threadId && !document.hidden;
+  return !document.hidden && visibleThreads().includes(threadId);
 }
 
 function alertThread(thread: ThreadSummary, kind: NotificationKind, key: "notify.finished" | "notify.needsInput" | "notify.failed") {
@@ -584,8 +685,8 @@ function clearUnread(threadId: string) {
 }
 
 function clearVisibleUnread() {
-  const route = get().route;
-  if (route.view === "thread" && route.threadId !== keptUnread && isThreadVisible(route.threadId)) clearUnread(route.threadId);
+  if (document.hidden) return;
+  for (const threadId of visibleThreads()) if (threadId !== keptUnread) clearUnread(threadId);
 }
 
 let summaryVersion = 0;
@@ -1117,7 +1218,11 @@ export function startSync() {
   useStore.subscribe(syncBadge);
   useStore.subscribe((state, previous) => {
     if (state.route !== previous.route) rememberRoute(state.route);
+    if (state.route !== previous.route || state.terminalTabs !== previous.terminalTabs || state.editorTabs !== previous.editorTabs || state.threadsLoaded !== previous.threadsLoaded) syncSplit();
     if (state.drafts !== previous.drafts || state.outgoing !== previous.outgoing) releaseAttachments(previous, state);
+  });
+  usePrefs.subscribe((state, previous) => {
+    if (state.tabGroups !== previous.tabGroups) syncSplit();
   });
   if (get().route.view === "thread") rememberRoute(get().route);
   const unlock = () => unlockNotificationAudio();
@@ -1707,6 +1812,61 @@ export const actions = {
     applyNavigatedRoute(route);
   },
 
+  focusPane(paneId: string) {
+    const split = currentSplit();
+    if (split && listPanes(split.layout.root).some((pane) => pane.id === paneId)) showSplit(split.tabRoot, { ...split.layout, focused: paneId });
+  },
+
+  /** Splits the focused pane and opens a new conversation in the new half. */
+  splitFocused(side: SplitSide) {
+    const split = currentSplit();
+    if (!split) return;
+    const { tabRoot, layout } = split;
+    const { cwd } = get().threads[tabRoot] ?? {};
+    const quickChat = isQuickChatFolder(cwd ?? null, get().projects, get().app);
+    const draft = layout.draft ?? { projectPath: quickChat ? null : (cwd ?? null), agentId: null };
+    actions.splitTab(layout.focused, side, DRAFT_TAB, draft);
+  },
+
+  splitTab(paneId: string, side: SplitSide, key: TabKey, draft?: SplitLayout["draft"]) {
+    const split = currentSplit();
+    if (!split) return;
+    if (!paneFits(paneId, side)) {
+      toast.info(translate(resolvedLanguage(usePrefs.getState().language), "split.tooSmall"));
+      return;
+    }
+    const layout = splitPane(draft ? { ...split.layout, draft } : split.layout, paneId, side, key);
+    showSplit(split.tabRoot, layout);
+  },
+
+  moveTabToPane(key: TabKey, paneId: string) {
+    const split = currentSplit();
+    if (split) showSplit(split.tabRoot, moveTab(split.layout, key, paneId));
+  },
+
+  resizeSplit(splitId: string, index: number, delta: number) {
+    const split = currentSplit();
+    if (split) keepSplit(split.tabRoot, resizeSplit(split.layout, splitId, index, delta));
+  },
+
+  /** Where to go when a tab of a split item closes; null leaves the choice to the caller. */
+  splitRouteAfterClose(key: TabKey): Route | null {
+    const split = currentSplit();
+    if (!split || !isSplit(split.layout)) return null;
+    const next = tabAfterClose(split.layout, key);
+    return next ? routeForTab(get(), split.tabRoot, split.layout, next) : null;
+  },
+
+  /** Closes the draft of a split item, with its pane when it was the only tab there. False when the item is not split. */
+  closeSplitDraft(): boolean {
+    const after = actions.splitRouteAfterClose(DRAFT_TAB);
+    if (!after) return false;
+    actions.navigate(after, true);
+    const split = currentSplit();
+    if (split) keepSplit(split.tabRoot, removeTab(split.layout, DRAFT_TAB));
+    return true;
+  },
+
   canGoBack() {
     return navIndex > 0;
   },
@@ -1820,15 +1980,17 @@ export const actions = {
     );
     const next = { ...get().terminalTabs, [tabRoot]: updated };
     saveTerminalTabs(next);
+    const splitLayouts = renameSplitTab(`terminal:${tempId}`, `terminal:${real.id}`);
     const cur = get().route;
     if (cur.view === "terminal" && cur.tabRoot === tabRoot && cur.terminalId === tempId) {
-      set({ terminalTabs: next, route: { ...cur, terminalId: real.id } });
+      set({ terminalTabs: next, splitLayouts, route: { ...cur, terminalId: real.id } });
     } else {
-      set({ terminalTabs: next });
+      set({ terminalTabs: next, splitLayouts });
     }
   },
 
   closeTerminalTab(tabRoot: string, terminalId: string) {
+    const after = actions.splitRouteAfterClose(`terminal:${terminalId}`);
     const list = get().terminalTabs[tabRoot] ?? [];
     const remaining = list.filter((t) => t.id !== terminalId);
     const next = { ...get().terminalTabs };
@@ -1842,7 +2004,9 @@ export const actions = {
     const cur = get().route;
     if (cur.view === "terminal" && cur.tabRoot === tabRoot && cur.terminalId === terminalId) {
       const nextTerm = remaining.at(-1);
-      if (nextTerm) {
+      if (after) {
+        actions.navigate(after, true);
+      } else if (nextTerm) {
         actions.navigate({ view: "terminal", tabRoot, terminalId: nextTerm.id, cwd: nextTerm.cwd }, true);
       } else if (get().threads[tabRoot]) {
         actions.navigate({ view: "thread", threadId: tabRoot }, true);
@@ -1966,6 +2130,7 @@ export const actions = {
       return;
     }
     clearEditorDrafts(editorId);
+    const after = actions.splitRouteAfterClose(`editor:${editorId}`);
     const list = get().editorTabs[tabRoot] ?? [];
     const remaining = list.filter((entry) => entry.id !== editorId);
     const next = { ...get().editorTabs };
@@ -1976,7 +2141,9 @@ export const actions = {
     const cur = get().route;
     if (cur.view === "editor" && cur.tabRoot === tabRoot && cur.editorId === editorId) {
       const nextEd = remaining.at(-1);
-      if (nextEd) {
+      if (after) {
+        actions.navigate(after, true);
+      } else if (nextEd) {
         actions.navigate({ view: "editor", tabRoot, editorId: nextEd.id, cwd: nextEd.cwd }, true);
       } else if (get().threads[tabRoot]) {
         actions.navigate({ view: "thread", threadId: tabRoot }, true);
@@ -2440,7 +2607,10 @@ export const actions = {
     const { thread } = await submitDraft(key, target, (receipt) =>
       client().request("threads.start", { agentId, cwd, content, options, ...receipt }),
     );
-    if (tabRoot && navigateOnStart) addTabToGroup(tabRoot, thread.id);
+    if (tabRoot && navigateOnStart) {
+      set({ splitLayouts: renameSplitTab(DRAFT_TAB, `thread:${thread.id}`, findGroupRoot(getTabGroups(), tabRoot)) });
+      addTabToGroup(tabRoot, thread.id);
+    }
     mergeSummaries([thread]);
     const sent = get().outgoing[key];
     if (sent) {
@@ -2461,6 +2631,7 @@ export const actions = {
     const { thread } = await submitDraft(fromThreadId, target, (receipt) =>
       client().request("threads.handoff", { fromThreadId, agentId, content, options, ...receipt }),
     );
+    set({ splitLayouts: renameSplitTab(`thread:${fromThreadId}`, `thread:${thread.id}`) });
     replaceTabInGroups(fromThreadId, thread.id);
     mergeSummaries([thread]);
     const route = get().route;

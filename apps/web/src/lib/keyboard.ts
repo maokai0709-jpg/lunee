@@ -16,6 +16,8 @@ export type CommandId =
   | "nextThread"
   | "navBack"
   | "navForward"
+  | "splitRight"
+  | "splitDown"
   | "changes"
   | "rawLog"
   | "focusComposer"
@@ -35,6 +37,8 @@ export const COMMANDS: readonly Command[] = [
   { id: "nextThread", label: "keys.nextThread", group: "app" },
   { id: "navBack", label: "keys.navBack", group: "app" },
   { id: "navForward", label: "keys.navForward", group: "app" },
+  { id: "splitRight", label: "split.right", group: "app" },
+  { id: "splitDown", label: "split.down", group: "app" },
   { id: "find", label: "keys.find", group: "thread" },
   { id: "quoteSelection", label: "keys.quoteSelection", group: "thread" },
   { id: "previousTurn", label: "keys.previousTurn", group: "thread" },
@@ -71,6 +75,10 @@ export function defaultBinding(id: CommandId): string {
       return "alt+arrowleft";
     case "navForward":
       return "alt+arrowright";
+    case "splitRight":
+      return "mod+\\";
+    case "splitDown":
+      return "mod+shift+\\";
     case "changes":
       return "mod+shift+d";
     case "rawLog":
