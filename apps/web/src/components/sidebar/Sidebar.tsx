@@ -46,6 +46,7 @@ import { cn, copyText } from "~/lib/utils";
 import { RpcFailure } from "~/api/protocol";
 import { type SidebarScope, getPrefs, getTabGroups, savePrefs, setSidebarGroupOpen, setSidebarScope, THREAD_SOURCES, usePrefs } from "~/state/prefs";
 import { findGroupRoot, getChildTabIds, getGroupActiveTab, getGroupTabs, getGroupUnreadTabs, getPendingArchiveVersion, isPendingArchive, subscribePendingArchive } from "~/state/tabGroups";
+import { isBusy, rowStatusThread } from "~/state/threadState";
 import { actions, hasUnseenFailure, hiddenProjectKeys, isCatalogStub, needsThreadAttention, threadAttention, useCanManageHost, useIsLocalDesktop, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { isTeamThread, TEAM_AGENT_ID } from "~/lib/team";
@@ -242,21 +243,7 @@ const ThreadRow = memo(function ThreadRow({
   const t = useT();
   const tabGroups = usePrefs((s) => s.tabGroups);
   const groupIds = !parentId ? getGroupTabs(tabGroups, thread.id) : [thread.id];
-  const statusThread = useStore((s) => {
-    if (needsThreadAttention(thread)) return thread;
-    if (groupIds.length <= 1) return thread;
-    let awaiting: ThreadSummary | null = null;
-    let failed: ThreadSummary | null = null;
-    for (const id of groupIds) {
-      if (id === thread.id) continue;
-      const candidate = s.threads[id];
-      if (!candidate) continue;
-      if (candidate.status === "running") return candidate;
-      if (candidate.status === "awaiting_input" && !awaiting) awaiting = candidate;
-      if (hasUnseenFailure(candidate) && !failed) failed = candidate;
-    }
-    return awaiting ?? failed ?? thread;
-  });
+  const statusThread = useStore((s) => rowStatusThread(thread, groupIds, s.threads));
   const busy = needsThreadAttention(statusThread);
   const unread = useStore((s) =>
     parentId ? !!s.unreadCompleted[thread.id] : getGroupUnreadTabs(tabGroups, thread.id, s.unreadCompleted, s.threads).length > 0,
@@ -1303,6 +1290,10 @@ export function SidebarContent() {
         : route.view === "new" && route.tabRoot
           ? findGroupRoot(tabGroups, route.tabRoot)
           : null;
+  const stateOf = useCallback(
+    (thread: ThreadSummary) => rowStatusThread(thread, getGroupTabs(tabGroups, thread.id), threads),
+    [tabGroups, threads],
+  );
   const unreadRows = useMemo(
     () => new Set(Object.keys(unreadCompleted).filter((id) => unreadCompleted[id] && threads[id]).map((id) => findGroupRoot(tabGroups, id))),
     [unreadCompleted, threads, tabGroups],
@@ -1351,7 +1342,7 @@ export function SidebarContent() {
     const attentionCounts = { input: 0, error: 0, running: 0, unread: 0 };
     for (const thread of all) {
       if (!baseMatches(thread) || !(filters.showArchived || !thread.archived)) continue;
-      const attn = threadAttention(thread);
+      const attn = threadAttention(stateOf(thread));
       if (attn === "input") attentionCounts.input += 1;
       else if (attn === "error") attentionCounts.error += 1;
       else if (attn === "running") attentionCounts.running += 1;
@@ -1360,7 +1351,7 @@ export function SidebarContent() {
     const matchesAttention = (thread: ThreadSummary) => {
       if (attentionFilter === "all") return true;
       if (attentionFilter === "unread") return unreadRows.has(thread.id);
-      return threadAttention(thread) === attentionFilter;
+      return threadAttention(stateOf(thread)) === attentionFilter;
     };
     const matches = (thread: ThreadSummary) =>
       baseMatches(thread) && (filters.showArchived || !thread.archived) && matchesAttention(thread);
@@ -1455,7 +1446,7 @@ export function SidebarContent() {
       const list = byProject.get(key) ?? [];
       const newest = list.reduce<number | null>((max, thread) => Math.max(max ?? 0, thread.updatedAt), null);
       const latest = newest ?? (project.threadCount === 0 ? project.lastActivityAt : project.lastRootActivityAt);
-      const busy = list.some((thread) => needsThreadAttention(thread) || unreadRows.has(thread.id));
+      const busy = list.some((thread) => needsThreadAttention(stateOf(thread)) || unreadRows.has(thread.id));
       const containsActive = key === activeKey || list.some((thread) => thread.id === activeId);
       // Folders the user added or pinned stay listed in the main list even without visible sessions.
       const manual = project.added || project.pinned || (project.threadCount === 0 && !scoped);
@@ -1481,7 +1472,7 @@ export function SidebarContent() {
     older.sort(byManualOrder);
     missing.sort(byManualOrder);
     return { workspaces, older, missing, other, quick, pinnedThreads, archivedShelf, worktreeParent, suffixes, loaded, attentionCounts };
-  }, [threads, projects, worktrees, unreadRows, filters, settings, app, hideDisabled, activityDays, minute, activeId, openSummary, scope, scoped, projectOrder, childTabIds, pendingArchiveVer, attentionFilter]);
+  }, [threads, projects, worktrees, unreadRows, filters, settings, app, hideDisabled, activityDays, minute, activeId, openSummary, scope, scoped, projectOrder, childTabIds, stateOf, pendingArchiveVer, attentionFilter]);
 
   // Remember newly seen folders at the end of the saved order so later activity cannot move them.
   useEffect(() => {
@@ -1585,11 +1576,11 @@ export function SidebarContent() {
       const collapsed = !(explicit(project.path) ?? defaultExpanded);
       const attention = !collapsed
         ? null
-        : list.some((thread) => threadAttention(thread) === "input")
+        : list.some((thread) => threadAttention(stateOf(thread)) === "input")
           ? "bg-warning shadow-[0_0_6px_var(--warning)]"
-          : list.some(hasUnseenFailure)
+          : list.some((thread) => hasUnseenFailure(stateOf(thread)))
             ? "bg-destructive shadow-[0_0_6px_var(--destructive)]"
-            : list.some((thread) => thread.status === "running")
+            : list.some((thread) => stateOf(thread).status === "running")
               ? "bg-primary shadow-[0_0_6px_var(--primary)]"
               : list.some((thread) => unreadRows.has(thread.id))
                 ? "bg-info shadow-[0_0_6px_var(--info)]"
@@ -1597,7 +1588,7 @@ export function SidebarContent() {
       const attentionCount = !collapsed
         ? 0
         : list.filter((thread) => {
-            const attn = threadAttention(thread);
+            const attn = threadAttention(stateOf(thread));
             return attn === "input" || attn === "error" || unreadRows.has(thread.id);
           }).length;
       const archivable = list.filter(
@@ -1653,7 +1644,7 @@ export function SidebarContent() {
       const ruleExpanded = (entry: ProjectEntry) =>
         entry.project.pinned ||
         entry.containsActive ||
-        entry.list.some((thread) => thread.status === "running" || thread.status === "awaiting_input");
+        entry.list.some((thread) => isBusy(stateOf(thread)));
       const workspaces = groups.workspaces.filter(listed);
       const fallback = workspaces.some(ruleExpanded) ? null : (workspaces[0]?.project.path ?? null);
       for (const entry of workspaces) add(entry, ruleExpanded(entry) || entry.project.path === fallback, groups.suffixes.get(entry.project.path));
@@ -1713,6 +1704,7 @@ export function SidebarContent() {
   }, [
     groups,
     unreadRows,
+    stateOf,
     projectExpanded,
     expandedMore,
     groupsOpen,

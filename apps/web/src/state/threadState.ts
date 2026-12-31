@@ -26,3 +26,16 @@ export function threadAttention(thread: Attention): "input" | "error" | "running
 export function needsThreadAttention(thread: Attention) {
   return threadAttention(thread) !== null;
 }
+
+/** The thread whose state a sidebar row shows: its own when it needs attention, else the tab of
+ * its group that does. */
+export function rowStatusThread<T extends Attention>(thread: T, tabIds: string[], threads: Record<string, T | undefined>): T {
+  if (needsThreadAttention(thread)) return thread;
+  const tabs = tabIds.flatMap((id) => threads[id] ?? []);
+  return (
+    tabs.find((tab) => tab.status === "running") ??
+    tabs.find((tab) => tab.status === "awaiting_input") ??
+    tabs.find(hasUnseenFailure) ??
+    thread
+  );
+}
