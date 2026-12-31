@@ -199,6 +199,12 @@ pub(crate) struct ThreadOverlay {
     pub deleted: bool,
 }
 
+impl ThreadOverlay {
+    fn put_away(&self) -> bool {
+        self.archived == Some(true) || self.deleted
+    }
+}
+
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub(crate) struct ProjectOverlay {
     pub name: Option<String>,
@@ -234,11 +240,7 @@ fn tab_groups_has_inactive(
     existing: Option<&serde_json::Value>,
     threads: &BTreeMap<String, ThreadOverlay>,
 ) -> bool {
-    let is_inactive = |id: &str| {
-        threads
-            .get(id)
-            .is_some_and(|overlay| overlay.archived == Some(true) || overlay.deleted)
-    };
+    let is_inactive = |id: &str| threads.get(id).is_some_and(ThreadOverlay::put_away);
     let in_existing = |id: &str| {
         existing
             .and_then(serde_json::Value::as_object)
@@ -276,11 +278,7 @@ fn prune_inactive_tab_groups(
     value: &mut serde_json::Value,
     threads: &BTreeMap<String, ThreadOverlay>,
 ) -> bool {
-    let is_inactive = |id: &str| {
-        threads
-            .get(id)
-            .is_some_and(|overlay| overlay.archived == Some(true) || overlay.deleted)
-    };
+    let is_inactive = |id: &str| threads.get(id).is_some_and(ThreadOverlay::put_away);
     let Some(map) = value.as_object_mut() else {
         return false;
     };
@@ -1051,7 +1049,8 @@ impl Home {
         })
     }
 
-    /// Drops what Lunee kept about sessions that no longer exist in their agent's own store.
+    /// Drops what Lunee kept about sessions that no longer exist in their agent's own store. A
+    /// listing can miss a session and show it again later, so the user's choice to put it away stays.
     pub(crate) fn forget_threads(&self, ids: &[String]) -> Result<()> {
         crate::attachments::forget_threads(self, ids);
         for id in ids {
@@ -1069,14 +1068,14 @@ impl Home {
                 state
                     .threads
                     .get(id)
-                    .is_some_and(|overlay| !overlay.deleted)
+                    .is_some_and(|overlay| !overlay.put_away())
             })
         }) {
             return Ok(());
         }
         self.change_state(|state| {
             for id in ids {
-                if state.threads.get(id).is_some_and(|overlay| overlay.deleted) {
+                if state.threads.get(id).is_some_and(ThreadOverlay::put_away) {
                     continue;
                 }
                 state.threads.remove(id);

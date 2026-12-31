@@ -285,7 +285,9 @@ impl Core {
                 state.issues.remove(id);
                 state.usage.remove(id);
                 state.queues.remove(id);
-                if !native_delete {
+                if native_delete {
+                    state.threads.remove(id);
+                } else {
                     state.threads.entry(id.to_owned()).or_default().deleted = true;
                 }
             })?;
@@ -1012,6 +1014,23 @@ mod tests {
         assert_eq!(shown(&core), "Old");
         index(&core, "Renamed again");
         assert_eq!(shown(&core), "Renamed again");
+    }
+
+    #[tokio::test]
+    async fn deleting_an_archived_session_leaves_no_record() {
+        let management = SessionManagement {
+            delete: true,
+            ..SessionManagement::default()
+        };
+        let (_root, core, _agent) = setup(management, false);
+        core.home
+            .change_state(|state| {
+                let overlay = state.threads.entry("codex:native".into()).or_default();
+                overlay.archived = Some(true);
+            })
+            .unwrap();
+        core.delete_thread("codex:native", &[]).await.unwrap();
+        assert!(core.home.read_state(|state| state.threads.is_empty()));
     }
 
     #[tokio::test]

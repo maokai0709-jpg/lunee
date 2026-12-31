@@ -157,7 +157,7 @@ Renaming, archiving and deleting go through each agent's own interface, as if th
 | Antigravity | Lunee only | Lunee only | `agy conversations clean --yes <id>` | `agy --conversation <id>` |
 | Kiro, Devin and other ACP agents | Lunee only | Lunee only | ACP `session/delete` when advertised | Kiro: `kiro-cli chat --resume-id <id>` |
 
-- Native rename and archive changes update the disposable index immediately and clear any local override. Only agents without native support keep a persistent override. A failed batch item is excluded from undo.
+- Native rename and archive changes update the disposable index immediately and clear any local override. Only agents without native support keep a persistent override. It outlives the session's index row, so a listing that misses an archived session once does not bring it back. A failed batch item is excluded from undo.
 - Before permanent deletion the client previews the linked internal sessions and confirms their IDs. Each completed deletion clears associated drafts on connected clients.
 - ACP option preparation requires an advertised delete method or a preset cleanup command. Otherwise cached choices and session-independent options remain available before the first message.
 - Codex refuses to resume an archived session, so continuing an archived Codex conversation restores it first, as an archived thread in Lunee comes back when it continues.

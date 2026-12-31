@@ -1968,6 +1968,40 @@ async fn reconciles_unique_offline_session_alias_and_rekeys_tab_groups() {
 }
 
 #[tokio::test]
+async fn an_archived_session_stays_archived_when_a_listing_misses_it_once() {
+    let root = tempfile::tempdir().unwrap();
+    let agent = CountingAgent::new("kiro", vec![record("kept"), record("archived")]);
+    let registry = Registry::new([agent.clone() as Arc<dyn Agent>]).unwrap();
+    let home = Home::open(root.path().join(".lunee"), root.path().into()).unwrap();
+    enable(&home, &["kiro"]);
+    home.change_state(|state| {
+        for (id, archived) in [("kiro:archived", Some(true)), ("kiro:kept", None)] {
+            let overlay = crate::home::ThreadOverlay {
+                archived,
+                created_here: true,
+                ..crate::home::ThreadOverlay::default()
+            };
+            state.threads.insert(id.into(), overlay);
+        }
+    })
+    .unwrap();
+    let core = Core::new(home, registry);
+    core.refresh_history().await;
+
+    *agent.listing.lock().unwrap() = Vec::new();
+    core.refresh_history().await;
+    assert!(core.store.get("kiro:archived").unwrap().is_none());
+    assert!(core.store.get("kiro:kept").unwrap().is_none());
+
+    *agent.listing.lock().unwrap() = vec![record("kept"), record("archived")];
+    core.refresh_history().await;
+    let archived = |id: &str| core.overlay(core.store.get(id).unwrap().unwrap()).archived;
+    assert!(archived("kiro:archived"));
+    assert!(!archived("kiro:kept"));
+    assert!(!core.created_here("kiro:kept"));
+}
+
+#[tokio::test]
 async fn does_not_reconcile_ambiguous_session_aliases() {
     let root = tempfile::tempdir().unwrap();
     let temp_record = SessionRecord {
