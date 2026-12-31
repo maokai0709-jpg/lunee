@@ -1178,51 +1178,97 @@ impl Core {
         agent: &Arc<dyn Agent>,
         summary: &ThreadSummary,
     ) -> Result<Transcript> {
-        if self.history_rolled_back(summary) {
-            return self.read_authoritative_history_items(agent, summary).await;
-        }
-        #[cfg(feature = "acp")]
-        match self.read_deepseek_store(summary).await {
-            Ok(Some(transcript)) => return Ok(transcript),
-            Ok(None) => {}
-            Err(error) => self
-                .home
-                .log(&format!("Reading {} history: {error}", summary.id)),
-        }
-        if agent.id() == "codex"
-            && summary
-                .origin
-                .as_deref()
-                .is_some_and(|origin| origin.starts_with("Codex desktop catalog ("))
-        {
-            return Ok(Transcript::default());
-        }
-        #[cfg(feature = "codex")]
-        let local = if agent.id() == "codex" && !summary.live {
-            match self.read_codex_store(&summary.native_id).await {
+        let read = async {
+            if self.history_rolled_back(summary) {
+                return self.read_authoritative_history_items(agent, summary).await;
+            }
+            #[cfg(feature = "acp")]
+            match self.read_deepseek_store(summary).await {
                 Ok(Some(transcript)) => return Ok(transcript),
-                result => result,
+                Ok(None) => {}
+                Err(error) => self
+                    .home
+                    .log(&format!("Reading {} history: {error}", summary.id)),
             }
-        } else {
-            Ok(None)
-        };
-        let result = self.read_authoritative_history_items(agent, summary).await;
-        #[cfg(feature = "codex")]
-        if agent.id() == "codex"
-            && result
-                .as_ref()
-                .map_or(true, |transcript| transcript.items.is_empty())
-        {
-            let local = if summary.live {
-                self.read_codex_store(&summary.native_id).await
+            if agent.id() == "codex"
+                && summary
+                    .origin
+                    .as_deref()
+                    .is_some_and(|origin| origin.starts_with("Codex desktop catalog ("))
+            {
+                return Ok(Transcript::default());
+            }
+            #[cfg(feature = "codex")]
+            let local = if agent.id() == "codex" && !summary.live {
+                match self.read_codex_store(&summary.native_id).await {
+                    Ok(Some(transcript)) => return Ok(transcript),
+                    result => result,
+                }
             } else {
-                local
+                Ok(None)
             };
-            if let Some(transcript) = local? {
-                return Ok(transcript);
+            let result = self.read_authoritative_history_items(agent, summary).await;
+            #[cfg(feature = "codex")]
+            if agent.id() == "codex"
+                && result
+                    .as_ref()
+                    .map_or(true, |transcript| transcript.items.is_empty())
+            {
+                let local = if summary.live {
+                    self.read_codex_store(&summary.native_id).await
+                } else {
+                    local
+                };
+                if let Some(transcript) = local? {
+                    return Ok(transcript);
+                }
+            }
+            result
+        };
+        let mut transcript = read.await?;
+        self.fill_remembered_turn_runs(&summary.id, &mut transcript.items);
+        Ok(transcript)
+    }
+
+    /// Fills model and effort Lunee remembered for turns the agent's own history leaves blank.
+    /// Each turn takes the nearest end time within 30 seconds, each remembered record once.
+    fn fill_remembered_turn_runs(&self, thread_id: &str, items: &mut [ItemDraft]) {
+        let needs = |item: &ItemDraft| matches!(&item.kind, ItemKind::TurnEnd { run, .. } if run.model.is_none() || run.effort.is_none());
+        if !items.iter().any(needs) {
+            return;
+        }
+        let records = match self.store.turn_runs(thread_id) {
+            Ok(records) => records,
+            Err(error) => {
+                self.home.log(&format!(
+                    "Could not read remembered turn runs of {thread_id}: {error}"
+                ));
+                return;
+            }
+        };
+        let mut used = vec![false; records.len()];
+        for item in items.iter_mut() {
+            let Some(ts) = item.ts else {
+                continue;
+            };
+            let ItemKind::TurnEnd { run, .. } = &mut item.kind else {
+                continue;
+            };
+            let mut best: Option<(usize, i64)> = None;
+            for (index, (ended_at, _)) in records.iter().enumerate() {
+                if used[index] {
+                    continue;
+                }
+                let diff = (ended_at - ts).abs();
+                if diff <= 30_000 && best.is_none_or(|(_, best_diff)| diff < best_diff) {
+                    best = Some((index, diff));
+                }
+            }
+            if let Some((index, _)) = best {
+                used[index] = true;
+                run.fill(&records[index].1);
             }
         }
-        result
     }
 
     /// The history a thread shows when it is opened. An agent that cannot replay past messages

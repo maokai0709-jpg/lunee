@@ -830,6 +830,17 @@ impl Thread {
                 if let ItemKind::TurnEnd { run, .. } = &mut draft.kind {
                     if let Some(shown) = state.turn_run.take() {
                         run.fill(&shown);
+                        if shown.model.is_some() || shown.effort.is_some() {
+                            let ended_at = draft.ts.unwrap_or_else(now);
+                            if let Err(error) =
+                                core.store.set_turn_run(&state.summary.id, ended_at, run)
+                            {
+                                core.home.log(&format!(
+                                    "Could not remember turn run of {}: {error}",
+                                    state.summary.id
+                                ));
+                            }
+                        }
                     }
                     core.record_usage(&state.summary, &state.usage, true);
                 }

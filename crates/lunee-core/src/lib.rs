@@ -27,6 +27,8 @@ pub mod storage;
 mod system_metrics;
 mod team;
 mod terminal;
+#[cfg(test)]
+mod turn_run_tests;
 pub mod updater;
 mod voice;
 pub mod workspace;

@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS documents (thread TEXT NOT NULL, row_id INTEGER NOT N
 CREATE TABLE IF NOT EXISTS message_items (row_id INTEGER PRIMARY KEY, thread TEXT NOT NULL, item TEXT NOT NULL, mark TEXT);
 CREATE INDEX IF NOT EXISTS message_items_thread ON message_items(thread);
 CREATE TABLE IF NOT EXISTS thread_options (thread TEXT PRIMARY KEY, options TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS turn_runs (thread TEXT NOT NULL, ended_at INTEGER NOT NULL, model TEXT, effort TEXT, PRIMARY KEY(thread, ended_at));
 ";
 
 const SUMMARY: &str = "coalesce((SELECT json_set(summary,'$.archived',json(iif(t.archived,'true','false'))) FROM attached WHERE id=t.id),t.summary), l.data,
@@ -299,6 +300,53 @@ impl Index {
             )
             .map_err(internal)?;
         Ok(())
+    }
+
+    /// Remembers what a turn Lunee watched ran with, for agents whose transcripts omit it.
+    pub fn set_turn_run(
+        &self,
+        thread_id: &str,
+        ended_at: i64,
+        run: &lunee_proto::TurnRun,
+    ) -> Result<()> {
+        self.0
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO turn_runs(thread,ended_at,model,effort) VALUES (?1,?2,?3,?4)
+                 ON CONFLICT(thread,ended_at) DO UPDATE SET model=excluded.model, effort=excluded.effort
+                 WHERE turn_runs.model IS NOT excluded.model OR turn_runs.effort IS NOT excluded.effort",
+                params![thread_id, ended_at, run.model.as_deref(), run.effort.as_deref()],
+            )
+            .map_err(internal)?;
+        Ok(())
+    }
+
+    /// Remembered turns of `thread_id` as `(ended_at, run)`, with `thinking_ms` unset.
+    pub fn turn_runs(&self, thread_id: &str) -> Result<Vec<(i64, lunee_proto::TurnRun)>> {
+        let conn = self.reader();
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT ended_at, model, effort FROM turn_runs WHERE thread=?1 ORDER BY ended_at",
+            )
+            .map_err(internal)?;
+        let rows = stmt
+            .query_map([thread_id], |row| {
+                Ok((
+                    row.get(0)?,
+                    lunee_proto::TurnRun {
+                        model: row.get(1)?,
+                        effort: row.get(2)?,
+                        thinking_ms: None,
+                    },
+                ))
+            })
+            .map_err(internal)?;
+        let mut runs = Vec::new();
+        for row in rows {
+            runs.push(row.map_err(internal)?);
+        }
+        Ok(runs)
     }
 
     pub fn projects(&self, overlays: &str) -> Result<Vec<ProjectActivity>> {
@@ -689,6 +737,7 @@ impl Index {
                 "DELETE FROM documents WHERE thread=?1",
                 "DELETE FROM message_items WHERE thread=?1",
                 "DELETE FROM thread_options WHERE thread=?1",
+                "DELETE FROM turn_runs WHERE thread=?1",
             ] {
                 tx.execute(sql, [&id]).map_err(internal)?;
             }
@@ -913,6 +962,7 @@ fn migrate_internal(conn: &mut Connection) -> rusqlite::Result<()> {
         "DELETE FROM message_items WHERE NOT EXISTS(SELECT 1 FROM documents d
              WHERE d.thread=message_items.thread AND d.row_id=message_items.row_id);
          DELETE FROM thread_options WHERE thread NOT IN (SELECT id FROM threads);
+         DELETE FROM turn_runs WHERE thread NOT IN (SELECT id FROM threads);
          UPDATE threads SET indexed=NULL WHERE indexed IS NOT NULL AND EXISTS(
              SELECT 1 FROM documents d WHERE d.thread=threads.id AND d.row_id>0
              AND NOT EXISTS(SELECT 1 FROM message_items i WHERE i.row_id=d.row_id
