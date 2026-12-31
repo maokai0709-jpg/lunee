@@ -134,7 +134,6 @@ impl Core {
                             self.home.change_state(|state| {
                                 if let Some(old) = state.threads.get_mut(&summary.id) {
                                     old.archived = None;
-                                    old.archived_at = None;
                                 }
                             })?;
                         }

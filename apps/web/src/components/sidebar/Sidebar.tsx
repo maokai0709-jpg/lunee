@@ -1385,7 +1385,7 @@ export function SidebarContent() {
     }
     const byProject = new Map<string, ThreadSummary[]>();
     for (const thread of all) {
-      if (!matches(thread)) continue;
+      if (thread.archived || !matches(thread)) continue;
       const rawKey = normalize(thread.cwd);
       const key = worktreeParent.get(rawKey)?.mainKey ?? rawKey;
       const list = byProject.get(key);
@@ -1404,8 +1404,13 @@ export function SidebarContent() {
         matches(thread) &&
         visiblePath(worktreeParent.get(normalize(thread.cwd))?.mainKey ?? normalize(thread.cwd)),
     );
-    // Archived threads stay archived but are not listed in their own sidebar section.
-    const archivedShelf: ThreadSummary[] = [];
+    // Archived threads are listed in their own section only, never among the others.
+    const archivedShelf = all.filter(
+      (thread) =>
+        thread.archived &&
+        matches(thread) &&
+        visiblePath(worktreeParent.get(normalize(thread.cwd))?.mainKey ?? normalize(thread.cwd)),
+    );
 
     const quick = [...byProject.entries()]
       .filter(([key]) => quickKey(key) && visiblePath(key))

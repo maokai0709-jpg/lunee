@@ -714,6 +714,60 @@ async fn a_short_follow_up_keeps_the_handoff() {
 }
 
 #[tokio::test]
+async fn an_archived_team_hands_nothing_on_until_it_is_restored() {
+    let _home = HOME.lock().await;
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let agent = |id: &str| {
+        json!({
+            "id": id, "name": id, "command": "python3",
+            "args": [concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_acp.py")],
+            "env": {"FAKE_ACP_STORE": home.join("store")},
+        })
+    };
+    let settings = json!({
+        "customAcpAgents": [agent("one"), agent("two")],
+        "agents": {"one": {"enabled": true}, "two": {"enabled": true}},
+    });
+    std::fs::create_dir(home.join("store")).unwrap();
+    std::fs::write(home.join("config.json"), settings.to_string()).unwrap();
+    let server = serve(home).await;
+    std::env::set_var("LUNEE_HOME", home);
+    let mut client = LocalClient::connect().await.unwrap();
+    let client = &mut client;
+
+    let params = json!({
+        "team": {"members": [member("设计", "one"), member("开发", "two")], "rules": "RULES"},
+        "cwd": home, "content": says("say: plan"),
+    });
+    let ThreadResult { thread } = client.call("teams.start", &params).await.unwrap();
+    let id = thread.id;
+    rest(client, &id, 2).await;
+
+    send(client, &id, r"@设计 slow: \a开发 say: built").await;
+    let archive = |archived: bool| json!({"threadId": id, "archived": archived});
+    let _: Value = client.call("threads.update", archive(true)).await.unwrap();
+    let shown = rest(client, &id, 4).await;
+    assert_eq!(shown.len(), 4, "{shown:?}");
+    let waiting = team(client, &id).await.waiting.unwrap();
+    assert_eq!(waiting.reason, TeamWait::Ask);
+
+    let handoff = json!({"threadId": id});
+    let message = json!({"threadId": id, "content": says("say: no")});
+    for (method, params) in [("teams.handoff", &handoff), ("threads.send", &message)] {
+        assert!(client.call::<Value>(method, params).await.is_err());
+    }
+    assert_eq!(lines(client, &id).await, shown);
+    assert!(team(client, &id).await.waiting.is_some());
+
+    let _: Value = client.call("threads.update", archive(false)).await.unwrap();
+    let _: Value = client.call("teams.handoff", &handoff).await.unwrap();
+    let shown = rest(client, &id, 6).await;
+    assert_eq!(shown[5], "built", "{shown:?}");
+    stop(server).await;
+}
+
+#[tokio::test]
 async fn a_member_switches_its_model_before_its_thinking_level() {
     let _home = HOME.lock().await;
     let home = tempfile::tempdir().unwrap();

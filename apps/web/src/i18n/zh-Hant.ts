@@ -123,6 +123,7 @@ export const zhHant: Record<MessageKey, string> = {
   "thread.rename": "重新命名",
   "thread.archive": "封存",
   "thread.unarchive": "取消封存",
+  "thread.archivedHint": "工作階段已封存，取消封存後才能傳送訊息。",
   "thread.acknowledgeFailure": "標為已查看",
   "thread.rawLog": "原始日誌",
   "thread.from": "來自 {source}",

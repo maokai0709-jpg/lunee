@@ -181,6 +181,15 @@ export function ThreadView({ threadId, embedded = false }: { threadId: string; e
                 <>
                   <DockedRequests thread={thread} />
                   <DelegatedTrack summary={summary ?? thread.summary} />
+                  {(summary ?? thread.summary).archived ? (
+                    <div role="status" className="mx-auto mb-1.5 flex w-full max-w-(--chat-content-max-width) flex-wrap items-center justify-between gap-2 px-1 text-xs text-muted-foreground">
+                      <span className="min-w-0">{t("thread.archivedHint")}</span>
+                      <Button size="xs" variant="outline" onClick={() => toggleThreadArchive(summary ?? thread.summary, t)}>
+                        <ArchiveRestoreIcon />
+                        {t("thread.unarchive")}
+                      </Button>
+                    </div>
+                  ) : null}
                   {team ? (
                     <>
                       <TeamBar team={team} summary={summary ?? thread.summary} />
@@ -598,7 +607,7 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
   const realProjectCwd =
     summary.cwd && !isScratchOrTempPath(summary.cwd) && !isQuickChatFolder(summary.cwd, projects, app) ? summary.cwd : null;
 
-  const canSend = summary.resumable || !!pendingSwitch;
+  const canSend = !summary.archived && (summary.resumable || !!pendingSwitch);
 
   const switchBanner = pendingSwitch ? (
     <div
@@ -830,8 +839,8 @@ function TeamComposer({ thread, team }: { thread: OpenThread; team: Team }) {
         running={running}
         midTurnInput={recipient.id === current.id && agent?.capabilities.midTurnInput}
         imageInput={agent?.capabilities.imageInput ?? false}
-        readOnly={!summary.resumable}
-        placeholder={t("composer.placeholder", { agent: recipient.role })}
+        readOnly={!summary.resumable || summary.archived}
+        placeholder={summary.archived ? t("composer.readOnly") : t("composer.placeholder", { agent: recipient.role })}
         agent={agent}
         autoFocus={paneFocused}
       />

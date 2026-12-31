@@ -123,6 +123,7 @@ export const ja: Record<MessageKey, string> = {
   "thread.rename": "名前を変更",
   "thread.archive": "アーカイブ",
   "thread.unarchive": "アーカイブ解除",
+  "thread.archivedHint": "このスレッドはアーカイブ済みです。アーカイブを解除するとメッセージを送信できます。",
   "thread.acknowledgeFailure": "確認済みにする",
   "thread.rawLog": "生ログ",
   "thread.from": "{source} から",

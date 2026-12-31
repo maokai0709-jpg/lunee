@@ -527,7 +527,7 @@ const TimelineRows = memo(function TimelineRows({ rows, model, items, threadId, 
   const threadActionCaps = useStore((s) => {
     const summary = s.threads[threadId] ?? s.open[threadId]?.summary;
     const queued = s.open[threadId]?.queue.length ?? 0;
-    if (!summary?.resumable || summary.status === "running" || summary.status === "awaiting_input" || queued > 0) return 0;
+    if (!summary?.resumable || summary.archived || summary.status === "running" || summary.status === "awaiting_input" || queued > 0) return 0;
     if (s.settings?.agents[summary.agentId]?.enabled !== true) return 0;
     const agent = s.agents.find((entry) => entry.id === summary.agentId);
     if (!agent?.installed || agent.error) return 0;

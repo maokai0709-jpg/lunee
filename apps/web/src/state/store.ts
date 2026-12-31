@@ -526,7 +526,7 @@ function activeOrder(thread: ThreadSummary) {
 /** Whether a thread takes side questions right now: a resumable thread whose agent has them. */
 export function canAskSide(state: Pick<State, "threads" | "open" | "agents">, threadId: string) {
   const summary = state.threads[threadId] ?? state.open[threadId]?.summary;
-  return !!summary?.resumable && !!state.agents.find((agent) => agent.id === summary.agentId)?.capabilities.sideQuestion;
+  return !!summary?.resumable && !summary.archived && !!state.agents.find((agent) => agent.id === summary.agentId)?.capabilities.sideQuestion;
 }
 
 type SplitState = Pick<State, "route" | "splitLayouts" | "terminalTabs" | "editorTabs" | "threads">;

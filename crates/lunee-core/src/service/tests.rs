@@ -775,7 +775,7 @@ fn normalize_agent_options_adds_antigravity_turbo_once() {
 }
 
 #[tokio::test]
-async fn archive_wakes_on_new_activity_and_returns_archived_ids() {
+async fn archive_survives_new_activity_and_returns_archived_ids() {
     let root = tempfile::tempdir().unwrap();
     let project = files::normalize(root.path());
     let cwd = project.to_string_lossy().into_owned();
@@ -847,17 +847,17 @@ async fn archive_wakes_on_new_activity_and_returns_archived_ids() {
     };
     assert_eq!(needle(), vec![true]);
 
-    let woken = make(200);
-    core.store.mark(&woken, None, "m2", &woken.title).unwrap();
-    assert!(!core.overlay(woken.clone()).archived);
-    assert_eq!(
-        core.threads(ThreadsListParams::default())
-            .unwrap()
-            .threads
-            .len(),
-        1
-    );
-    assert_eq!(needle(), vec![false]);
+    let updated = make(200);
+    core.store
+        .mark(&updated, None, "m2", &updated.title)
+        .unwrap();
+    assert!(core.overlay(updated.clone()).archived);
+    assert!(core
+        .threads(ThreadsListParams::default())
+        .unwrap()
+        .threads
+        .is_empty());
+    assert_eq!(needle(), vec![true]);
 
     let rebatch = core
         .archive_project_threads_everywhere(ProjectArchiveParams {
@@ -866,8 +866,8 @@ async fn archive_wakes_on_new_activity_and_returns_archived_ids() {
         })
         .await
         .unwrap();
-    assert_eq!(rebatch.archived_count, 1);
-    assert!(core.overlay(woken).archived);
+    assert_eq!(rebatch.archived_count, 0);
+    assert!(core.overlay(updated).archived);
 }
 
 #[tokio::test]

@@ -123,6 +123,7 @@ export const ko: Record<MessageKey, string> = {
   "thread.rename": "이름 바꾸기",
   "thread.archive": "보관",
   "thread.unarchive": "보관 해제",
+  "thread.archivedHint": "보관된 스레드입니다. 보관을 해제해야 메시지를 보낼 수 있습니다.",
   "thread.acknowledgeFailure": "확인한 것으로 표시",
   "thread.rawLog": "원본 로그",
   "thread.from": "{source}에서",

@@ -123,6 +123,7 @@ export const fr: Record<MessageKey, string> = {
   "thread.rename": "Renommer",
   "thread.archive": "Archiver",
   "thread.unarchive": "Désarchiver",
+  "thread.archivedHint": "Ce fil est archivé. Désarchivez-le pour envoyer des messages.",
   "thread.acknowledgeFailure": "Marquer comme vu",
   "thread.rawLog": "Journal brut",
   "thread.from": "depuis {source}",

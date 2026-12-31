@@ -123,6 +123,7 @@ export const zh: Record<MessageKey, string> = {
   "thread.rename": "重命名",
   "thread.archive": "归档",
   "thread.unarchive": "取消归档",
+  "thread.archivedHint": "会话已归档，取消归档后才能发送消息。",
   "thread.acknowledgeFailure": "标为已查看",
   "thread.rawLog": "原始日志",
   "thread.from": "来自 {source}",

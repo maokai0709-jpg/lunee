@@ -384,10 +384,6 @@ impl Thread {
         }
     }
 
-    pub(crate) fn updated_at(&self) -> i64 {
-        self.state.lock().unwrap().summary.updated_at
-    }
-
     pub(crate) fn history_reload_needed(&self) -> bool {
         self.state.lock().unwrap().history_reload_needed
     }
@@ -1192,6 +1188,11 @@ impl Thread {
             return Ok(false);
         }
         let core = self.core();
+        if core.overlay(self.summary()).archived {
+            return Err(bad_request(
+                "Unarchive the thread before sending a message in it",
+            ));
+        }
         let agent_id = self.state.lock().unwrap().summary.agent_id.clone();
         let steer = core
             .agent_info(&agent_id)
@@ -1430,8 +1431,12 @@ impl Thread {
         let Some(core) = self.core.upgrade() else {
             return;
         };
+        let archived = core.overlay(self.summary()).archived;
         let (session, queued, thread_id, seq, messages) = {
             let mut state = self.state.lock().unwrap();
+            if archived {
+                state.queue_held = true;
+            }
             if state.active() || state.queue_held {
                 return;
             }
@@ -1826,9 +1831,9 @@ impl Thread {
     ) -> Result<()> {
         let core = self.core();
         let ThreadRespondParams {
-            thread_id,
             request_id,
             resolution,
+            ..
         } = params;
         let content = {
             let mut state = self.state.lock().unwrap();
@@ -1856,7 +1861,7 @@ impl Thread {
                     let mut state = self.state.lock().unwrap();
                     state.sent_answers.retain(|answer| *answer != content);
                 }
-                sent.map(|_| core.wake_archived_thread(&thread_id))
+                sent.map(|_| ())
             }
             Ok(None) => Ok(()),
             Err(error) => Err(error),

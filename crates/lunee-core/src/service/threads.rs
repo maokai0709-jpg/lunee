@@ -21,9 +21,7 @@ impl Core {
                 thread.title.clone_from(title);
             }
             if let Some(archived) = overlay.archived {
-                if !archived || overlay.archived_at.is_none_or(|at| thread.updated_at <= at) {
-                    thread.archived = archived;
-                }
+                thread.archived = archived;
             }
             thread.auto_deny = overlay.auto_deny;
             if let Some(pinned) = overlay.pinned {
@@ -113,7 +111,7 @@ impl Core {
             }
             .await;
             match sent {
-                Ok(()) => core.wake_archived_thread(&parent),
+                Ok(()) => {}
                 Err(error) => {
                     // The next finished turn of the delegated thread tries again.
                     let kept = core.home.change_state(|state| {
@@ -210,12 +208,6 @@ impl Core {
             (None, Some(thread)) => thread.title.clone(),
             (None, None) => String::new(),
         };
-        let current_updated_at = match (&existing, &actor) {
-            (Some(thread), Some(live)) => thread.updated_at.max(live.updated_at()),
-            (Some(thread), None) => thread.updated_at,
-            (None, Some(live)) => live.updated_at(),
-            (None, None) => 0,
-        };
         self.home.change_state(|state| {
             let overlay = state.threads.entry(params.thread_id.clone()).or_default();
             if let Some(title) = params.title {
@@ -225,7 +217,6 @@ impl Core {
             }
             if let Some(archived) = params.archived {
                 overlay.archived = Some(archived);
-                overlay.archived_at = archived.then_some(current_updated_at);
             }
             if let Some(enabled) = params.auto_deny {
                 overlay.auto_deny = enabled;
@@ -319,13 +310,10 @@ impl Core {
                 .into_iter()
                 .filter_map(|thread| {
                     let overlay = state.threads.entry(thread.id.clone()).or_default();
-                    let currently_archived = overlay.archived == Some(true)
-                        && overlay.archived_at.is_none_or(|at| thread.updated_at <= at);
-                    if overlay.pinned == Some(true) || currently_archived {
+                    if overlay.pinned == Some(true) || overlay.archived == Some(true) {
                         return None;
                     }
                     overlay.archived = Some(true);
-                    overlay.archived_at = Some(thread.updated_at);
                     Some(thread)
                 })
                 .collect::<Vec<_>>()
@@ -354,44 +342,6 @@ impl Core {
             archived_thread_ids,
             failures: Default::default(),
         })
-    }
-
-    pub(crate) fn wake_archived_thread(&self, thread_id: &str) {
-        let is_archived = self.home.read_state(|state| {
-            state
-                .threads
-                .get(thread_id)
-                .is_some_and(|overlay| overlay.archived == Some(true))
-        });
-        if !is_archived {
-            return;
-        }
-        let cleared = self
-            .home
-            .change_state(|state| {
-                let Some(overlay) = state.threads.get_mut(thread_id) else {
-                    return false;
-                };
-                if overlay.archived != Some(true) {
-                    return false;
-                }
-                overlay.archived = None;
-                overlay.archived_at = None;
-                true
-            })
-            .unwrap_or(false);
-        if !cleared {
-            return;
-        }
-        self.project_refresh_requested
-            .store(true, Ordering::Release);
-        if let Some(actor) = self.sessions.get(thread_id) {
-            actor.overlay_changed();
-        } else if let Ok(Some(existing)) = self.store.get(thread_id) {
-            self.publish(ServerEvent::ThreadsUpserted {
-                threads: vec![self.overlay(existing)],
-            });
-        }
     }
 
     pub fn threads(&self, params: ThreadsListParams) -> Result<ThreadsListResult> {

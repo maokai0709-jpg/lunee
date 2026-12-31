@@ -177,8 +177,6 @@ pub(crate) struct ThreadOverlay {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_base: Option<String>,
     pub archived: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub archived_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pinned: Option<bool>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1020,9 +1018,6 @@ impl Home {
                 }
                 if dst.archived.is_none() {
                     dst.archived = src.archived;
-                }
-                if dst.archived_at.is_none() {
-                    dst.archived_at = src.archived_at;
                 }
                 if dst.pinned.is_none() {
                     dst.pinned = src.pinned;

@@ -509,7 +509,6 @@ impl Core {
             self.change_team(id, |record| record.team.waiting = Some(waiting))?;
             return Err(error);
         }
-        self.wake_archived_thread(id);
         Ok(())
     }
 
@@ -1141,10 +1140,9 @@ impl TeamSession {
             return;
         };
         let from = &team.members[member];
-        let queued = core
-            .sessions
-            .get(&self.id)
-            .is_some_and(|thread| thread.has_queued());
+        let session = core.sessions.get(&self.id);
+        let queued = session.as_ref().is_some_and(|thread| thread.has_queued());
+        let archived = session.is_some_and(|thread| core.overlay(thread.summary()).archived);
         let stopped = self.run.lock().unwrap().stopped;
         let ask = if stop_reason == StopReason::EndTurn && !stopped {
             core.sessions.get(thread_id).map_or(Ask::Nothing, |thread| {
@@ -1186,7 +1184,7 @@ impl TeamSession {
             Ask::Nothing => None,
             Ask::Unclear(task) => Some(wait(None, task, TeamWait::Unclear)),
             Ask::Member(to, task) => {
-                let reason = if team.ask_each {
+                let reason = if team.ask_each || archived {
                     Some(TeamWait::Ask)
                 } else if team.trail.len() > MAX_HANDOFFS {
                     Some(TeamWait::Limit)

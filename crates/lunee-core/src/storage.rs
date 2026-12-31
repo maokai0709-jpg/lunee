@@ -57,10 +57,7 @@ const VISIBLE_HISTORY: &str = "NOT (t.agent='codex' AND (t.source='cloud'
         ('chatgpt','Codex desktop catalog (cloud)','Codex desktop catalog (remote)')))";
 /// A Codex desktop catalog entry with no transcript of its own; listed with automated sessions.
 const CATALOG_STUB: &str = "coalesce(t.summary->>'origin','') = 'Codex desktop catalog (local)'";
-const EFFECTIVE_ARCHIVED: &str = "CASE
-    WHEN o.value->>'archived' = 1 AND o.value->>'archived_at' IS NOT NULL AND t.updated > (o.value->>'archived_at') THEN t.archived
-    ELSE coalesce(o.value->>'archived', t.archived)
-END";
+const EFFECTIVE_ARCHIVED: &str = "coalesce(o.value->>'archived', t.archived)";
 
 #[derive(Default)]
 pub(crate) struct Changes {

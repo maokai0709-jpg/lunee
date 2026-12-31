@@ -121,6 +121,7 @@ export const en = {
   "thread.rename": "Rename",
   "thread.archive": "Archive",
   "thread.unarchive": "Unarchive",
+  "thread.archivedHint": "This thread is archived. Unarchive it to send messages.",
   "thread.acknowledgeFailure": "Mark as viewed",
   "thread.rawLog": "Raw log",
   "thread.from": "from {source}",

@@ -2002,6 +2002,54 @@ async fn an_archived_session_stays_archived_when_a_listing_misses_it_once() {
 }
 
 #[tokio::test]
+async fn archived_and_deleted_sessions_stay_away_when_their_agent_updates_them() {
+    let root = tempfile::tempdir().unwrap();
+    let ids = ["archived", "deleted"];
+    let agent = CountingAgent::new("kiro", ids.map(record).to_vec());
+    let registry = Registry::new([agent.clone() as Arc<dyn Agent>]).unwrap();
+    let home = Home::open(root.path().join(".lunee"), root.path().into()).unwrap();
+    enable(&home, &["kiro"]);
+    let core = Core::new(home, registry);
+    core.refresh_history().await;
+    let archive = |archived| lunee_proto::rpc::ThreadUpdateParams {
+        thread_id: "kiro:archived".into(),
+        title: None,
+        archived: Some(archived),
+        pinned: None,
+        auto_deny: None,
+    };
+    core.update_thread(archive(true)).unwrap();
+    core.delete_thread("kiro:deleted", &[]).await.unwrap();
+
+    let listed = |include_archived| {
+        core.threads(lunee_proto::rpc::ThreadsListParams {
+            include_archived: Some(include_archived),
+            ..Default::default()
+        })
+        .unwrap()
+        .threads
+        .into_iter()
+        .map(|thread| (thread.id, thread.archived))
+        .collect::<Vec<_>>()
+    };
+    let updated = ids.map(|id| SessionRecord {
+        updated_at: 9_000,
+        ..record(id)
+    });
+    for listing in [updated.to_vec(), Vec::new(), updated.to_vec()] {
+        let shown = !listing.is_empty();
+        *agent.listing.lock().unwrap() = listing;
+        core.refresh_history().await;
+        assert_eq!(listed(false), []);
+        let archived = shown.then(|| ("kiro:archived".to_owned(), true));
+        assert_eq!(listed(true), archived.into_iter().collect::<Vec<_>>());
+    }
+
+    core.update_thread(archive(false)).unwrap();
+    assert_eq!(listed(false), [("kiro:archived".to_owned(), false)]);
+}
+
+#[tokio::test]
 async fn does_not_reconcile_ambiguous_session_aliases() {
     let root = tempfile::tempdir().unwrap();
     let temp_record = SessionRecord {

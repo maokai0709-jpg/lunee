@@ -387,8 +387,8 @@ impl Agent for CodexAgent {
         let live = Live::register(Arc::clone(&app), native_id.to_owned(), sink, catalog)?;
         let mut resumed = app.resume(native_id).await;
         if resumed.as_ref().is_err_and(is_archived) {
-            // Codex resumes an archived session only after it is restored. Continuing a
-            // conversation brings it back, as an archived thread in Lunee does.
+            // Codex resumes an archived session only after it is restored. Lunee sends
+            // nothing to a thread it knows is archived, so this one was archived in Codex since.
             resumed = match app
                 .call("thread/unarchive", json!({"threadId": native_id}))
                 .await

@@ -1290,6 +1290,48 @@ async fn a_delegated_result_leaves_questions_open() {
     assert_eq!(resolution(&thread, "a"), None);
 }
 
+#[tokio::test]
+async fn an_archived_thread_takes_messages_only_once_it_is_restored() {
+    let (_root, core, thread, session) = asking(&["a"]);
+    let archive = |archived| {
+        core.home
+            .change_state(|state| {
+                state.threads.entry("codex:c1".into()).or_default().archived = Some(archived);
+            })
+            .unwrap();
+    };
+    let content = |text: &str| vec![ContentBlock::Text { text: text.into() }];
+    archive(true);
+    assert!(thread
+        .send(content("go"), None, SendGate::default())
+        .await
+        .is_err());
+    assert!(thread.send_result(content("result")).await.is_err());
+    assert!(
+        reply(&thread, "a", answered(&[("0", "main"), ("1", "yes")]))
+            .await
+            .is_err()
+    );
+    queue(&thread, &["queued"]);
+    confirm(&thread, 0, "t1", StopReason::EndTurn);
+    thread.send_queued().await;
+    assert!(session.sent.lock().unwrap().is_empty());
+    assert!(thread.has_queued());
+    assert!(core.overlay(thread.summary()).archived);
+
+    archive(false);
+    thread
+        .send(content("go"), None, SendGate::default())
+        .await
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while session.sent.lock().unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "nothing was sent");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(session.sent.lock().unwrap()[0], "queued");
+}
+
 /// Queues messages behind the running turn, as for an agent that takes none meanwhile.
 fn queue(thread: &Thread, texts: &[&str]) {
     let mut state = thread.state.lock().unwrap();

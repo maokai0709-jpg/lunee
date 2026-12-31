@@ -50,7 +50,10 @@ export function quoteActiveSelection(threadId: string): boolean {
  * side question about it where the agent has side questions. */
 export function SelectionActions({ threadId, scrollerRef }: { threadId: string; scrollerRef: RefObject<HTMLDivElement | null> }) {
   const t = useT();
-  const canQuote = useStore((s) => !!(s.threads[threadId] ?? s.open[threadId]?.summary)?.resumable);
+  const canQuote = useStore((s) => {
+    const summary = s.threads[threadId] ?? s.open[threadId]?.summary;
+    return !!summary?.resumable && !summary.archived;
+  });
   const canAsk = useStore((s) => canAskSide(s, threadId));
   const enabled = canQuote || canAsk;
   const [shown, setShown] = useState<Shown | null>(null);

@@ -610,7 +610,7 @@ async fn call(
             let sending = state.sending.begin(key.clone());
             params.content = with_attachments(core, client, params.content).await?;
             let thread = core.thread(&params.thread_id).await?;
-            let sent = if let Some(key) = key {
+            if let Some(key) = key {
                 let core = core.clone();
                 let mut stopping = state.stopping.clone();
                 tokio::spawn(async move {
@@ -623,12 +623,9 @@ async fn call(
                     }
                 })
                 .await
-                .map_err(internal)??
+                .map_err(internal)??;
             } else {
-                send(core, &thread, params.content, None, &sending).await?
-            };
-            if sent {
-                core.wake_archived_thread(&params.thread_id);
+                send(core, &thread, params.content, None, &sending).await?;
             }
             empty()
         }
