@@ -107,6 +107,8 @@ export const zhHant: Record<MessageKey, string> = {
   "sidebar.showInternal": "顯示內部與自動化工作階段",
 
   "palette.placeholder": "搜尋對話，輸入 > 尋找動作…",
+  "palette.archivedPlaceholder": "篩選已封存的對話…",
+  "palette.noArchived": "沒有已封存的對話",
   "palette.noActions": "沒有符合的動作",
   "palette.recent": "最近的對話",
   "palette.results": "搜尋結果",

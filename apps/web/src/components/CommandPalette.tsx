@@ -33,6 +33,7 @@ import { canAttach, copyThreadMarkdown } from "./ThreadMenuActions";
 import { relativeTime, samePath } from "~/lib/format";
 import { binding, formatShortcut } from "~/lib/keyboard";
 import { isTeamThread } from "~/lib/team";
+import { filterArchivedThreads, matchesWords } from "~/lib/palette";
 import { cn } from "~/lib/utils";
 import { setTheme, setThemeId, usePrefs } from "~/state/prefs";
 import { BUILT_IN_THEMES, type BuiltInTheme, type CustomTheme, resolveTheme } from "~/styles/themes";
@@ -42,6 +43,7 @@ import { AgentIcon } from "./AgentIcon";
 import { ThemeSwatchDot, themeDisplayName, usePreviewMode } from "./settings/ThemeStudio";
 import { isQuickChatFolder } from "~/lib/quickChats";
 import { Kbd, Spinner } from "./ui/primitives";
+import { Button } from "./ui/button";
 
 const THEME_WORDS = [
   "theme",
@@ -97,7 +99,17 @@ function matchThemes(query: string, themes: (BuiltInTheme | CustomTheme)[]) {
   });
 }
 
-type Entry = { key: string; icon: ReactNode; title: ReactNode; detail?: ReactNode; context?: string; meta?: string; keywords?: string; run: () => void };
+type Entry = {
+  key: string;
+  icon: ReactNode;
+  title: ReactNode;
+  detail?: ReactNode;
+  context?: string;
+  meta?: string;
+  keywords?: string;
+  run: () => void;
+  action?: { label: string; busy?: boolean; run: () => void };
+};
 
 const ENTITIES: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&#x27;": "'" };
 const decode = (text: string) => text.replace(/&(?:amp|lt|gt|quot|#39|#x27);/g, (entity) => ENTITIES[entity] ?? entity);
@@ -117,7 +129,11 @@ function Snippet({ html }: { html: string }) {
 export function CommandPalette() {
   const t = useT();
   const open = useStore((s) => s.paletteOpen);
+  const paletteArchived = useStore((s) => s.paletteArchived);
   const threads = useStore((s) => s.threads);
+  const threadsLoaded = useStore((s) => s.threadsLoaded);
+  const threadsCursor = useStore((s) => s.threadsCursor);
+  const loadingMore = useStore((s) => s.loadingMore);
   const openThreads = useStore((s) => s.open);
   const route = useStore((s) => s.route);
   const local = useIsLocalDesktop();
@@ -133,15 +149,17 @@ export function CommandPalette() {
   const customThemes = usePrefs((s) => s.customThemes);
   const previewMode = usePreviewMode();
   const [query, setQuery] = useState("");
-  const commandsOnly = /^[>＞]/.test(query.trimStart());
-  const search = open && !commandsOnly ? query.trim() : "";
+  const commandsOnly = !paletteArchived && /^[>＞]/.test(query.trimStart());
+  const search = open && !paletteArchived && !commandsOnly ? query.trim() : "";
   const searchKey = search && JSON.stringify([search, showHidden, showInternal, hiddenKey]);
   const [results, setResults] = useState<{ key: string; hits: SearchHit[]; error?: string } | null>(null);
   const currentResults = results?.key === searchKey ? results : null;
   const hits = currentResults?.hits;
   const searching = !!search && !currentResults;
   const [active, setActive] = useState(0);
+  const [restoring, setRestoring] = useState<ReadonlySet<string>>(() => new Set());
   const listRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const close = () => useStore.setState({ paletteOpen: false });
 
@@ -185,17 +203,30 @@ export function CommandPalette() {
     const term = itemId ? findTerm(search) : "";
     if (itemId && term) actions.openFind(thread.id, term, itemId);
   };
+  const restoreThread = (threadId: string) => {
+    if (restoring.has(threadId)) return;
+    setRestoring((prev) => new Set(prev).add(threadId));
+    void actions.updateThread(threadId, { archived: false }).finally(() => {
+      setRestoring((prev) => {
+        const next = new Set(prev);
+        next.delete(threadId);
+        return next;
+      });
+      inputRef.current?.focus();
+    });
+  };
 
   const sections = useMemo(() => {
-    const where = (thread: ThreadSummary) => {
-      const agent = isTeamThread(thread.id) ? t("team.name") : (agents.find((a) => a.id === thread.agentId)?.name ?? thread.agentId);
+    const agentLabel = (thread: ThreadSummary) =>
+      isTeamThread(thread.id) ? t("team.name") : (agents.find((a) => a.id === thread.agentId)?.name ?? thread.agentId);
+    const placeLabel = (thread: ThreadSummary) => {
       const matched = thread.cwd ? projects.find((p) => samePath(p.path, thread.cwd)) : undefined;
-      const place =
-        isQuickChatFolder(thread.cwd, projects, app)
-          ? t("sidebar.quickChats")
-          : (matched?.name ?? thread.cwd?.split(/[\\/]/).filter(Boolean).at(-1));
-      return [agent, place, thread.archived ? t("sidebar.archived") : null].filter(Boolean).join(" · ");
+      return isQuickChatFolder(thread.cwd, projects, app)
+        ? t("sidebar.quickChats")
+        : (matched?.name ?? thread.cwd?.split(/[\\/]/).filter(Boolean).at(-1) ?? "");
     };
+    const where = (thread: ThreadSummary) =>
+      [agentLabel(thread), placeLabel(thread), thread.archived ? t("sidebar.archived") : null].filter(Boolean).join(" · ");
     const threadEntry = (thread: ThreadSummary, detail?: ReactNode, itemId?: string): Entry => ({
       key: thread.id,
       icon: <AgentIcon agentId={thread.agentId} />,
@@ -205,6 +236,30 @@ export function CommandPalette() {
       meta: relativeTime(thread.updatedAt, t),
       run: () => openThread(thread, itemId),
     });
+    if (paletteArchived) {
+      const archived = filterArchivedThreads(Object.values(threads), {
+        query,
+        showHidden,
+        showInternal,
+        hiddenProjectKeys: hiddenProjectKeys(projects),
+        exclude: isCatalogStub,
+        detailText: (thread) => `${agentLabel(thread)} ${placeLabel(thread)}`,
+      });
+      return [
+        {
+          label: t("sidebar.archived"),
+          entries: archived.map((thread) => ({
+            ...threadEntry(thread),
+            context: [agentLabel(thread), placeLabel(thread)].filter(Boolean).join(" · "),
+            action: {
+              label: t("thread.unarchive"),
+              busy: restoring.has(thread.id),
+              run: () => restoreThread(thread.id),
+            },
+          })),
+        },
+      ];
+    }
     if (search) {
       return [
         {
@@ -464,10 +519,9 @@ export function CommandPalette() {
     if (commandsOnly) {
       const q = normalizeQuery(query.trimStart().slice(1));
       const themeMatches = matchThemes(q, [...BUILT_IN_THEMES, ...customThemes]).map(themeEntry);
-      const actionMatches = commands.filter((entry) => {
-        const hay = `${typeof entry.title === "string" ? entry.title : ""} ${entry.keywords ?? ""}`.toLowerCase();
-        return q.split(/\s+/).every((part) => hay.includes(part));
-      });
+      const actionMatches = commands.filter((entry) =>
+        matchesWords(q, `${typeof entry.title === "string" ? entry.title : ""} ${entry.keywords ?? ""}`),
+      );
       return [
         { label: t("palette.actions"), entries: actionMatches },
         { label: t("palette.themes"), entries: themeMatches },
@@ -482,7 +536,11 @@ export function CommandPalette() {
       { label: t("palette.recent"), entries: recent },
       { label: t("palette.actions"), entries: commands },
     ];
-  }, [search, commandsOnly, hits, threads, openThreads, route, local, t, visible, showInternal, agents, projects, app, query, themeId, customThemes, previewMode]);
+  }, [paletteArchived, search, commandsOnly, hits, threads, openThreads, route, local, t, visible, showHidden, showInternal, restoring, agents, projects, app, query, themeId, customThemes, previewMode]);
+
+  const emptyText = paletteArchived
+    ? t(!threadsLoaded ? "common.loading" : query.trim() ? "palette.empty" : "palette.noArchived")
+    : (currentResults?.error ?? t(searching ? "common.loading" : commandsOnly ? "palette.noActions" : "palette.empty"));
 
   const flat = sections.flatMap((section) => section.entries);
   const selectedIndex = flat.length === 0 ? 0 : Math.min(active, flat.length - 1);
@@ -497,17 +555,18 @@ export function CommandPalette() {
         <DialogPrimitive.Backdrop className="dialog-backdrop fixed inset-0 z-50 transition-all duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
         <div className="pointer-events-none fixed inset-0 z-50 flex items-start justify-center px-3 pt-[max(1rem,12vh)]">
           <DialogPrimitive.Popup className="dialog-glass pointer-events-auto flex max-h-[min(34rem,76vh)] w-full max-w-xl flex-col overflow-hidden rounded-2xl border outline-none transition-[scale,opacity] duration-150 data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0">
-            <DialogPrimitive.Title className="sr-only">{t("sidebar.search")}</DialogPrimitive.Title>
+            <DialogPrimitive.Title className="sr-only">{paletteArchived ? t("sidebar.archived") : t("sidebar.search")}</DialogPrimitive.Title>
             <div className="flex items-center gap-2.5 border-b px-4">
               {searching ? <Spinner className="size-4 text-muted-foreground" /> : <SearchIcon className="size-4 text-muted-foreground" />}
               <input
+                ref={inputRef}
                 autoFocus
                 value={query}
                 onChange={(event) => {
                   setQuery(event.target.value);
                   setActive(0);
                 }}
-                placeholder={t("palette.placeholder")}
+                placeholder={paletteArchived ? t("palette.archivedPlaceholder") : t("palette.placeholder")}
                 onKeyDown={(event) => {
                   if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -526,7 +585,7 @@ export function CommandPalette() {
             <div ref={listRef} className="min-h-0 overflow-y-auto p-2">
               {flat.length === 0 ? (
                 <div role="status" className="px-3 py-8 text-center text-sm wrap-anywhere text-muted-foreground">
-                  {currentResults?.error ?? t(searching ? "common.loading" : commandsOnly ? "palette.noActions" : "palette.empty")}
+                  {emptyText}
                 </div>
               ) : (
                 sections.map((section) =>
@@ -537,31 +596,58 @@ export function CommandPalette() {
                         index += 1;
                         const current = index;
                         return (
-                          <button
+                          <div
                             key={entry.key}
-                            type="button"
                             data-index={current}
                             onMouseMove={() => setActive(current)}
-                            onClick={entry.run}
-                            className={cn("flex w-full min-w-0 items-center gap-3 rounded-lg px-2 py-2 text-left", selectedIndex === current && "bg-accent")}
+                            className={cn("flex w-full min-w-0 items-center rounded-lg", selectedIndex === current && "bg-accent")}
                           >
-                            <span className="flex size-5 shrink-0 items-center justify-center">{entry.icon}</span>
-                            <span className="flex min-w-0 flex-1 flex-col">
-                              <span className="flex min-w-0 items-baseline gap-2">
-                                <span className="truncate text-sm text-foreground">{entry.title}</span>
-                                {entry.context ? <span title={entry.context} className="max-w-1/2 shrink-0 truncate text-xs text-muted-foreground">{entry.context}</span> : null}
+                            <button
+                              type="button"
+                              onClick={entry.run}
+                              disabled={entry.action?.busy}
+                              className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-2 text-left disabled:opacity-60"
+                            >
+                              <span className="flex size-5 shrink-0 items-center justify-center">{entry.icon}</span>
+                              <span className="flex min-w-0 flex-1 flex-col">
+                                <span className="flex min-w-0 items-baseline gap-2">
+                                  <span className="truncate text-sm text-foreground">{entry.title}</span>
+                                  {entry.context ? <span title={entry.context} className="max-w-1/2 shrink-0 truncate text-xs text-muted-foreground">{entry.context}</span> : null}
+                                </span>
+                                {entry.detail ? <span className="line-clamp-2 text-xs text-muted-foreground">{entry.detail}</span> : null}
                               </span>
-                              {entry.detail ? <span className="line-clamp-2 text-xs text-muted-foreground">{entry.detail}</span> : null}
-                            </span>
-                            {entry.meta ? <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{entry.meta}</span> : null}
-                            {selectedIndex === current ? <CornerDownLeftIcon className="size-3.5 shrink-0 text-muted-foreground" /> : null}
-                          </button>
+                              {entry.meta ? <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{entry.meta}</span> : null}
+                              {selectedIndex === current ? <CornerDownLeftIcon className="size-3.5 shrink-0 text-muted-foreground" /> : null}
+                            </button>
+                            {entry.action ? (
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                className="me-2 shrink-0"
+                                disabled={entry.action.busy}
+                                onClick={entry.action.run}
+                              >
+                                {entry.action.label}
+                              </Button>
+                            ) : null}
+                          </div>
                         );
                       })}
                     </div>
                   ),
                 )
               )}
+              {paletteArchived && threadsCursor ? (
+                <button
+                  type="button"
+                  disabled={loadingMore}
+                  onClick={() => void actions.loadMoreThreads()}
+                  className="mt-1 h-8 w-full rounded-md px-3 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-60"
+                >
+                  {loadingMore ? t("common.loading") : t("sidebar.loadOlder")}
+                </button>
+              ) : null}
             </div>
           </DialogPrimitive.Popup>
         </div>

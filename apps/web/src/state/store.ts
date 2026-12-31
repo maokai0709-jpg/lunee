@@ -222,6 +222,7 @@ interface State {
   rightDrawer: RightDrawer | null;
   lightbox: LightboxImage | null;
   paletteOpen: boolean;
+  paletteArchived: boolean;
   find: ThreadFind | null;
   mobileSidebarOpen: boolean;
   drafts: Record<string, Draft>;
@@ -454,6 +455,7 @@ export const useStore = create<State>(() => ({
   rightDrawer: initialDrawer(new URLSearchParams(location.search).get("panel")),
   lightbox: null,
   paletteOpen: new URLSearchParams(location.search).get("palette") === "1",
+  paletteArchived: false,
   find: null,
   mobileSidebarOpen: new URLSearchParams(location.search).get("sidebar") === "1",
   drafts: {},

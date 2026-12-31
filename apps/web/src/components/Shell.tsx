@@ -217,7 +217,15 @@ export function Shell() {
       const hasTabs = !!threadId || state.route.view === "terminal" || state.route.view === "editor";
       const quiet = !overlayOpen() && !state.paletteOpen;
       if (
-        run("palette", () => useStore.setState((current) => ({ paletteOpen: !current.paletteOpen })), !overlayOpen() || state.paletteOpen) ||
+        run(
+          "palette",
+          () =>
+            useStore.setState((current) => ({
+              paletteOpen: !current.paletteOpen,
+              paletteArchived: current.paletteOpen ? current.paletteArchived : false,
+            })),
+          !overlayOpen() || state.paletteOpen,
+        ) ||
         run("find", () => {
           const selected = window.getSelection()?.toString().trim();
           actions.openFind(threadId!, selected && selected.length <= 200 && !/[\r\n]/.test(selected) ? selected : undefined);

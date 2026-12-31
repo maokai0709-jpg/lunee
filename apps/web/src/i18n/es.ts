@@ -107,6 +107,8 @@ export const es: Record<MessageKey, string> = {
   "sidebar.showInternal": "Mostrar ejecuciones internas y automáticas",
 
   "palette.placeholder": "Buscar hilos o escribir > para ver acciones…",
+  "palette.archivedPlaceholder": "Filtrar hilos archivados…",
+  "palette.noArchived": "No hay hilos archivados",
   "palette.noActions": "Sin acciones coincidentes",
   "palette.recent": "Hilos recientes",
   "palette.results": "Resultados",

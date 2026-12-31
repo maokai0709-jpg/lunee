@@ -107,6 +107,8 @@ export const zh: Record<MessageKey, string> = {
   "sidebar.showInternal": "显示内部与自动化会话",
 
   "palette.placeholder": "搜索会话，输入 > 查找操作…",
+  "palette.archivedPlaceholder": "筛选已归档的会话…",
+  "palette.noArchived": "没有已归档的会话",
   "palette.noActions": "没有匹配的操作",
   "palette.recent": "最近的会话",
   "palette.results": "搜索结果",

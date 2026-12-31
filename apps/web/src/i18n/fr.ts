@@ -107,6 +107,8 @@ export const fr: Record<MessageKey, string> = {
   "sidebar.showInternal": "Afficher les exécutions internes et automatiques",
 
   "palette.placeholder": "Rechercher des fils ou saisir > pour les actions…",
+  "palette.archivedPlaceholder": "Filtrer les fils archivés…",
+  "palette.noArchived": "Aucun fil archivé",
   "palette.noActions": "Aucune action correspondante",
   "palette.recent": "Fils récents",
   "palette.results": "Résultats",

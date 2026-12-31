@@ -107,6 +107,8 @@ export const ko: Record<MessageKey, string> = {
   "sidebar.showInternal": "내부 및 자동화 실행 표시",
 
   "palette.placeholder": "스레드 검색 또는 > 입력으로 작업 찾기…",
+  "palette.archivedPlaceholder": "보관된 스레드 필터링…",
+  "palette.noArchived": "보관된 스레드가 없습니다",
   "palette.noActions": "일치하는 작업이 없습니다",
   "palette.recent": "최근 스레드",
   "palette.results": "결과",

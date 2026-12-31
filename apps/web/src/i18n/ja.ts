@@ -107,6 +107,8 @@ export const ja: Record<MessageKey, string> = {
   "sidebar.showInternal": "内部・自動実行を表示",
 
   "palette.placeholder": "スレッドを検索、または > で操作を検索…",
+  "palette.archivedPlaceholder": "アーカイブ済みスレッドを絞り込む…",
+  "palette.noArchived": "アーカイブ済みスレッドはありません",
   "palette.noActions": "一致する操作はありません",
   "palette.recent": "最近のスレッド",
   "palette.results": "検索結果",

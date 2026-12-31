@@ -105,6 +105,8 @@ export const en = {
   "sidebar.showInternal": "Show internal & automated runs",
 
   "palette.placeholder": "Search threads or type > for actions…",
+  "palette.archivedPlaceholder": "Filter archived threads…",
+  "palette.noArchived": "No archived threads",
   "palette.noActions": "No matching actions",
   "palette.recent": "Recent threads",
   "palette.results": "Results",

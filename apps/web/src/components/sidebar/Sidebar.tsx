@@ -1761,7 +1761,7 @@ export function SidebarContent() {
                 variant="ghost-muted"
                 aria-label={t("sidebar.search")}
                 aria-keyshortcuts={ariaShortcut(paletteKey)}
-                onClick={() => useStore.setState({ paletteOpen: true })}
+                onClick={() => useStore.setState({ paletteOpen: true, paletteArchived: false })}
                 className="text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground active:bg-sidebar-row-active"
               >
                 <SearchIcon />
@@ -1858,6 +1858,16 @@ export function SidebarContent() {
               </button>
             </Tip>
             <HostSwitcher />
+            <Tip label={t("sidebar.archived")}>
+              <button
+                type="button"
+                aria-label={t("sidebar.archived")}
+                onClick={() => useStore.setState({ paletteOpen: true, paletteArchived: true })}
+                className="inline-flex size-8 shrink-0 cursor-pointer select-none items-center justify-center rounded-(--control-radius) text-sidebar-muted-foreground/80 outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground active:bg-sidebar-row-active focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <ArchiveIcon className="size-4 shrink-0" />
+              </button>
+            </Tip>
             <UsageOverviewButton />
           </div>
           {!remoteClient && (updateInstalling || (updateCheck?.available && updateCheck.latestVersion)) ? (

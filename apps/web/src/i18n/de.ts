@@ -107,6 +107,8 @@ export const de: Record<MessageKey, string> = {
   "sidebar.showInternal": "Interne & automatische Läufe zeigen",
 
   "palette.placeholder": "Threads suchen oder > für Aktionen eingeben…",
+  "palette.archivedPlaceholder": "Archivierte Threads filtern…",
+  "palette.noArchived": "Keine archivierten Threads",
   "palette.noActions": "Keine passenden Aktionen",
   "palette.recent": "Letzte Threads",
   "palette.results": "Ergebnisse",
