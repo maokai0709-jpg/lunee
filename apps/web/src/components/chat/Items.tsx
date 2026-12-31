@@ -158,7 +158,6 @@ export const UserMessage = memo(function UserMessage({
   const handedOver = said.from !== null;
   const handoffTo = recipient ?? /^@([^\s]+)/.exec(text)?.[1] ?? "";
   const [showHandoffContext, setShowHandoffContext] = useState(false);
-  const [showTeamContext, setShowTeamContext] = useState(false);
   const [showHandoff, setShowHandoff] = useState(false);
   const images = item.content.filter((block) => block.type === "image");
   const files = item.content.filter((block) => block.type === "file");
@@ -255,21 +254,6 @@ export const UserMessage = memo(function UserMessage({
             </div>
           ) : null}
         </div>
-      ) : null}
-      {!handedOver && said.context && showTeamContext ? (
-        <pre className="max-h-64 w-full overflow-auto rounded-lg border border-border/60 bg-muted/40 p-2.5 text-[11px] whitespace-pre-wrap text-muted-foreground">
-          {said.context}
-        </pre>
-      ) : null}
-      {!handedOver && said.context ? (
-        <button
-          type="button"
-          aria-expanded={showTeamContext}
-          onClick={() => setShowTeamContext((v) => !v)}
-          className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          {t("team.rulesTitle")}
-        </button>
       ) : null}
       {!handedOver ? (
         <div className="flex items-center gap-1.5 pe-1 text-xs tabular-nums text-muted-foreground opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">

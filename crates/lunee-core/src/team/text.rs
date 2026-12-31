@@ -2,7 +2,7 @@
 
 use lunee_proto::{rpc::TeamMember, ContentBlock, Item, ItemKind};
 
-/// Starts the part Lunee adds to a message. It always comes last, and the page shows it folded.
+/// Starts the part Lunee adds to a message. It always comes last; handoff dividers show it folded, and the member's wire log holds the full prompt.
 pub(super) const CONTEXT: &str = "\n\n[Lunee team context]\n";
 pub(super) const HANDOFF: &str = "Handoff from ";
 const CONTEXT_CHARS: usize = 40_000;
