@@ -13,6 +13,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { RpcFailure } from "~/api/protocol";
 import { useT } from "~/i18n";
 import { useDesktopChrome } from "~/lib/desktopChrome";
 import { basename, relativeTime } from "~/lib/format";
@@ -35,6 +36,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger, Tip } from "./ui/overlay";
 import { Spinner } from "./ui/primitives";
 
 const MAX_VIEWPORT_SHARE = 0.72;
+const MAX_AUTO_RETRIES = 2;
 
 function maxWidth() {
   return Math.max(DRAWER_MIN, Math.floor(window.innerWidth * MAX_VIEWPORT_SHARE));
@@ -517,11 +519,28 @@ function ChildSessionPeek({ threadId, fromParentId }: { threadId: string; fromPa
   const t = useT();
   const summary = useStore((s) => s.threads[threadId] ?? s.open[threadId]?.summary);
   const agentId = summary?.agentId ?? threadId.split(":")[0]!;
+  const loaded = useStore((s) => !!s.open[threadId]);
+  const connection = useStore((s) => s.connection);
+  const [failure, setFailure] = useState<unknown>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    let active = true;
+    setFailure(null);
     actions.retain(threadId);
-    return () => actions.release(threadId);
-  }, [threadId]);
+    actions.openThread(threadId).catch((error: unknown) => {
+      if (active) setFailure(error ?? true);
+    });
+    return () => {
+      active = false;
+      actions.release(threadId);
+    };
+  }, [threadId, attempt]);
+
+  const reconnecting = failure instanceof RpcFailure && failure.code === "disconnected" && attempt < MAX_AUTO_RETRIES;
+  useEffect(() => {
+    if (reconnecting && connection === "open") setAttempt((n) => n + 1);
+  }, [reconnecting, connection]);
 
   return (
     <>
@@ -558,7 +577,17 @@ function ChildSessionPeek({ threadId, fromParentId }: { threadId: string; fromPa
           </Button>
         </Tip>
       </DrawerHeader>
-      <Timeline threadId={threadId} />
+      {failure && !loaded && !reconnecting ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-center text-sm text-muted-foreground">
+          <span>{t("thread.notFound")}</span>
+          {failure instanceof RpcFailure ? <span className="max-w-full text-xs break-words">{failure.message}</span> : null}
+          <Button size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
+            {t("common.retry")}
+          </Button>
+        </div>
+      ) : (
+        <Timeline threadId={threadId} />
+      )}
     </>
   );
 }
