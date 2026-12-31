@@ -865,7 +865,8 @@ async fn missing_from_list_once_keeps_turn_models_for_when_it_returns() {
     let root = tempfile::tempdir().unwrap();
     let shared = Shared::new();
     let native_id = "listed-1";
-    agent_seed_turn(&shared, native_id);
+    let ts = crate::now();
+    agent_seed_turn(&shared, native_id, ts);
     let agent = Arc::new(FakeAgent::test(
         "fake",
         "ignored",
@@ -882,7 +883,7 @@ async fn missing_from_list_once_keeps_turn_models_for_when_it_returns() {
     core.store
         .set_turn_run(
             &id,
-            BASE_TS,
+            ts,
             &TurnRun {
                 model: Some("model-a".into()),
                 effort: Some("low".into()),
@@ -919,14 +920,14 @@ async fn missing_from_list_once_keeps_turn_models_for_when_it_returns() {
     core.shutdown().await;
 }
 
-fn agent_seed_turn(shared: &Shared, native_id: &str) {
+fn agent_seed_turn(shared: &Shared, native_id: &str, ts: i64) {
     shared.sessions.lock().unwrap().insert(
         native_id.into(),
         vec![RecordedTurn {
             content: text("hi"),
             answer: "hello".into(),
-            user_ts: Some(BASE_TS - 5_000),
-            end_ts: Some(BASE_TS),
+            user_ts: Some(ts - 5_000),
+            end_ts: Some(ts),
             run: TurnRun::default(),
         }],
     );
