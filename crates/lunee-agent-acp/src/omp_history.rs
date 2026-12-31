@@ -11,11 +11,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use lunee_agent_api::{ItemDraft, SessionRecord, Transcript};
-use lunee_proto::{ContentBlock, ItemKind, NoticeLevel, StopReason, TokenUsage, TurnRun};
-use serde_json::Value;
+use lunee_agent_api::{AgentError, ItemDraft, SessionRecord, Transcript};
+use lunee_proto::{
+    ContentBlock, ItemKind, NoticeLevel, StopReason, TokenUsage, ToolCall, ToolContent, ToolStatus,
+    TurnRun,
+};
+use serde_json::{json, Value};
 
-use crate::{mapping, SpawnSpec};
+use crate::{mapping, session::replay_turns, SpawnSpec};
 
 const TITLE_LIMIT: usize = 80;
 
@@ -532,11 +535,253 @@ fn apply_notes(transcript: &mut Transcript, notes: &[bool]) {
     }
 }
 
+/// The model omp names when it refuses to load a session because it no longer offers its model.
+pub(crate) fn missing_model(error: &AgentError) -> Option<&str> {
+    let (_, rest) = error.message.split_once("Could not restore model ")?;
+    rest.split('"').next().filter(|model| !model.is_empty())
+}
+
+/// omp refuses to load a session whose model is gone and replays nothing, so its history is read
+/// from the session file.
+pub(crate) async fn read_without_model(
+    spec: &SpawnSpec,
+    native_id: &str,
+    model: &str,
+) -> Option<Transcript> {
+    if !valid_id(native_id) {
+        return None;
+    }
+    let root = sessions_root(spec)?;
+    let id = native_id.to_owned();
+    let items =
+        tokio::task::spawn_blocking(move || read_items(&session_files(&root).get(&id)?.path))
+            .await
+            .ok()
+            .flatten()?;
+    let mut transcript = Transcript {
+        items: replay_turns(items, &HashMap::new(), false),
+        ..Transcript::default()
+    };
+    enrich_replay(spec, native_id, &mut transcript).await;
+    transcript.items.push(ItemDraft {
+        id: "omp:model-gone".into(),
+        ts: None,
+        turn_id: None,
+        kind: ItemKind::Notice {
+            level: NoticeLevel::Warning,
+            text: format!(
+                "omp no longer offers {model}, which this session uses. You can read the session, but omp cannot continue it."
+            ),
+            detail: None,
+        },
+    });
+    Some(transcript)
+}
+
+/// The messages on the branch the session file ends with.
+fn read_items(path: &Path) -> Option<Vec<ItemDraft>> {
+    let data = fs::read_to_string(path).ok()?;
+    let mut entries = HashMap::new();
+    let mut next = None;
+    for line in data.lines() {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if entry["type"] == "session" {
+            continue;
+        }
+        if let Some(id) = mapping::string(&entry, "id") {
+            next = Some(id.clone());
+            entries.insert(id, entry);
+        }
+    }
+    let mut branch = Vec::new();
+    while let Some(entry) = next.and_then(|id| entries.remove(&id)) {
+        next = mapping::string(&entry, "parentId");
+        branch.push(entry);
+    }
+    let mut items = Vec::new();
+    let mut tools = HashMap::new();
+    for entry in branch.iter().rev() {
+        push_entry(entry, &mut items, &mut tools);
+    }
+    (!items.is_empty()).then_some(items)
+}
+
+fn push_entry(entry: &Value, items: &mut Vec<ItemDraft>, tools: &mut HashMap<String, usize>) {
+    let id = entry["id"].as_str().unwrap_or_default();
+    let ts = mapping::timestamp(&entry["timestamp"]);
+    let draft = |part: usize, kind| ItemDraft {
+        id: format!("omp:{id}:{part}"),
+        ts,
+        turn_id: None,
+        kind,
+    };
+    let message = &entry["message"];
+    let shown = entry["type"] == "custom_message"
+        && entry["display"].as_bool() == Some(true)
+        && entry["excludeFromContext"].as_bool() != Some(true);
+    if shown || message["role"] == "user" {
+        let content = blocks(if shown {
+            &entry["content"]
+        } else {
+            &message["content"]
+        });
+        let kind = match content.first() {
+            None => return,
+            Some(ContentBlock::Text { text }) if shown && entry["attribution"] == "agent" => {
+                ItemKind::Notice {
+                    level: NoticeLevel::Info,
+                    text: text.clone(),
+                    detail: None,
+                }
+            }
+            Some(_) => ItemKind::UserMessage { content },
+        };
+        items.push(draft(0, kind));
+        return;
+    }
+    match message["role"].as_str() {
+        Some("assistant") => {
+            for (index, part) in mapping::array(&message["content"]).enumerate() {
+                let text = |key: &str| {
+                    mapping::string(part, key).filter(|text: &String| !text.trim().is_empty())
+                };
+                let kind = match part["type"].as_str() {
+                    Some("thinking") => text("thinking").map(|text| ItemKind::Reasoning {
+                        text,
+                        streaming: false,
+                    }),
+                    Some("text") => text("text").map(|text| ItemKind::AgentMessage {
+                        text,
+                        streaming: false,
+                    }),
+                    Some("toolCall") => stored_tool(part).map(|tool| {
+                        tools.insert(tool.call_id.clone(), items.len());
+                        ItemKind::ToolCall(tool)
+                    }),
+                    _ => None,
+                };
+                items.extend(kind.map(|kind| draft(index, kind)));
+            }
+        }
+        Some("toolResult") => {
+            let index = message["toolCallId"].as_str().and_then(|id| tools.get(id));
+            if let Some(ItemKind::ToolCall(tool)) = index.map(|&index| &mut items[index].kind) {
+                if message["isError"].as_bool() != Some(true) {
+                    tool.status = ToolStatus::Completed;
+                }
+                tool.content = blocks(&message["content"])
+                    .into_iter()
+                    .filter_map(|block| match block {
+                        ContentBlock::Text { text } => Some(ToolContent::Text { text }),
+                        ContentBlock::Image {
+                            mime_type,
+                            data: Some(data),
+                            ..
+                        } => Some(ToolContent::Image { mime_type, data }),
+                        _ => None,
+                    })
+                    .collect();
+            }
+        }
+        _ => {}
+    }
+}
+
+fn blocks(content: &Value) -> Vec<ContentBlock> {
+    match content.as_str() {
+        Some(text) => vec![ContentBlock::Text { text: text.into() }],
+        None => mapping::array(content)
+            .filter_map(mapping::content)
+            .collect(),
+    }
+}
+
+/// A call without a result never finished, so it counts as failed until one is found.
+fn stored_tool(call: &Value) -> Option<ToolCall> {
+    let mut tool = mapping::new_tool(mapping::string(call, "id")?);
+    let name = mapping::string(call, "name")?;
+    let input = &call["arguments"];
+    let subject = ["path", "pattern", "query", "url"]
+        .iter()
+        .find_map(|key| input[*key].as_str());
+    let title = match (input["command"].as_str(), subject) {
+        (Some(command), _) => format!("$ {command}"),
+        (None, Some(subject)) => format!("{name} {subject}"),
+        (None, None) => name.clone(),
+    };
+    let kind = match name.as_str() {
+        "bash" => "execute",
+        "read" => "read",
+        "edit" | "write" => "edit",
+        "grep" | "glob" | "find" => "search",
+        _ => "other",
+    };
+    mapping::patch_tool(
+        &mut tool,
+        &json!({"name": name, "title": title, "kind": kind, "status": "failed", "rawInput": input}),
+    );
+    Some(tool)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use lunee_agent_api::ItemDraft;
     use lunee_proto::{ContentBlock, StopReason};
+
+    #[test]
+    fn read_items_follows_the_last_branch_and_its_tools() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("omp.jsonl");
+        let entry = |id: &str, parent: &str, message: Value| {
+            json!({"type":"message","id":id,"parentId":parent,"timestamp":"2026-12-24T13:54:42.779Z","message":message}).to_string()
+        };
+        let call = |id: &str, name: &str, arguments: Value| json!({"type":"toolCall","id":id,"name":name,"arguments":arguments});
+        let result = |id: &str, error: bool| json!({"role":"toolResult","toolCallId":id,"isError":error,"content":[{"type":"text","text":"output"}]});
+        let lines = [
+            json!({"type":"session","id":"s"}).to_string(),
+            entry("u1", "", json!({"role":"user","content":"hello"})),
+            entry("x1", "u1", json!({"role":"assistant","content":[{"type":"text","text":"abandoned"}]})),
+            "not json".into(),
+            entry("d1", "u1", json!({"role":"developer","content":"hidden"})),
+            entry(
+                "a1",
+                "d1",
+                json!({"role":"assistant","content":[
+                    {"type":"thinking","thinking":"plan"},
+                    call("c1", "bash", json!({"command":"ls"})),
+                    call("c2", "read", json!({"path":"a.txt"})),
+                    call("c3", "wait", json!({})),
+                ]}),
+            ),
+            entry("r1", "a1", result("c1", false)),
+            entry("r2", "r1", result("c2", true)),
+            json!({"type":"custom_message","id":"n1","parentId":"r2","display":true,"attribution":"agent","content":"note"}).to_string(),
+            json!({"type":"custom_message","id":"n2","parentId":"n1","display":false,"attribution":"agent","content":"hidden note"}).to_string(),
+            entry("a2", "n2", json!({"role":"assistant","content":[{"type":"text","text":"done"}]})),
+        ];
+        fs::write(&path, lines.join("\n")).unwrap();
+        let items = read_items(&path).unwrap();
+        let [user, thought, list, read, wait, note, answer] = items.as_slice() else {
+            panic!("unexpected items: {items:?}");
+        };
+        assert!(matches!(&user.kind, ItemKind::UserMessage { .. }));
+        assert!(matches!(&thought.kind, ItemKind::Reasoning { text, .. } if text == "plan"));
+        assert!(matches!(&note.kind, ItemKind::Notice { text, .. } if text == "note"));
+        assert!(matches!(&answer.kind, ItemKind::AgentMessage { text, .. } if text == "done"));
+        let tool = |item: &ItemDraft| match &item.kind {
+            ItemKind::ToolCall(tool) => (tool.title.clone(), tool.status, tool.content.len()),
+            kind => panic!("not a tool: {kind:?}"),
+        };
+        assert_eq!(tool(list), ("$ ls".into(), ToolStatus::Completed, 1));
+        assert_eq!(tool(read), ("read a.txt".into(), ToolStatus::Failed, 1));
+        assert_eq!(tool(wait), ("wait".into(), ToolStatus::Failed, 0));
+
+        fs::write(&path, &lines[0]).unwrap();
+        assert!(read_items(&path).is_none());
+    }
 
     #[test]
     fn enrich_replay_reads_duration_model_and_usage() {

@@ -1855,7 +1855,7 @@ impl State {
     }
 }
 
-fn replay_turns(
+pub(crate) fn replay_turns(
     items: Vec<ItemDraft>,
     fork_points: &HashMap<String, String>,
     require_native_fork_point: bool,

@@ -393,6 +393,17 @@ fn fake(scenario: &str) {
                 } else {
                     assert_eq!(params.as_object().unwrap().len(), 3);
                 }
+                if matches!(scenario, "omp-model-gone" | "omp-load-failed") {
+                    let details = if scenario == "omp-model-gone" {
+                        "Could not restore model magpie/gone-1"
+                    } else {
+                        "Session is locked"
+                    };
+                    output(
+                        json!({"id":id,"error":{"code":-32603,"message":"Internal error","data":{"details":details}}}),
+                    );
+                    continue;
+                }
                 let session = if matches!(scenario, "kiro-history" | "kiro-fork") {
                     "sess_fixture"
                 } else if scenario == "workspace-echo" {
@@ -1334,6 +1345,60 @@ async fn perplexity_native_history_metadata() {
     agent.shutdown().await;
 }
 
+async fn omp_reads_a_session_whose_model_is_gone() {
+    let temp = tempfile::tempdir().unwrap();
+    let agent = |scenario: &str| {
+        let mut spec = SpawnSpec::new(env::current_exe().unwrap());
+        spec.args = vec!["--agent".into(), scenario.into()];
+        spec.env.insert(
+            if cfg!(windows) { "USERPROFILE" } else { "HOME" }.into(),
+            temp.path().as_os_str().to_owned(),
+        );
+        AcpAgent::new("omp", "omp", spec)
+    };
+    let gone = agent("omp-model-gone");
+    let error = gone.read("stored", None).await.err().unwrap();
+    assert!(error.message.contains("Could not restore model"));
+
+    let folder = temp.path().join(".omp/agent/sessions/project");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("2026-12-30T10-00-00-000Z_stored.jsonl");
+    let log = [
+        r#"{"type":"session","id":"stored","timestamp":"2026-12-30T10:00:00.000Z","cwd":"/work"}"#,
+        r#"{"type":"message","id":"m1","parentId":null,"timestamp":"2026-12-30T10:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"question"}]}}"#,
+        r#"{"type":"message","id":"m2","parentId":"m1","timestamp":"2026-12-30T10:00:04.000Z","message":{"role":"assistant","stopReason":"stop","provider":"magpie","model":"gone-1","content":[{"type":"text","text":"answer"}]}}"#,
+    ]
+    .join("\n");
+    std::fs::write(&file, &log).unwrap();
+
+    let transcript = gone.read("stored", None).await.unwrap();
+    let [user, answer, end, notice] = transcript.items.as_slice() else {
+        panic!("unexpected items: {:?}", transcript.items);
+    };
+    assert!(
+        matches!(&user.kind, ItemKind::UserMessage { content } if *content == [text("question")])
+    );
+    assert_eq!(user.ts, Some(1_798_624_801_000));
+    assert!(matches!(&answer.kind, ItemKind::AgentMessage { text, .. } if text == "answer"));
+    assert!(matches!(
+        end.kind,
+        ItemKind::TurnEnd {
+            duration_ms: Some(3_000),
+            ..
+        }
+    ));
+    assert!(
+        matches!(&notice.kind, ItemKind::Notice { text, .. } if text.contains("magpie/gone-1"))
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), log);
+    gone.shutdown().await;
+
+    let failed = agent("omp-load-failed");
+    let error = failed.read("stored", None).await.err().unwrap();
+    assert!(error.message.contains("Session is locked"));
+    failed.shutdown().await;
+}
+
 async fn kiro_native_history_metadata() {
     let temp = tempfile::tempdir().unwrap();
     let session = temp.path().join(".kiro/sessions/project/sess_fixture");
@@ -1948,6 +2013,7 @@ async fn suites() {
     acp_replay_boundaries().await;
     kiro_native_history_metadata().await;
     perplexity_native_history_metadata().await;
+    omp_reads_a_session_whose_model_is_gone().await;
     kiro_native_options_and_steering().await;
     antigravity_turbo_mode().await;
     degraded_prepared_session_is_not_reused().await;

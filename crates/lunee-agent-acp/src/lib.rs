@@ -1841,16 +1841,28 @@ impl Agent for AcpAgent {
         if let Ok(Some(transcript)) = snapshot {
             return Ok(transcript);
         }
-        let (mut transcript, fork_point) =
-            self.read_replay(native_id, cwd).await.map_err(|error| {
-                if let Err(snapshot_error) = snapshot {
-                    return AgentError::new(
-                        error.code,
-                        format!("{}; local history: {snapshot_error}", error.message),
-                    );
-                }
-                error
-            })?;
+        let replay = self.read_replay(native_id, cwd).await;
+        if let Some(model) = replay
+            .as_ref()
+            .err()
+            .filter(|_| self.id == "omp")
+            .and_then(omp_history::missing_model)
+        {
+            if let Some(transcript) =
+                omp_history::read_without_model(&self.spec, native_id, model).await
+            {
+                return Ok(transcript);
+            }
+        }
+        let (mut transcript, fork_point) = replay.map_err(|error| {
+            if let Err(snapshot_error) = snapshot {
+                return AgentError::new(
+                    error.code,
+                    format!("{}; local history: {snapshot_error}", error.message),
+                );
+            }
+            error
+        })?;
         match self.id.as_str() {
             "kiro" => {
                 kiro_history::enrich_replay(
