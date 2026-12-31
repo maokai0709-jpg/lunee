@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.1.5-7c5cdb">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.1.9-7c5cdb">
   <img alt="Rust" src="https://img.shields.io/badge/core-Rust-000000?logo=rust">
   <img alt="Tauri 2" src="https://img.shields.io/badge/desktop-Tauri%202-24C8DB?logo=tauri&logoColor=white">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue">
@@ -34,6 +34,11 @@ It launches the official agent binaries already installed on your machine, keeps
 
 ## Features
 
+- **Multi-agent sessions.** Optional per-thread mode where each member has a role and duty, and members hand off to each other by name with `@`. Handoffs ask for your confirmation by default (auto-handoff can be enabled), and automatic chains pause after 6 consecutive handoffs.
+- **Delegated tasks.** Hand an independent task from a thread to another agent, optionally in a separate Git worktree; the result comes back to the thread once as a visible message naming its source.
+- **Free split panes.** Show the tabs of one sidebar item side by side in split panes without creating extra copies of the conversation.
+- **Archived.** A sidebar footer **Archived** button opens an archived-only list with filtering and one-click restore. Archived threads are read-only until restored, and archived threads are no longer listed in the normal sidebar.
+- **Models and effort levels persist across restarts.** Each turn's model and thinking/effort level are remembered locally and restored on replay, including across thread ID changes and temporary listing gaps.
 - **Unified agent client, zero clutter.** Runs native binaries directly with your existing sign-in, hooks, skills, custom providers, and MCP servers. All agents are **disabled by default** — enable only the ones you use in **Settings → Agents** (your existing local session history remains browsable either way).
 - **Optional native system prompt.** Configure a global system prompt in settings when desired; Lunee passes it through each agent's own native flag where supported instead of prepending wrapper text to your messages.
 - **Mixed agent & terminal tabs.** Open agent conversations and persistent terminal tabs side by side in the main tab bar. The new-workspace view lets you choose **Conversation** or **Terminal** (with an optional startup command). Terminal tabs automatically update their titles when an agent starts running inside them.

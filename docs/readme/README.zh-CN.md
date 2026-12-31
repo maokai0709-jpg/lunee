@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.1.5-7c5cdb">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.1.9-7c5cdb">
   <img alt="Rust" src="https://img.shields.io/badge/core-Rust-000000?logo=rust">
   <img alt="Tauri 2" src="https://img.shields.io/badge/desktop-Tauri%202-24C8DB?logo=tauri&logoColor=white">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue">
@@ -34,6 +34,11 @@
 
 ## 功能亮点
 
+- **多 Agent 会话。** 可选的单会话多成员模式：每个成员有角色与职责，成员之间通过 `@` 交接。默认每次交接先经你确认（可开启自动交接），连续自动交接满 6 次后暂停。
+- **委派任务。** 从当前会话把独立任务委派给另一个 Agent，可选用独立的 Git worktree；结果会作为一条标明来源的消息自动发回原会话。
+- **自由分屏。** 同一侧栏项目下的多个标签页可以并排分屏显示，无需复制会话。
+- **已归档。** 侧栏底部的 **已归档** 按钮打开仅含归档会话的列表，支持筛选和一键恢复。归档会话只读、恢复后才能继续，且不再出现在正常会话列表中。
+- **重启后保留。** 每轮使用的模型与思考强度会本地记忆并在重开时恢复，换编号或列表暂时漏报也不会丢失。
 - **统一入口，默认克制。** 直接使用你本机已有的登录态、hooks、skills、自定义网关与 MCP 服务启动原生 Agent。所有 Agent **默认关闭**，按需在 **设置 → Agent** 中手动开启（不影响浏览已有历史会话）。
 - **可选原生系统提示词。** 支持在设置中配置全局系统提示词，并通过各 Agent 的原生参数传入（而非把包装文案拼接到用户消息里）。
 - **对话与终端混排标签页。** 主标签栏支持并排多开 Agent 对话与持久化终端 Tab；新建工作区时可选择 **对话** 或 **终端**（支持填写初始启动命令）。终端内运行 Agent 时，标签标题会自动更新。
@@ -113,6 +118,14 @@ lunee serve --open
 - `lunee threads` — 列出已索引的会话
 - `lunee show <thread-id>` — 查看指定会话详情
 - `lunee probe` — 探测 Agent 能力
+
+这些命令通过本机正在运行的 Lunee 执行，你和 Agent 都可以在同一台电脑的任何终端里使用：
+
+- `lunee run <agent> "<prompt>"` — 在当前文件夹启动一个 Agent 并打印回答（可用 `--cwd` 指定其他目录）；加 `--no-wait` 则直接打印会话 ID 而不等待
+- `lunee send <thread-id> "<prompt>"` — 向指定会话发送后续消息并打印回答
+- `lunee attach <thread-id>` — 实时查看指定会话当前正在输出的回复
+
+要让一个 Agent 把活交给另一个 Agent，告诉它用 `lunee run`。新会话会列在发起它的会话下面，审批仍然由你处理。
 
 ## 从源码构建
 
