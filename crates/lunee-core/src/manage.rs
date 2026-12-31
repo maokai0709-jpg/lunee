@@ -278,6 +278,7 @@ impl Core {
                 .await?;
             }
             self.sessions.remove(id);
+            self.store.delete_turn_runs(&[id.to_owned()])?;
             let changes = self.store.remove(vec![id.to_owned()])?;
             let _ = self.home.forget_threads(&[id.to_owned()]);
             self.home.change_state(|state| {

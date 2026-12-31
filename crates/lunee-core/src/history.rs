@@ -841,6 +841,11 @@ impl Core {
                             continue;
                         }
                         tab_groups_changed |= self.home.rekey_thread(&old_id, &new_id)?;
+                        if let Err(error) = self.store.move_turn_runs(&old_id, &new_id) {
+                            self.home.log(&format!(
+                                "Could not move remembered turn runs {old_id} -> {new_id}: {error}"
+                            ));
+                        }
                         if let Some(entry) = entries.get_mut(&new_id) {
                             if entry.thread.created_at.is_none() {
                                 entry.thread.created_at = old_summary.created_at;

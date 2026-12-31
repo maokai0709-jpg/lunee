@@ -171,9 +171,40 @@ struct FakeAgent {
     model: &'static str,
     effort: &'static str,
     shared: Arc<Shared>,
+    cwd: Mutex<Option<String>>,
+    listed: Mutex<Option<Vec<String>>>,
+    titles: Mutex<BTreeMap<String, String>>,
 }
 
 impl FakeAgent {
+    fn test(
+        id: &'static str,
+        model: &'static str,
+        effort: &'static str,
+        shared: Arc<Shared>,
+    ) -> Self {
+        Self {
+            id,
+            model,
+            effort,
+            shared,
+            cwd: Mutex::new(None),
+            listed: Mutex::new(None),
+            titles: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    fn set_listed(&self, ids: Vec<String>) {
+        *self.listed.lock().unwrap() = Some(ids);
+    }
+
+    fn set_title(&self, native_id: &str, title: &str) {
+        self.titles
+            .lock()
+            .unwrap()
+            .insert(native_id.to_owned(), title.to_owned());
+    }
+
     fn info_value(&self) -> AgentInfo {
         let mut info = crate::registry::disabled_info(self.id);
         info.installed = true;
@@ -228,19 +259,31 @@ impl Agent for FakeAgent {
     }
 
     async fn list(&self, _: Option<String>) -> Result<SessionPage> {
-        let prefix = format!("{}-", self.id);
+        let listed = self.listed.lock().unwrap().clone();
         let sessions = self.shared.sessions.lock().unwrap();
-        let rows = sessions
-            .keys()
-            .filter(|native_id| native_id.starts_with(&prefix))
+        let titles = self.titles.lock().unwrap();
+        let cwd = self.cwd.lock().unwrap().clone();
+        let ids: Vec<String> = listed.unwrap_or_else(|| {
+            let prefix = format!("{}-", self.id);
+            sessions
+                .keys()
+                .filter(|native_id| native_id.starts_with(&prefix))
+                .cloned()
+                .collect()
+        });
+        let rows = ids
+            .into_iter()
             .map(|native_id| SessionRecord {
-                native_id: native_id.clone(),
-                title: native_id.clone(),
+                title: titles
+                    .get(&native_id)
+                    .cloned()
+                    .unwrap_or_else(|| native_id.clone()),
+                native_id,
                 preview: None,
-                cwd: None,
+                cwd: cwd.as_ref().map(std::path::PathBuf::from),
                 created_at: Some(BASE_TS),
                 updated_at: BASE_TS,
-                source: ThreadSource::Lunee,
+                source: ThreadSource::Cli,
                 origin: None,
                 model: None,
                 resumable: true,
@@ -302,6 +345,7 @@ impl Agent for FakeAgent {
 
     async fn start(&self, req: StartRequest, sink: EventSink) -> Result<Arc<dyn Session>> {
         let native_id = self.shared.next_session_id(self.id);
+        *self.cwd.lock().unwrap() = Some(req.cwd.to_string_lossy().into_owned());
         let options = self.session_options(&req.options);
         self.shared
             .sessions
@@ -421,12 +465,7 @@ fn indexed(core: &Core, id: &str) -> bool {
 async fn turn_model_and_effort_survive_core_restart() {
     let root = tempfile::tempdir().unwrap();
     let shared = Shared::new();
-    let agent = Arc::new(FakeAgent {
-        id: "fake",
-        model: "alpha",
-        effort: "low",
-        shared: shared.clone(),
-    });
+    let agent = Arc::new(FakeAgent::test("fake", "alpha", "low", shared.clone()));
     let core = open_core(root.path(), vec![agent]).await;
     let (id, thread) = start_fake_thread(&core, "fake", root.path()).await;
     wait_for("first turn run", || async {
@@ -442,12 +481,7 @@ async fn turn_model_and_effort_survive_core_restart() {
     drop(core);
 
     // Different current defaults prove the replayed values come from turn_runs, not live options.
-    let agent = Arc::new(FakeAgent {
-        id: "fake",
-        model: "beta",
-        effort: "high",
-        shared,
-    });
+    let agent = Arc::new(FakeAgent::test("fake", "beta", "high", shared));
     let core = open_core(root.path(), vec![agent]).await;
     let opened = core.open_thread(&id, None).await.unwrap();
     assert_eq!(
@@ -461,12 +495,7 @@ async fn turn_model_and_effort_survive_core_restart() {
 async fn model_switches_keep_each_turns_own_model_and_effort() {
     let root = tempfile::tempdir().unwrap();
     let shared = Shared::new();
-    let agent = Arc::new(FakeAgent {
-        id: "fake",
-        model: "alpha",
-        effort: "low",
-        shared: shared.clone(),
-    });
+    let agent = Arc::new(FakeAgent::test("fake", "alpha", "low", shared.clone()));
     let core = open_core(root.path(), vec![agent]).await;
     let (id, thread) = start_fake_thread(&core, "fake", root.path()).await;
     wait_for("first turn run", || async {
@@ -502,12 +531,7 @@ async fn model_switches_keep_each_turns_own_model_and_effort() {
     drop(thread);
     drop(core);
 
-    let agent2 = Arc::new(FakeAgent {
-        id: "fake",
-        model: "other",
-        effort: "other",
-        shared,
-    });
+    let agent2 = Arc::new(FakeAgent::test("fake", "other", "other", shared));
     let core = open_core(root.path(), vec![agent2]).await;
     let opened = core.open_thread(&id, None).await.unwrap();
     assert_eq!(
@@ -539,12 +563,7 @@ async fn agent_recorded_fields_win_and_only_blanks_are_filled() {
             },
         }],
     );
-    let agent = Arc::new(FakeAgent {
-        id: "fake",
-        model: "unused",
-        effort: "unused",
-        shared,
-    });
+    let agent = Arc::new(FakeAgent::test("fake", "unused", "unused", shared));
     let core = open_core(root.path(), vec![agent]).await;
     core.store
         .set_turn_run(
@@ -594,12 +613,7 @@ async fn turns_beyond_30_seconds_without_time_or_reusing_a_record_stay_blank() {
         sessions.insert("single-use".into(), turns(vec![Some(ts), Some(ts)]));
         sessions.insert("nearest".into(), turns(vec![Some(ts)]));
     }
-    let agent = Arc::new(FakeAgent {
-        id: "fake",
-        model: "unused",
-        effort: "unused",
-        shared,
-    });
+    let agent = Arc::new(FakeAgent::test("fake", "unused", "unused", shared));
     let core = open_core(root.path(), vec![agent]).await;
     let stored = |model: &str| TurnRun {
         model: Some(model.into()),
@@ -661,15 +675,10 @@ async fn turns_beyond_30_seconds_without_time_or_reusing_a_record_stay_blank() {
 }
 
 #[tokio::test]
-async fn turn_runs_are_cleared_on_remove_and_startup_cleanup() {
+async fn turn_runs_survive_index_remove_and_only_old_orphans_are_dropped_at_startup() {
     let root = tempfile::tempdir().unwrap();
     let shared = Shared::new();
-    let agent = Arc::new(FakeAgent {
-        id: "fake",
-        model: "alpha",
-        effort: "low",
-        shared: shared.clone(),
-    });
+    let agent = Arc::new(FakeAgent::test("fake", "alpha", "low", shared.clone()));
     let core = open_core(root.path(), vec![agent]).await;
     let (keep_id, keep_thread) = start_fake_thread(&core, "fake", root.path()).await;
     let (gone_id, gone_thread) = start_fake_thread(&core, "fake", root.path()).await;
@@ -680,14 +689,34 @@ async fn turn_runs_are_cleared_on_remove_and_startup_cleanup() {
     .await;
     core.refresh_history().await;
     assert!(indexed(&core, &keep_id) && indexed(&core, &gone_id));
-    core.store
-        .set_turn_run("fake:orphan", BASE_TS, &stored_run())
-        .unwrap();
 
     gone_thread.detach(true).await.unwrap();
     assert!(core.store.get(&gone_id).unwrap().is_some_and(|s| !s.live));
     core.store.remove(vec![gone_id.clone()]).unwrap();
+    assert!(!indexed(&core, &gone_id));
+    assert_eq!(
+        core.store.turn_runs(&gone_id).unwrap().len(),
+        1,
+        "Index::remove must keep turn_runs so a missing list row can come back"
+    );
+
+    // delete_turn_runs is what user-initiated deletion calls.
+    core.store
+        .delete_turn_runs(std::slice::from_ref(&gone_id))
+        .unwrap();
     assert!(core.store.turn_runs(&gone_id).unwrap().is_empty());
+
+    let now = crate::now();
+    let fresh_ts = now - 10_000;
+    let old_ts = now - 31 * 24 * 60 * 60 * 1_000;
+    for (thread, at) in [
+        ("fake:fresh-orphan", fresh_ts),
+        ("fake:old-orphan", old_ts),
+        (&gone_id, fresh_ts),
+        ("fake:gone-old", old_ts),
+    ] {
+        core.store.set_turn_run(thread, at, &stored_run()).unwrap();
+    }
 
     core.shutdown().await;
     drop(keep_thread);
@@ -697,22 +726,21 @@ async fn turn_runs_are_cleared_on_remove_and_startup_cleanup() {
     {
         let home = Home::open(root.path().join(".lunee"), root.path().to_path_buf()).unwrap();
         let index = Index::open(home.root()).unwrap();
-        assert_eq!(index.turn_runs("fake:orphan").unwrap().len(), 0);
+        assert_eq!(
+            index.turn_runs(&gone_id).unwrap().len(),
+            1,
+            "a recent orphan still present at shutdown survives one reopen"
+        );
+        assert!(index.turn_runs("fake:old-orphan").unwrap().is_empty());
+        assert!(index.turn_runs("fake:gone-old").unwrap().is_empty());
+        assert_eq!(index.turn_runs("fake:fresh-orphan").unwrap().len(), 1);
         assert_eq!(index.turn_runs(&keep_id).unwrap().len(), 1);
-        index
-            .set_turn_run("fake:orphan2", BASE_TS, &stored_run())
-            .unwrap();
-        assert_eq!(index.turn_runs("fake:orphan2").unwrap().len(), 1);
     }
 
-    let agent2 = Arc::new(FakeAgent {
-        id: "fake",
-        model: "alpha",
-        effort: "low",
-        shared,
-    });
+    let agent2 = Arc::new(FakeAgent::test("fake", "alpha", "low", shared));
     let core = open_core(root.path(), vec![agent2]).await;
-    assert!(core.store.turn_runs("fake:orphan2").unwrap().is_empty());
+    assert!(core.store.turn_runs("fake:old-orphan").unwrap().is_empty());
+    assert_eq!(core.store.turn_runs("fake:fresh-orphan").unwrap().len(), 1);
     assert_eq!(core.store.turn_runs(&keep_id).unwrap().len(), 1);
     core.shutdown().await;
 }
@@ -726,21 +754,210 @@ fn stored_run() -> TurnRun {
 }
 
 #[tokio::test]
+async fn reconciled_thread_id_keeps_turns_from_before_and_leaves_nothing_under_old_id() {
+    let root = tempfile::tempdir().unwrap();
+    let shared = Shared::new();
+    let agent = Arc::new(FakeAgent::test("fake", "model-temp", "low", shared.clone()));
+    let cwd = root.path().to_string_lossy().into_owned();
+    *agent.cwd.lock().unwrap() = Some(cwd.clone());
+    let temp_native = "temp-session";
+    let temp_title = "Temporary chat";
+    agent.set_title(temp_native, temp_title);
+    agent.set_listed(vec![temp_native.into()]);
+    shared.sessions.lock().unwrap().insert(
+        temp_native.into(),
+        vec![RecordedTurn {
+            content: text("hi"),
+            answer: "hello".into(),
+            user_ts: Some(BASE_TS - 5_000),
+            end_ts: Some(BASE_TS),
+            run: TurnRun::default(),
+        }],
+    );
+    let core = open_core(root.path(), vec![agent.clone()]).await;
+    core.home
+        .change_state(|state| {
+            let overlay = state
+                .threads
+                .entry(format!("fake:{temp_native}"))
+                .or_default();
+            overlay.created_here = true;
+            overlay.title = Some(temp_title.into());
+            overlay.title_base = Some(temp_title.into());
+        })
+        .unwrap();
+    core.refresh_history().await;
+    let temp_id = format!("fake:{temp_native}");
+    core.store
+        .set_turn_run(
+            &temp_id,
+            BASE_TS,
+            &TurnRun {
+                model: Some("model-before-rekey".into()),
+                effort: Some("low".into()),
+                thinking_ms: None,
+            },
+        )
+        .unwrap();
+    assert!(core.store.get(&temp_id).unwrap().is_some());
+
+    // Agent swaps to the real id with the same title/cwd: scan reconciles old_id -> new_id itself.
+    let real_native = "real-session-123";
+    agent.set_title(real_native, temp_title);
+    agent.set_listed(vec![real_native.into()]);
+    shared.sessions.lock().unwrap().insert(
+        real_native.into(),
+        vec![RecordedTurn {
+            content: text("hi"),
+            answer: "hello".into(),
+            user_ts: Some(BASE_TS - 5_000),
+            end_ts: Some(BASE_TS),
+            run: TurnRun::default(),
+        }],
+    );
+
+    core.refresh_history().await;
+
+    let new_id = format!("fake:{real_native}");
+    assert!(
+        indexed(&core, &new_id),
+        "real thread id is in the index after refresh"
+    );
+    assert!(
+        !indexed(&core, &temp_id),
+        "old temp thread row is removed from the index"
+    );
+    assert!(core.store.turn_runs(&temp_id).unwrap().is_empty());
+    assert_eq!(
+        core.store.turn_runs(&new_id).unwrap().len(),
+        1,
+        "move_turn_runs must move records before old rows are removed"
+    );
+    let opened = core.open_thread(&new_id, None).await.unwrap();
+    assert_eq!(
+        turn_models(&opened.items),
+        vec![(Some("model-before-rekey".into()), Some("low".into()))]
+    );
+
+    // Conflict rule: a row already under new_id at the same timestamp wins.
+    core.store
+        .set_turn_run(
+            &temp_id,
+            BASE_TS,
+            &TurnRun {
+                model: Some("from-old".into()),
+                effort: None,
+                thinking_ms: None,
+            },
+        )
+        .unwrap();
+    core.store.move_turn_runs(&temp_id, &new_id).unwrap();
+    assert!(core.store.turn_runs(&temp_id).unwrap().is_empty());
+    assert_eq!(
+        core.store.turn_runs(&new_id).unwrap()[0].1.model.as_deref(),
+        Some("model-before-rekey")
+    );
+    core.shutdown().await;
+}
+
+#[tokio::test]
+async fn missing_from_list_once_keeps_turn_models_for_when_it_returns() {
+    let root = tempfile::tempdir().unwrap();
+    let shared = Shared::new();
+    let native_id = "listed-1";
+    agent_seed_turn(&shared, native_id);
+    let agent = Arc::new(FakeAgent::test(
+        "fake",
+        "ignored",
+        "ignored",
+        shared.clone(),
+    ));
+    agent.set_listed(vec![native_id.into()]);
+    let cwd = root.path().to_string_lossy().into_owned();
+    *agent.cwd.lock().unwrap() = Some(cwd);
+    let core = open_core(root.path(), vec![agent.clone()]).await;
+    core.refresh_history().await;
+    let id = format!("fake:{native_id}");
+    assert!(indexed(&core, &id));
+    core.store
+        .set_turn_run(
+            &id,
+            BASE_TS,
+            &TurnRun {
+                model: Some("model-a".into()),
+                effort: Some("low".into()),
+                thinking_ms: None,
+            },
+        )
+        .unwrap();
+
+    // Listing omits it for one complete scan: row drops from index, turn_runs must survive.
+    agent.set_listed(Vec::new());
+    core.refresh_history().await;
+    assert!(
+        !indexed(&core, &id),
+        "sanity: an authoritative complete listing really removed the row from index"
+    );
+
+    // Restarting while omitted must not drop the still-recent orphan either.
+    core.shutdown().await;
+    drop(core);
+    let agent2 = Arc::new(FakeAgent::test("fake", "ignored", "ignored", shared));
+    agent2.set_listed(Vec::new());
+    let core = open_core(root.path(), vec![agent2.clone()]).await;
+    assert!(core.store.turn_runs(&id).unwrap().len() == 1);
+
+    // Returns later.
+    agent2.set_listed(vec![native_id.into()]);
+    core.refresh_history().await;
+    assert!(indexed(&core, &id));
+    let opened = core.open_thread(&id, None).await.unwrap();
+    assert_eq!(
+        turn_models(&opened.items),
+        vec![(Some("model-a".into()), Some("low".into()))]
+    );
+    core.shutdown().await;
+}
+
+fn agent_seed_turn(shared: &Shared, native_id: &str) {
+    shared.sessions.lock().unwrap().insert(
+        native_id.into(),
+        vec![RecordedTurn {
+            content: text("hi"),
+            answer: "hello".into(),
+            user_ts: Some(BASE_TS - 5_000),
+            end_ts: Some(BASE_TS),
+            run: TurnRun::default(),
+        }],
+    );
+}
+
+#[tokio::test]
+async fn explicit_user_delete_clears_turn_runs_immediately() {
+    let root = tempfile::tempdir().unwrap();
+    let shared = Shared::new();
+    let agent = Arc::new(FakeAgent::test("fake", "alpha", "low", shared));
+    let core = open_core(root.path(), vec![agent]).await;
+    let (id, thread) = start_fake_thread(&core, "fake", root.path()).await;
+    wait_for("turn run stored", || async {
+        core.store.turn_runs(&id).unwrap().len() == 1
+            && thread.summary().status == ThreadStatus::Idle
+    })
+    .await;
+    assert!(thread.detach(true).await.is_ok());
+
+    core.delete_thread(&id, &[]).await.unwrap();
+    assert!(!indexed(&core, &id));
+    assert!(core.store.turn_runs(&id).unwrap().is_empty());
+    core.shutdown().await;
+}
+
+#[tokio::test]
 async fn team_members_models_survive_restart() {
     let root = tempfile::tempdir().unwrap();
     let shared = Shared::new();
-    let agent_a = Arc::new(FakeAgent {
-        id: "one",
-        model: "model-a",
-        effort: "low",
-        shared: shared.clone(),
-    });
-    let agent_b = Arc::new(FakeAgent {
-        id: "two",
-        model: "model-b",
-        effort: "high",
-        shared: shared.clone(),
-    });
+    let agent_a = Arc::new(FakeAgent::test("one", "model-a", "low", shared.clone()));
+    let agent_b = Arc::new(FakeAgent::test("two", "model-b", "high", shared.clone()));
     let core = open_core(root.path(), vec![agent_a, agent_b]).await;
     core.enable_teams();
     let member = |role: &str, agent_id: &str| TeamMember {
@@ -810,18 +1027,13 @@ async fn team_members_models_survive_restart() {
     drop(team_thread);
     drop(core);
 
-    let agent_a2 = Arc::new(FakeAgent {
-        id: "one",
-        model: "changed-a",
-        effort: "changed",
-        shared: shared.clone(),
-    });
-    let agent_b2 = Arc::new(FakeAgent {
-        id: "two",
-        model: "changed-b",
-        effort: "changed",
-        shared,
-    });
+    let agent_a2 = Arc::new(FakeAgent::test(
+        "one",
+        "changed-a",
+        "changed",
+        shared.clone(),
+    ));
+    let agent_b2 = Arc::new(FakeAgent::test("two", "changed-b", "changed", shared));
     let core = open_core(root.path(), vec![agent_a2, agent_b2]).await;
     core.enable_teams();
     let opened = core.open_thread(&team_id, None).await.unwrap();

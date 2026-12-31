@@ -13,6 +13,8 @@ use crate::{
     links::{self, Call, IndexedMessage, Projection},
 };
 
+const TURN_RUN_ORPHAN_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
+
 const SCHEMA: &str = "
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
@@ -320,6 +322,40 @@ impl Index {
             )
             .map_err(internal)?;
         Ok(())
+    }
+
+    /// Moves remembered turns to a reconciled thread id; a row already on `to` at the same
+    /// timestamp wins, and no rows are left under `from`.
+    pub fn move_turn_runs(&self, from: &str, to: &str) -> Result<()> {
+        if from == to {
+            return Ok(());
+        }
+        let mut conn = self.0.lock().unwrap();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(internal)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO turn_runs(thread,ended_at,model,effort)
+             SELECT ?2, ended_at, model, effort FROM turn_runs WHERE thread=?1",
+            params![from, to],
+        )
+        .map_err(internal)?;
+        tx.execute("DELETE FROM turn_runs WHERE thread=?1", [from])
+            .map_err(internal)?;
+        tx.commit().map_err(internal)
+    }
+
+    /// Forgets remembered turns of threads the user explicitly deleted.
+    pub fn delete_turn_runs(&self, ids: &[String]) -> Result<()> {
+        let mut conn = self.0.lock().unwrap();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(internal)?;
+        for id in ids {
+            tx.execute("DELETE FROM turn_runs WHERE thread=?1", [id])
+                .map_err(internal)?;
+        }
+        tx.commit().map_err(internal)
     }
 
     /// Remembered turns of `thread_id` as `(ended_at, run)`, with `thinking_ms` unset.
@@ -737,7 +773,6 @@ impl Index {
                 "DELETE FROM documents WHERE thread=?1",
                 "DELETE FROM message_items WHERE thread=?1",
                 "DELETE FROM thread_options WHERE thread=?1",
-                "DELETE FROM turn_runs WHERE thread=?1",
             ] {
                 tx.execute(sql, [&id]).map_err(internal)?;
             }
@@ -962,11 +997,14 @@ fn migrate_internal(conn: &mut Connection) -> rusqlite::Result<()> {
         "DELETE FROM message_items WHERE NOT EXISTS(SELECT 1 FROM documents d
              WHERE d.thread=message_items.thread AND d.row_id=message_items.row_id);
          DELETE FROM thread_options WHERE thread NOT IN (SELECT id FROM threads);
-         DELETE FROM turn_runs WHERE thread NOT IN (SELECT id FROM threads);
          UPDATE threads SET indexed=NULL WHERE indexed IS NOT NULL AND EXISTS(
              SELECT 1 FROM documents d WHERE d.thread=threads.id AND d.row_id>0
              AND NOT EXISTS(SELECT 1 FROM message_items i WHERE i.row_id=d.row_id
                  AND i.thread=d.thread AND i.mark IS threads.indexed));",
+    )?;
+    tx.execute(
+        "DELETE FROM turn_runs WHERE thread NOT IN (SELECT id FROM threads) AND ended_at<?1",
+        params![crate::now() - TURN_RUN_ORPHAN_RETENTION_MS],
     )?;
     tx.commit()
 }
